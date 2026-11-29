@@ -78,13 +78,22 @@ from, not a line in generated Lean:
 
 ## Files
 
-- `generate.py` — the generator (v22). A pure translator: `parse_args`
+- `generate.py` — the generator. A pure translator: `parse_args`
   / `extract_effects` / `parse_definitions` / `inline_word` do the
-  input side; per-effect emission is an `EmitCtx` (a dataclass:
-  `prepare()` validates and computes the derived Lean fragments,
-  `emit()` dispatches to one `emit_*` function per word kind —
-  `exit`, `rand`, `clock`, `getc`, error, `where`, normal). A new
-  word kind is a new `emit_*` function plus one dispatch line.
+  input side; `Prog` defs are emitted up front in dependency order;
+  per-effect emission is an `EmitCtx` (a dataclass) whose
+  `prepare()` validates and computes the derived Lean fragments and
+  whose `emit()` writes one declaration. Migrated shapes emit
+  `fbm_effect <word>_effect <word>Prog ...`, proved by bare
+  `fbm_verify`: no dependency list is built or passed and the
+  tactic resolves callees itself (thin-generator 1.3 deleted the
+  transitive-callee walk). Words the `fbm_effect` gate declines
+  keep the Python `Spec` builders (`where`-plain, lib recursion,
+  the one `?`-on-literal word). A word no path covers parks: on
+  the macro path a Lean error naming the word (`needs
+  @by-proof`-style, tactic-raised), on the Python path a `-- no
+  theorem emitted` comment for an invalid effect. The deletion
+  order for retiring the remaining Python shapes is in `HELP.md`.
   `generate.py --help` prints the short usage. Every emitted
   theorem carries a `/-- word: @effect <effect> -/` doc comment
   above it, so a Lean error can be traced back to the statement
@@ -138,8 +147,8 @@ Defined words emit a `Prog` definition composed with `++` over
 callee `Prog`s (e.g. `def slipProg : List Tok := [Tok.qpush] ++
 [Tok.eval] ++ [Tok.qpull]`), plus one `Spec` (or `SpecErr`, for
 `else ERROR` branches) theorem per `@effect`, proved by uniform
-`by fbm_verify [...]` with already-emitted callee `Spec`s as
-deps. `defs` never changes inside a quotation body, so every
+`by fbm_verify` — the tactic resolves callees itself; emission
+builds no dependency list (thin-generator 1.3). `defs` never changes inside a quotation body, so every
 generated post pins `d' = defs` concretely (no `defs'` binder);
 post `if`-terms are lifted to fresh variables with equality
 hypotheses, except bare-variable tests (`if (b ≠ 0) then …`).

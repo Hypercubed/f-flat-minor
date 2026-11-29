@@ -1694,7 +1694,6 @@ class EmitCtx:
     rec_self_vars: list = field(default_factory=list)
     rec_lit_bodies: list = field(default_factory=list)
     rec_lit_words: list = field(default_factory=list)
-    rec_deps_sorted: list = field(default_factory=list)
     rec_frontier_sorted: list = field(default_factory=list)
     rec_fun_slots: list = field(default_factory=list)
     # Computed by prepare_quot() (quotation words only).
@@ -1864,6 +1863,18 @@ class EmitCtx:
             if f is None:
                 f = set()
         return s, r, f
+
+    def _self_recursive(self):
+        """True when this word reaches itself through the call graph.
+
+        (thin-generator 1.2 box 5) `_rec_deps_of` returns `rec_words ∩
+        reachable(name)` — including `name` itself when it is recursive —
+        so membership here is exactly `name in rec_words`, and
+        `_compute_rec_words` defines `rec_words` as the words that reach
+        themselves. `rec_words` is the run-level cache main() already
+        provides; the per-effect `rec_deps_sorted` list this replaced was
+        deleted with the dep walk (thin-generator 1.3)."""
+        return self.name in self._rec_cache()[1]
 
     def _frontier_cached(self):
         """The run's rec-reaching frontier (cached; computed lazily
@@ -2206,7 +2217,6 @@ class EmitCtx:
         # Recursive hypotheses: self code + lookup + literal lookups (with
         # `Tok.call self_*` bodies where applicable, v37).
         _succ, _rec_words_eff, _frontier_eff = self._rec_cache(rec_words, frontier, succ)
-        rec_deps = sorted(_rec_deps_of(name, self.defs, _rec_words_eff, _succ))
         # Frontier deps: every rec-reaching word reachable from here
         # (including non-recursive intermediaries like `loop` on the
         # way to `_loop`). The proof composes their effect lemmas at
@@ -2253,7 +2263,6 @@ class EmitCtx:
                     "[" + ", ".join(_tok_lean(t) for t in body_prog) + "]")
         self.rec_lit_bodies = lit_body_lean
         self.rec_lit_words = lit_words
-        self.rec_deps_sorted = rec_deps
         self.rec_frontier_sorted = rec_frontier
         self.is_recursive = True
         return True
@@ -3359,7 +3368,7 @@ class EmitCtx:
         effect's output arity. A `when` clause is accepted (it becomes
         an `hw` hypothesis); an ERROR effect is refused by the caller.
         Emission reuses the cond shape (literal binders + lookups +
-        lifted post, proved by uniform `fbm_verify [deps]`)."""
+        lifted post, proved by uniform `fbm_verify [<word>Prog]`)."""
         name = self.name
         in_elems, out_elems = self.in_elems, self.out_elems
         cond, where_text = self.cond, self.where_text
@@ -5911,7 +5920,7 @@ class EmitCtx:
     # Every Spec-capable effect becomes:
     #   theorem {ln}_effect{suffix}{binders} :
     #       Spec ({prog_app}) {pre} {post} := by
-    #     fbm_verify [{deps}]
+    #     fbm_verify [<word>Prog]
     # (or SpecErr for `else ERROR` branches). `by fbm_verify [...]`
     # is the UNIFORM proof: head-peeling via Spec.*_head lemmas,
     # callee-Spec dep application, cond splits, quotation-slot
@@ -6069,12 +6078,11 @@ class EmitCtx:
             full = [rest_tok] + full
         return lean_output_stack(full, ctx.rest_name if ctx.out_rest else None)
 
-    def _spec_emit(self, pre, post, hyps, binders, prog_app, deps,
+    def _spec_emit(self, pre, post, hyps, binders, prog_app,
                     is_specerr=False, head=None):
         """Write the doc comment and the Spec-family theorem with
         a uniform `by fbm_verify [...]` proof (or a custom `@by-proof`
-        tactic / `@by-induction` skeleton when present). Records the
-        theorem name for downstream dep computation. `head` selects the
+        tactic / `@by-induction` skeleton when present). `head` selects the
         predicate (`Spec`, `SpecExact`, `SpecIO`, `SpecExit`);
         `is_specerr` selects `SpecErr` (pre only). The `/-- ... -/`
         doc comment carries the effect text (it is also what
@@ -6100,7 +6108,6 @@ class EmitCtx:
             self.out_lines.append(
                 f"axiom {self.ln}_effect{self.suffix} : "
                 f"∀{binders}{hyp_binders}, {stmt}")
-            self.was_spec = True
             return True
         if head == "SpecErr":
             concl = f"    {head} ({prog_app}) {pre} := by"
@@ -6122,18 +6129,24 @@ class EmitCtx:
                     self.out_lines.append(f"  {line}" if line.strip() else "")
             else:
                 self.out_lines.append(f"  {tac}" if tac else "  skip")
-            self.was_spec = True
             return True
         if self.by_induction is not None:
             return self._emit_induction_skeleton(
-                pre, post, hyps, binders, prog_app, deps,
+                pre, post, hyps, binders, prog_app,
                 is_specerr=is_specerr, head=head)
-        self.out_lines.append(f"  fbm_verify [{', '.join(deps)}]")
-        self.was_spec = True
+        # (thin-generator 1.2 box 4) The lemma list is this word's own
+        # `Prog` only. It is computed here, at the single render site,
+        # rather than threaded in from the generator's transitive callee
+        # walk: `FbmVerify.run` accepts the list but does not use it
+        # (callees resolve by `whnf` unfolding), so the walk is no
+        # longer read by any emission path.
+        self.out_lines.append(f"  fbm_verify [{self.ln}Prog]")
         return True
 
-    def _emit_spec_normal(self, deps):
-        """Pure / where / guarded-prim success case."""
+    def _emit_spec_normal(self):
+        """Pure / where / guarded-prim success case. Builds no
+        `fbm_verify` lemma list: `_spec_emit` renders this word's own
+        `Prog` (thin-generator 1.2 boxes 1/4)."""
         ctx = self
         wit = {}
         if ctx.where_eqs is not None:
@@ -6148,16 +6161,19 @@ class EmitCtx:
         binders = (f" (defs : Defs){ctx.binder_part}{ctx.rest_binder}"
                    f"{ctx.hw_binder} (qq : Stack)")
         return self._spec_emit(pre, post, [], binders,
-                               self._spec_prog_app(), deps)
+                               self._spec_prog_app())
 
-    def _emit_spec_cond(self, deps):
-        """One `?` on a literal (sort2/choose)."""
+    def _emit_spec_cond(self):
+        """One `?` on a literal (`atan_shared_abs_pair`). Builds no
+        `fbm_verify` lemma list: `_spec_emit` renders this word's own
+        `Prog` (thin-generator 1.2 boxes 2/4), not the transitive
+        callee walk."""
         ctx = self
         hyps = self._spec_lit_hyps()
         pre = self._spec_pre(self.runq_in_stack)
         post = self._spec_post(self.runq_out_stack)
         return self._spec_emit(pre, post, hyps, self.runq_cond_binders,
-                               self.runq_prog_app, deps)
+                               self.runq_prog_app)
 
     def _rec_fun_slot_items(self, head):
         """Per-fun-slot `(binder, hbody, hlookup)` strings (2.1c-iii):
@@ -6257,16 +6273,20 @@ class EmitCtx:
                 binder_items.append(f"({' '.join(f'{r_prefix}{k}' for k in range(len(r_bodies)))} : Int)")
         return (binder_items, hself_hyps, hlit_hyps, prog_app)
 
-    def _emit_spec_recursive(self, deps):
+    def _emit_spec_recursive(self):
         """Recursive word (v37): Spec (or SpecExact when the flat program
         touches a non-frame-polymorphic primitive like `depth`) with self
         code + lookup hypotheses and literal-lookup hypotheses. A word
         that is itself recursive needs `@by-proof` / `@by-induction`
         (fbm_verify cannot do induction); without either, this is a clean
         problem. A non-recursive caller of a recursive word composes the
-        callee's effect lemma, so plain `fbm_verify` suffices (no clause)."""
+        callee's effect lemma, so plain `fbm_verify` suffices (no clause).
+        The `fbm_verify` lemma list on the plain branch is this word's
+        own `Prog` only, rendered by `_spec_emit` (thin-generator 1.2
+        box 3): the callee lemmas a `Tok.call` boundary needs resolve by
+        `whnf` unfolding inside the tactic, not by a Python-side walk."""
         ctx = self
-        is_self_rec = ctx.name in ctx.rec_deps_sorted
+        is_self_rec = ctx._self_recursive()
         if is_self_rec and ctx.by_proof is None and ctx.by_induction is None and ctx.by_assume is None:
             return ctx.problem(
                 f"recursive word {ctx.name!r} needs `@by-proof`, `@by-induction`, or `@assume` "
@@ -6302,9 +6322,9 @@ class EmitCtx:
         for _fb, hb, hl in ctx._rec_fun_slot_items(head):
             hyps.append(hb)
             hyps.append(hl)
-        return self._spec_emit(pre, post, hyps, binders, prog_app, deps, head=head)
+        return self._spec_emit(pre, post, hyps, binders, prog_app, head=head)
 
-    def _emit_induction_skeleton(self, pre, post, hyps, binders, prog_app, deps,
+    def _emit_induction_skeleton(self, pre, post, hyps, binders, prog_app,
                                  is_specerr=False, head=None):
         """Induction skeleton for `@by-induction <pattern>` (v37).
         Validates the pattern against the word body, then emits an induction
@@ -6315,6 +6335,15 @@ class EmitCtx:
         is a clean problem."""
         pat = (self.by_induction or "").strip()
         low = pat.lower()
+        # (thin-generator 1.2 box 4) Arm lemma lists: this word's own
+        # `Prog` plus the arm-local names each shape already adds
+        # (`hbodies`, `ih`, or the fixed countdown arms). No transitive
+        # callee walk: `FbmVerify.run` accepts the list but does not use
+        # it. The list-induction / strong-Nat / by-2 / generic-countdown
+        # branches below have no live word today (their words emit via
+        # `fbm_effect`); the shape question — which lemmas, if any, such
+        # a word would need — is parked with them.
+        deps = [f"{self.ln}Prog"]
         if is_specerr:
             return self.problem("@by-induction cannot be used on an ERROR effect")
         # Find the induction target: `R` (list) or `N` (int counter).
@@ -6363,7 +6392,6 @@ class EmitCtx:
             self.out_lines.append(f"  | nil => fbm_verify [{', '.join(deps)}]")
             self.out_lines.append(
                 f"  | cons a {target} ih => fbm_verify [{', '.join(deps + ['ih'])}]")
-            self.was_spec = True
             return True
         if is_countdown and not is_list:
             # Countdown induction: strong induction on `target.toNat`
@@ -6468,7 +6496,6 @@ class EmitCtx:
                 self.out_lines.append(f"        fbm_verify [{', '.join(rec_deps)}]")
                 self.out_lines.append(f"      \u00b7 fbm_verify [{', '.join(base_deps)}]")
                 self.out_lines.append(f"  exact key {target}.toNat {target} qq hnn rfl")
-                self.was_spec = True
                 return True
             if single_var and is_tdiv_pat and not is_shr_pat:
                 self.out_lines.append(f"  have hnn : 0 \u2264 {target} := by omega")
@@ -6487,7 +6514,6 @@ class EmitCtx:
                 self.out_lines.append(f"        fbm_verify [{', '.join(rec_deps)}]")
                 self.out_lines.append(f"      \u00b7 fbm_verify [{', '.join(base_deps)}]")
                 self.out_lines.append(f"  exact key {target}.toNat {target} qq hnn rfl")
-                self.was_spec = True
                 return True
             # Explicit-measure countdown-by-2 with accumulator state
             # (first user: `__tail_loop`, measure `ODD`). Trigger:
@@ -6550,14 +6576,12 @@ class EmitCtx:
                     f"      \u00b7 fbm_verify [{', '.join(base_deps)}]")
                 self.out_lines.append(
                     f"  exact key {target}.toNat {key_vars} qq rfl")
-                self.was_spec = True
                 return True
             self.out_lines.append(f"  have hnn : 0 \u2264 {target} := by omega")
             self.out_lines.append(
                 f"  induction e : {target}.toNat using Nat.strongRecOn generalizing {gen_list} with")
             self.out_lines.append(f"  | ind n ih =>")
             self.out_lines.append(f"    fbm_verify [{', '.join(all_deps)}]")
-            self.was_spec = True
             return True
         if is_nat and not is_list:
             # Strong induction on N.toNat. Requires a nonneg hypothesis:
@@ -6620,45 +6644,11 @@ class EmitCtx:
                 f"    have hNe : {target} ≠ 0 := by omega")
             self.out_lines.append(
                 f"    fbm_verify [{', '.join(succ_deps)}]")
-            self.was_spec = True
             return True
         return self.problem(
             f"@by-induction pattern {pat!r} not recognised (expected an `R.length` "
             f"/ `R.tail` list pattern, an `N - 1` strong pattern, or a countdown "
             f"pattern `countdown on X` / `X >> 1` / `X / 10`)")
-
-    def _transitive_words(self):
-        """Defined words referenced by this word: executed callee
-        tokens plus single-word literal targets, transitively."""
-        out = []
-        visited = {self.name}
-
-        def visit(w):
-            raw = self.defs.get(w)
-            if raw is None:
-                return
-            for t in raw:
-                if isinstance(t, str) and t.startswith("["):
-                    try:
-                        inner = _literal_inner_tokens(t)
-                    except ValueError:
-                        continue
-                    if (len(inner) == 1 and isinstance(inner[0], str)
-                            and inner[0] in self.defs
-                            and inner[0] not in PRIMS):
-                        if inner[0] not in visited:
-                            visited.add(inner[0])
-                            out.append(inner[0])
-                            visit(inner[0])
-                elif (isinstance(t, str) and t in self.defs
-                        and t not in PRIMS):
-                    if t not in visited:
-                        visited.add(t)
-                        out.append(t)
-                        visit(t)
-
-        visit(self.name)
-        return out
 
     # ---- 2.1a: fbm_effect migration for leaf primitives ----
     # Straight-line + requires/ensures + IO shapes emit concise
@@ -6777,7 +6767,7 @@ class EmitCtx:
             # flat program, splice (`++`) output.
             if not self.is_recursive:
                 return False
-            if self.name in getattr(self, 'rec_deps_sorted', []):
+            if self._self_recursive():
                 return False
             if self.name in ("eval", "cons", "?"):
                 return False
@@ -6819,7 +6809,7 @@ class EmitCtx:
             # so the macro assembles via `mkStackList`, not verbatim.
             if not self.is_recursive:
                 return False
-            if self.name in getattr(self, 'rec_deps_sorted', []):
+            if self._self_recursive():
                 return False
             if self.name in ("eval", "cons", "?"):
                 return False
@@ -6862,7 +6852,7 @@ class EmitCtx:
             # (bare-rest branch), not the element path.
             if not self.is_recursive:
                 return False
-            if self.name in getattr(self, 'rec_deps_sorted', []):
+            if self._self_recursive():
                 return False
             if self.name in ("eval", "cons", "?"):
                 return False
@@ -6908,7 +6898,7 @@ class EmitCtx:
             # verbatim (deps resolve via whnf).
             if not self.is_recursive:
                 return False
-            if self.name in getattr(self, 'rec_deps_sorted', []):
+            if self._self_recursive():
                 return False
             if self.name in ("eval", "cons", "?"):
                 return False
@@ -6956,7 +6946,7 @@ class EmitCtx:
             # this box.
             if not self.is_recursive:
                 return False
-            if self.name in getattr(self, 'rec_deps_sorted', []):
+            if self._self_recursive():
                 return False
             if self.name in ("eval", "cons", "?"):
                 return False
@@ -7979,8 +7969,7 @@ class EmitCtx:
         already-translated Lean expressions (`out_vars`, `cond_lean`);
         `(if ...)` outputs lift to fresh value/hypothesis pairs via
         `with` (same bare-variable-test exception as
-        `_lift_post_conditionals`). Records `was_spec` so downstream
-        callee-dep computation keeps working."""
+        `_lift_post_conditionals`)."""
         ctx = self
         # (2.1b) Quotation words render from locally computed fields
         # (no `in_vars`/`out_vars` on that path). Dispatched by name:
@@ -8871,15 +8860,13 @@ class EmitCtx:
         ctx.out_lines.append(" ".join(parts)
                                + " : " + " ".join(ins)
                                + " == " + " ".join(outs))
-        ctx.was_spec = True
         return True
 
     def _emit_fbm_effect_quot(self):
         """Emit `fbm_effect` for a quotation word (2.1b): `eval`,
         `cons`, `?` (run + discard). The statement fields are computed
         locally by `_quot_emit_inputs` (generate-decoupling 1.1); slots
-        use `=>` with spaced rests (`.. R`). Records `was_spec` like the
-        straight-line path."""
+        use `=>` with spaced rests (`.. R`)."""
         ctx = self
         got = ctx._quot_emit_inputs()
         if got is None:
@@ -8911,13 +8898,13 @@ class EmitCtx:
         ctx.out_lines.append(
             f"/- {ctx.name}: @effect {ctx.effect_body} -/")
         ctx.out_lines.append(stmt)
-        ctx.was_spec = True
         return True
 
-    def emit(self, deps):
+    def emit(self):
         """Write the doc comment and the theorem. Returns True when
-        a theorem was emitted. `deps` are the `fbm_verify` dep
-        names (own Prog def plus already-emitted callee Specs)."""
+        a theorem was emitted. No dependency list is passed or built:
+        every emission path stopped reading one (thin-generator 1.2
+        boxes 1-4) and the transitive-callee walk was deleted (1.3)."""
         ln = self.ln
         name = self.name
         # (2.1a) Leaf primitives with straight-line + requires/ensures
@@ -8938,13 +8925,13 @@ class EmitCtx:
         # / `_runq` / `_direct` / `_between` / `_compose` / `_cf` /
         # `_exact` / `_error` / `_exit` / `_io`) have zero callers.
         if getattr(self, "is_runq_cond", False):
-            return self._emit_spec_cond(deps)
+            return self._emit_spec_cond()
         # (v37) Recursive words: Spec/SpecExact with self + lit hyps,
         # proved via @by-proof / @by-induction (fbm_verify cannot do
         # induction, so a missing clause is a clean problem).
         if getattr(self, "is_recursive", False):
-            return self._emit_spec_recursive(deps)
-        return self._emit_spec_normal(deps)
+            return self._emit_spec_recursive()
+        return self._emit_spec_normal()
 
 
 def main():
@@ -9179,25 +9166,14 @@ def main():
         prog_emitted.add(w)
     # Theorems in file order (check.py maps Lean errors back by
     # emitted-theorem order, naming TAP tests by the `/-- ... -/`
-    # doc comment above each theorem). Deps for `fbm_verify [...]` are the
-    # word's own Prog plus already-emitted transitive callee
-    # Spec theorems (same-word siblings excluded: each case
-    # proves itself by peeling).
-    emitted_spec = {}
+    # doc comment above each theorem). No dependency list is built:
+    # the tactic resolves callees itself (thin-generator 1.3 deleted
+    # the transitive-callee walk and the `emitted_spec`/`was_spec`
+    # bookkeeping that fed it).
     for ctx in ctxs:
-        deps = [f"{ctx.ln}Prog"]
-        for w in ctx._transitive_words():
-            if w == ctx.name:
-                continue
-            for t in emitted_spec.get(w, []):
-                if t not in deps:
-                    deps.append(t)
-        if ctx.emit(deps):
+        if ctx.emit():
             out_lines.append('')
             emitted += 1
-            if getattr(ctx, "was_spec", False):
-                emitted_spec.setdefault(ctx.name, []).append(
-                    f"{ctx.ln}_effect{ctx.suffix}")
 
     if problems:
         print("generator: problems (no theorem emitted for these):", file=sys.stderr)

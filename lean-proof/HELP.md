@@ -418,10 +418,12 @@ the three; `sorry`/`admit`/`axiom` rejected up front):
 `@by-proof <tactic>` replaces the `fbm_verify [...]` proof
 with the given tactic body — an arithmetic bridge (`have` +
 `fbm_verify`), an explicit normalisation (`simp_all`) before
-it, or a hand-written induction. The `fbm_verify` dependency
-list must then be written by hand (copy it from the
-plain-emission output). `@by-induction <pattern>` generates an
-induction skeleton with `fbm_verify` discharging base and step
+it, or a hand-written induction. The `fbm_verify` list must then
+be written by hand; the tactic accepts it but does not use it
+(`FbmVerify.run (_deps : Array Term)`), so the plain-emission
+`[<word>Prog]` is what a hand list should normally repeat.
+`@by-induction <pattern>` generates an induction skeleton with
+`fbm_verify` discharging base and step
 goals: `N - 1` (strong induction on `N.toNat`, generalising the
 queue, rest, and other inputs; needs nonneg — `when 0 <= N`),
 `R.length` (List induction on the rest), division countdown
@@ -438,22 +440,28 @@ need split-free `@lean` helpers (`ilog2_base`/`ilog2_step`
 shape: base and step equations with strong side conditions for
 `tryArithUnfold`); the raw `if`-unfold refires and diverges.
 First users: `ilb`, `ilog`. Anything else is a clean problem.
-The countdown skeleton hands each arm an explicit `fbm_verify
-[<deps>]`, and that list is now syntactic rather than the
-call-graph walk (measured and applied Nov 29, 2026,
-`tdiv-countdown` 1.1):
-the recursive arm is `branch`'s true arm and the base arm its
-false arm, so the division skeletons emit `[<word>Prog,
+The countdown skeleton hands each arm an explicit `fbm_verify`
+list. Every arm list is syntactic rather than the call-graph
+walk (measured and applied Nov 29, 2026, `tdiv-countdown` 1.1;
+thin-generator 1.2 box 4 removed it from every rendering site
+and 1.3 deleted the walk itself): the recursive arm is `branch`'s true arm and the base
+arm its false arm, so the division skeletons emit `[<word>Prog,
 branch_effect_1, ih_call, ih]` (recursive) and `[<word>Prog,
 branch_effect_2]` (base). `ilog` proves 162/162 with exactly
 those lists -- every other transitive callee (`ge`/`not`/`zero_`
-and `choose`/`rot`/`bury`/`swapd`) is inert on both arms.
+and `choose`/`rot`/`bury`/`swapd`) is inert on both arms. The
+list is inert to the tactic (`FbmVerify.run` takes `_deps` and
+does not read it, `Fbm/Prover.lean`), so an arm list records
+which lemma that arm is expected to need; adding or omitting
+names cannot change whether a goal closes.
 Deriving the index: `branch_effect_1` is the true arm (`hf :
 F ≠ 0`, body `B1`), `branch_effect_2` the false arm (`hf : F =
 0`, body `C1`), and the skeleton's `by_cases h : 10 ≤ N` always
 puts recursion in the true case -- so this assumes, without
 checking, a body written `[rec] [base] branch`. The by-2 skeleton
-and the generic countdown fallback still take `deps + hbodies`.
+and the generic countdown fallback take `<word>Prog` plus
+`hbodies`; neither has a live word today, so those arm shapes are
+unexercised.
 `ilb` no longer uses the Python skeleton at all (it emits as
 `fbm_effect … @by-induction N >> 1`, no deps), so `ilog` is the
 last live user. The earlier leave-one-out still holds as the
@@ -496,11 +504,11 @@ parenthesise it (`:= (by omega); fbm_verify ...`).
 the generator emits its `Spec` statement as a Lean `axiom`
 (statement-identical to the theorem it would have proven, with
 a `-- ASSUMED: <justification>` comment above it) instead of a
-`theorem ... := by fbm_verify`; `Prog` emission and caller dep
-lists work unchanged, so callers compose over the assumed lemma
-via `fbm_verify [..., <word>_effect, ...]` exactly as if it were
-proven. The justification is mandatory (empty `@assume` is a
-parse error); mixing `@assume` and proven clauses on one word
+`theorem ... := by fbm_verify`; `Prog` emission is unchanged and
+callers compose over the assumed lemma by `whnf` unfolding
+exactly as if it were proven (their `fbm_verify` list is their
+own `Prog` only, so nothing names `<word>_effect`). The
+justification is mandatory (empty `@assume` is a parse error); mixing `@assume` and proven clauses on one word
 is an error (the axiom and theorem would collide). Lifecycle:
 assume now → prove later → delete the clause; everything
 downstream recompiles unchanged when the assumption is
@@ -576,10 +584,12 @@ equation or keep the word on the Python path.
 
 `fbm_effect` syntax (lean-effect-macro 2.3): one declaration per
 `@effect`, emitted by `generate.py`, proved by bare `fbm_verify`
-(no dep list -- the tactic resolves callees itself; the
-countdown induction skeleton's base arm is the one exception
-that still consumes an explicit dep list, see `@by-induction`
-above):
+(no dep list -- the tactic resolves callees itself; since
+thin-generator 1.2 this holds for the Python-path emitters too,
+whose `fbm_verify` lists carry the word's own `<word>Prog` only,
+and `FbmVerify.run` does not read a list either way -- no branch
+consumes the old transitive callee walk, and the walk itself is
+gone (thin-generator 1.3; see `@by-induction` above):
 
   fbm_effect <word>_effect <word>Prog [lit...]
     [requires (<cond>)] [ensures (<cond>)]
@@ -600,6 +610,52 @@ grammar is the `fbmEffect` syntax in `Fbm/EffectMacro.lean`;
 the boundary rules above apply (never F♭m syntax,
 uppercase-led elements, bare-arithmetic outputs
 unexpressible).
+
+### Uniform pipeline and the deletion order
+
+Emission converges on one shape per word: `Prog` in dependency
+order, then `fbm_effect <word>_effect <word>Prog` proved by bare
+`fbm_verify`. No proof strategy is chosen in Python and no
+dependency list is built: thin-generator 1.3 deleted the
+transitive-callee walk (`_transitive_words`, the
+`emitted_spec`/`was_spec` bookkeeping, `rec_deps_sorted`, and
+`emit(deps)`) after every rendering site stopped reading one
+(1.2 boxes 1-4). Regenerating both `test:lean` inputs with the
+walk gone produced byte-identical output.
+
+"Clean problem" now means a Lean error naming the word
+(`needs @by-proof`-style, tactic-raised), not a generator
+refusal: a shape the repertoire cannot prove parks the theorem
+red, it does not silently disappear. The Python path still
+validates its own shapes first and writes a `-- no theorem
+emitted` comment for a malformed effect; those are genuine
+input errors, not missing proof capability.
+
+Remaining Python shape code is retired one path at a time, each
+with the same gate: regenerate both `test:lean` inputs and
+require byte-identical output, then `chomp test:lean` green
+(parsed-equal TAP while a deletion may legitimately add a
+parked `not ok`).
+
+| Python path | Tactic equivalent | Status |
+|---|---|---|
+| straight-line `_prepare_*` | `fbm_verify` head-peeling (already uniform) | delete first |
+| cond / direct (`_prepare_runq_cond`, `_prepare_runq_direct`) | branch + cond backtracking | delete second |
+| recursive (`_prepare_recursive` + `_emit_spec_recursive`) | seq-split + induction | delete third |
+| compose / computed-flag / between | composer `ensures` (open) | delete last |
+| `where`-existential | statement shape, likely macro-side | delete last |
+
+Pins to respect. `atan_shared_abs_pair` alone keeps
+`_prepare_runq_cond` alive: it is the last `?`-on-literal lib
+word still consuming the Python cond tuple
+(`runq_in_stack`/`runq_out_stack`/`runq_cond_binders`/
+`runq_prog_app`/`spec_lit_bodies`), so migrating that word (or
+retiring the builder) unblocks the whole cond router. The
+`EmitCtx` flags the prepares set are still read by
+`_fbm_effect_migratable` and the `_emit_fbm_effect_*` tail, so a
+prepare cannot be deleted before that shared state is decoupled
+(`generate-decoupling` moved the emission readers off the
+prepare-computed fields, not the flags).
 
 `@lean` blocks (v37): `/* @lean ... */` is emitted verbatim
 in file order (same `sorry`/`admit`/`axiom` rejection).
