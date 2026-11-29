@@ -1,2 +1,5 @@
 examples
 outputs
+# Stray `python3 generate.py --stdin out.lean` output lands at this root;
+# never tracked (probes belong in /tmp). See lean-effect-macro closeout.
+out.lean

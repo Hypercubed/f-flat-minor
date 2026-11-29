@@ -18,6 +18,7 @@ deps = [
   './Fbm/Interp.lean',
   './Fbm/Arith.lean',
   './Fbm/Prover.lean',
+  './Fbm/EffectMacro.lean',
   './Fbm/Main.lean',
 ]
 run = '''

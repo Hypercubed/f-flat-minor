@@ -123,7 +123,7 @@ def lean_name(word):
         name = "w_" + name
     return name
 
-LEAN_HEADER = "import Fbm.Prover\nimport Fbm.Arith\nopen scoped Fbm"
+LEAN_HEADER = "import Fbm.Prover\nimport Fbm.Arith\nimport Fbm.EffectMacro\nopen scoped Fbm"
 
 def _rest(tok):
     """The rest-of-stack marker, in either spelling: the Unicode
@@ -887,15 +887,15 @@ def _check_lean_safe(body, where):
             f"(no sorry / admit / axiom in verbatim Lean)")
 
 def _split_proof_clauses(body):
-    """Split trailing `@by-proof` / `@by-induction` / `@assume` clauses
-    off an `@effect` body (v37 + assumed-effects). Returns
+    """Split trailing `@by-proof` / `@by-induction` / `@by-axiom` / `@assume` clauses
+    off an `@effect` body (v37 + assumed-effects, lean-effect-macro). Returns
     `(core, by_proof, by_induction, assume)`. Clauses must be at the
     tail (`@by-proof <tactic>`, `@by-induction <pattern>`,
-    `@assume <justification>`); at most one clause per effect.
+    `@by-axiom <justification>`, `@assume <justification>` legacy); at most one clause per effect.
     Raises ValueError on duplicates, empty clauses, mixed clauses,
     or forbidden `sorry`/`admit`/`axiom` tokens."""
     marks = [(m.start(), m.end(), m.group(1))
-             for m in re.finditer(r"\s@(by-proof|by-induction|assume)\b", body)]
+             for m in re.finditer(r"\s@(by-proof|by-induction|assume|by-axiom)\b", body)]
     if not marks:
         return body, None, None, None
     marks.sort()
@@ -910,10 +910,15 @@ def _split_proof_clauses(body):
             raise ValueError(f"duplicate @{kind} clause")
         clauses[kind] = text
     if len(clauses) > 1:
-        raise ValueError("at most one of @by-proof / @by-induction / @assume per @effect")
+        raise ValueError("at most one of @by-proof / @by-induction / @by-axiom / @assume per @effect")
     by_proof = clauses.get("by-proof")
     by_ind = clauses.get("by-induction")
     assume = clauses.get("assume")
+    by_axiom = clauses.get("by-axiom")
+    if assume is not None and by_axiom is not None:
+        raise ValueError("at most one of @by-axiom / @assume per @effect")
+    if by_axiom is not None:
+        assume = by_axiom
     # Newlines are never significant in the `;`-separated tactic grammar,
     # so collapse every run of whitespace containing a newline to one space.
     if by_proof is not None:
@@ -927,9 +932,9 @@ def _split_proof_clauses(body):
     if by_ind is not None:
         _check_lean_safe(by_ind, "@by-induction clause")
     if assume is not None:
-        _check_lean_safe(assume, "@assume clause")
+        _check_lean_safe(assume, "@assume / @by-axiom clause")
     if not core:
-        raise ValueError("@effect has no effect before @by-proof / @by-induction / @assume")
+        raise ValueError("@effect has no effect before @by-proof / @by-induction / @by-axiom / @assume")
     return core, by_proof, by_ind, assume
 
 def extract_effects(text):
@@ -1684,6 +1689,7 @@ class EmitCtx:
     by_induction: str | None = None
     by_assume: str | None = None
     # Computed by _prepare_recursive() (recursive words only).
+    # NOTE: reaches the recursive frontier, not necessarily self-recursive.
     is_recursive: bool = False
     rec_self_vars: list = field(default_factory=list)
     rec_lit_bodies: list = field(default_factory=list)
@@ -5833,171 +5839,6 @@ class EmitCtx:
         return self._spec_emit(pre, post, [], binders,
                                self._spec_prog_app(), deps)
 
-    def _emit_spec_error(self, deps):
-        """`else ERROR` branch of a guarded prim: SpecErr."""
-        ctx = self
-        pre = self._spec_pre(ctx.in_lean)
-        binders = (f" (defs : Defs){ctx.binder_part}{ctx.rest_binder}"
-                   f"{ctx.hw_binder} (qq : Stack)")
-        return self._spec_emit(pre, "", [], binders,
-                               self._spec_prog_app(), deps, is_specerr=True)
-
-    def _emit_spec_exact(self, deps):
-        """Exact-stack words (`clr`, `depth`, `print`, `empty?`):
-        `SpecExact` with pre/post from the @effect (where
-        witnesses substituted inline, as in `_emit_spec_normal`)."""
-        ctx = self
-        wit = {}
-        if ctx.where_eqs is not None:
-            wit = dict(zip([lhs for lhs, _ in ctx.where_eqs], ctx.witnesses))
-        out_stack = self._out_stack_lean(wit)
-        trace = "[]"
-        if ctx.name == ".":
-            trace = f"[] ++ [IOAction.print ({ctx.rest_name})]"
-        pre = self._spec_pre(ctx.in_lean)
-        post = self._spec_post(out_stack, trace)
-        binders = (f" (defs : Defs){ctx.binder_part}{ctx.rest_binder}"
-                   f"{ctx.hw_binder} (qq : Stack)")
-        return self._spec_emit(pre, post, [], binders,
-                               self._spec_prog_app(), deps, head="SpecExact")
-
-    def _emit_spec_io(self, deps):
-        """Input/oracle words (`getc`, `clock`, `rand`): `SpecIO`
-        pinning the stream head in the pre."""
-        ctx = self
-        prog_app = self._spec_prog_app()
-        if ctx.name == "getc":
-            out_only = [e for e in ctx.out_vars if e not in ("...", "∅")]
-            if len(out_only) != 1:
-                return ctx.problem("getc pushes exactly one output")
-            out_var = out_only[0]
-            pre = (f"(fun st qu inp _ acts d => st = {ctx.in_lean} ∧ "
-                   f"qu = qq ∧ inp = {out_var} :: tail ∧ "
-                   f"acts = [] ∧ d = defs)")
-            post = self._spec_post(f"{out_var} :: {ctx.in_lean}")
-            binders = (f" (defs : Defs){ctx.binder_part}{ctx.rest_binder}"
-                       f" (tail : In)"
-                       f" (_hbyte : 0 <= {out_var} ∧ {out_var} < 256)"
-                       f" (qq : Stack)")
-            return self._spec_emit(pre, post, [], binders, prog_app,
-                                   deps, head="SpecIO")
-        if ctx.name == "clock":
-            out_only = [e for e in ctx.out_vars if e not in ("...", "∅")]
-            if len(out_only) != 1:
-                return ctx.problem("clock pushes exactly one output")
-            pre = (f"(fun st qu _ orc acts d => st = {ctx.in_lean} ∧ "
-                   f"qu = qq ∧ orc = o :: tail ∧ "
-                   f"acts = [] ∧ d = defs)")
-            post = self._spec_post(f"o :: {ctx.in_lean}")
-            binders = (f" (defs : Defs){ctx.rest_binder}"
-                       f" (o : Int) (tail : Oracle) (qq : Stack)")
-            return self._spec_emit(pre, post, [], binders, prog_app,
-                                   deps, head="SpecIO")
-        if ctx.name == "rand":
-            if ctx.cond_lean is None:
-                return ctx.problem(
-                    "rand needs `when 0 < max`: the range is only "
-                    "true for a positive max")
-            if ctx.rand_where_text is None:
-                return ctx.problem(
-                    "rand needs a where clause giving the range, "
-                    "e.g. `where 0 <= n ∧ n < max`")
-            out_only = [e for e in ctx.out_vars if e not in ("...", "∅")]
-            in_only = [e for e in ctx.in_vars if e not in ("...", "∅")]
-            if len(out_only) != 1 or len(in_only) != 1:
-                return ctx.problem(
-                    "rand takes exactly one input (the max) and "
-                    "pushes exactly one output")
-            max_var = in_only[0]
-            rest = ctx.rest_name if ctx.in_rest else "[]"
-            pre = (f"(fun st qu _ orc acts d => st = {ctx.in_lean} ∧ "
-                   f"qu = qq ∧ orc = o :: tail ∧ "
-                   f"acts = [] ∧ d = defs)")
-            post = (f"(fun s' q' acts' d' => s' = (o % {max_var}) :: {rest} ∧ "
-                    f"q' = qq ∧ acts' = [] ∧ d' = defs ∧ "
-                    f"0 <= o % {max_var} ∧ o % {max_var} < {max_var})")
-            binders = (f" (defs : Defs){ctx.binder_part}{ctx.rest_binder}"
-                       f" (o : Int) (tail : Oracle){ctx.hw_binder} (qq : Stack)")
-            return self._spec_emit(pre, post, [], binders, prog_app,
-                                   deps, head="SpecIO")
-        return ctx.problem(f"not an IO word: {ctx.name!r}")
-
-    def _emit_spec_exit(self, deps):
-        """`exit` halts with the top input as the code: `SpecExit`."""
-        ctx = self
-        in_vars_only = _effect_vars(ctx.in_elems)
-        top_var = in_vars_only[-1] if in_vars_only else None
-        if top_var is None:
-            return ctx.problem("exit needs an input (the exit code)")
-        pre = self._spec_pre(ctx.in_lean)
-        post = (f"(fun code acts' d' => code = {top_var} ∧ "
-                f"acts' = [] ∧ d' = defs)")
-        binders = (f" (defs : Defs){ctx.binder_part}{ctx.rest_binder}"
-                   f" (qq : Stack)")
-        return self._spec_emit(pre, post, [], binders,
-                               self._spec_prog_app(), deps, head="SpecExit")
-
-    def _emit_spec_quot(self, deps):
-        """`eval` / `cons` / `?` primitives: direct corollaries of
-        the Spec.eval / Spec.cons / Spec.cond lemmas."""
-        ctx = self
-        prog_app = self._spec_prog_app()
-        if ctx.quot_kind == "eval":
-            q, body = ctx.quot_q, ctx.quot_body
-            ir, orr = ctx.quot_in_rest, ctx.quot_out_rest
-            pre = self._spec_pre(ctx.quot_in_stack)
-            post = self._spec_post(ctx.quot_out_stack)
-            binders = (f" (defs : Defs) ({q} : Int) ({body} : List Tok)"
-                       f" ({ir} {orr} : Stack) (qq : Stack)")
-            hyps = [f"(hlookup : lookup defs {q} = some {body})",
-                    self._spec_hbody("hbody", body, ir, "qq", orr)]
-            return self._spec_emit(pre, post, hyps, binders, prog_app,
-                                   deps)
-        if ctx.quot_kind == "cons":
-            pre = self._spec_pre(ctx.quot_in_stack)
-            post = self._spec_post(ctx.quot_out_stack, "[]",
-                                   ctx.quot_defs_prime)
-            binders = (f" (defs : Defs) ({ctx.quot_a} {ctx.quot_b} : Int)"
-                       f" ({ctx.quot_in_rest} : Stack) (qq : Stack)")
-            return self._spec_emit(pre, post, [], binders, prog_app,
-                                   deps)
-        if ctx.quot_kind == "?":
-            q, body = ctx.quot_q, ctx.quot_body
-            flag, ir, orr = ctx.quot_flag, ctx.quot_in_rest, ctx.quot_out_rest
-            pre = self._spec_pre(ctx.quot_in_stack)
-            post = self._spec_post(ctx.quot_out_stack)
-            if orr != ir:
-                binders = (f" (defs : Defs) ({q} : Int) "
-                           f"({body} : List Tok) ({flag} : Int) "
-                           f"({ir} {orr} : Stack) (qq : Stack)")
-                hyps = [f"(hf : {ctx.quot_cond_lean})",
-                        f"(hlookup : lookup defs {q} = some {body})",
-                        self._spec_hbody("hbody", body, ir, "qq", orr)]
-            else:
-                binders = (f" (defs : Defs) ({q} : Int) ({flag} : Int) "
-                           f"({ir} : Stack) (qq : Stack)")
-                hyps = [f"(hf : {ctx.quot_cond_lean})"]
-            return self._spec_emit(pre, post, hyps, binders, prog_app,
-                                   deps)
-        return self.problem(f"not a quotation word: {ctx.quot_kind!r}")
-
-    def _emit_spec_runq(self, deps):
-        """One variable eval (slip/dip/run/sip/...)."""
-        ctx = self
-        binders = self.runq_binders.replace(" (fuel : Nat)", "").replace(
-            " (defs' : Defs)", "")
-        hyps = (self._spec_lit_hyps()
-                + [f"(hlookup : lookup defs {self.runq_q} = "
-                   f"some {self.runq_body})"]
-                + [self._spec_hbody("hbody", self.runq_body,
-                                     self.runq_body_in_stack,
-                                     self.runq_queue_dispatch,
-                                     self.runq_body_out_stack)])
-        pre = self._spec_pre(self.runq_in_stack)
-        post = self._spec_post(self.runq_out_stack)
-        return self._spec_emit(pre, post, hyps, binders,
-                               self.runq_prog_app, deps)
-
     def _emit_spec_cond(self, deps):
         """One `?` on a literal (sort2/choose)."""
         ctx = self
@@ -6007,67 +5848,103 @@ class EmitCtx:
         return self._spec_emit(pre, post, hyps, self.runq_cond_binders,
                                self.runq_prog_app, deps)
 
-    def _emit_spec_direct(self, deps):
-        """`?` + trailing eval (branch): one theorem per case."""
-        ctx = self
-        (cond_lean, in_rest, case_out, _flag_var, code1, code2,
-         body1, body2, code_var, body_var) = self.runq_direct_spec
-        binders = self.runq_direct_binders.replace(" (fuel : Nat)", "").replace(
-            " (defs' : Defs)", "")
-        hyps = ([f"(hf : {cond_lean})"]
-                + self._spec_lit_hyps()
-                + [f"(hlookup{code1} : lookup defs {code1} = some {body1})",
-                   f"(hlookup{code2} : lookup defs {code2} = some {body2})",
-                   self._spec_hbody("hbody", body_var, in_rest, "qq",
-                                     case_out)])
-        pre = self._spec_pre(self.runq_direct_in_stack)
-        post = self._spec_post(case_out)
-        return self._spec_emit(pre, post, hyps, binders,
-                               self.runq_prog_app, deps)
+    def _rec_fun_slot_items(self, head):
+        """Per-fun-slot `(binder, hbody, hlookup)` strings (2.1c-iii):
+        shared by `_emit_spec_recursive` (hyps) and the `fbm_effect`
+        `@by-induction` path (`with` items). `head` is the Spec-family
+        head (`Spec` / `SpecExact`); the binder string is identical to
+        the `_prepare_recursive` `binder_part` fragment."""
+        items = []
+        for qv, bv, X, F in self.rec_fun_slots:
+            items.append((
+                f"({F} : Int → Int) ({bv} : List Tok)",
+                f"(hbody{qv} : ∀ (X : Int) (R qr : Stack), {head} {bv} "
+                f"(fun st q0 _ _ acts d => st = X :: R ∧ q0 = qr ∧ "
+                f"acts = [] ∧ d = defs) "
+                f"(fun s' q' acts' d' => s' = ({F} X) :: X :: R ∧ q' = qr ∧ "
+                f"acts' = [] ∧ d' = defs))",
+                f"(hlookup{qv} : lookup defs {qv} = some {bv})"))
+        return items
 
-    def _emit_spec_between(self, deps):
-        """Literal [W] via eval, W with one `?` (between?)."""
+    def _rec_prog_parts(self):
+        """Shared recursive Prog assembly (2.1c-ii): self code binders,
+        lit code binders, `hself`/`hlookup` hypotheses, and the Prog
+        application. `_emit_spec_recursive` keeps them as binders +
+        hyps; the `fbm_effect` `@by-axiom` path carries the same
+        strings as `with` items (same order). Returns
+        `(binder_items, hself_hyps, hlit_hyps, prog_app)`, or a falsey
+        value with the problem already recorded."""
         ctx = self
-        hyps = [f"(hlookupLit{k} : {h})"
-                for k, h in enumerate(self.runq_between_hyps)]
-        pre = self._spec_pre(self.runq_between_in_stack)
-        post = self._spec_post(self.runq_between_out_stack)
-        return self._spec_emit(pre, post, hyps, self.runq_between_binders,
-                               self.runq_prog_app, deps)
-
-    def _emit_spec_compose(self, deps):
-        """Two variable evals (bi/bi2)."""
-        ctx = self
-        (b1in, b1out, q1, code1, body1, b2in, b2out, q2, code2, body2,
-         fuel1, fuel2) = self.runq_compose_spec
-        binders = self.runq_compose_binders.replace(
-            f" ({fuel1} {fuel2} : Nat)", "")
-        hyps = (self._spec_lit_hyps()
-                + [f"(hlookup{code1} : lookup defs {code1} = some {body1})",
-                   f"(hlookup{code2} : lookup defs {code2} = some {body2})",
-                   self._spec_hbody("hbodyB", body1, b1in, q1, b1out),
-                   self._spec_hbody("hbodyC", body2, b2in, q2, b2out)])
-        pre = self._spec_pre(self.runq_compose_in_stack)
-        post = self._spec_post(self.runq_compose_out_stack)
-        return self._spec_emit(pre, post, hyps, binders,
-                               self.runq_prog_app, deps)
-
-    def _emit_spec_cf(self, deps):
-        """Computed-flag branch (or_else/and_also)."""
-        ctx = self
-        (b_in, b_out, q1, code1, body1, c_in, c_out, q2, code2, body2,
-         fuel1, fuel2, _in_rest) = self.runq_cf_spec
-        binders = self.runq_cf_binders.replace(
-            f" ({fuel1} {fuel2} : Nat)", "")
-        hyps = (self._spec_lit_hyps()
-                + [f"(hlookup{code1} : lookup defs {code1} = some {body1})",
-                   f"(hlookup{code2} : lookup defs {code2} = some {body2})",
-                   self._spec_hbody("hbodyB", body1, b_in, q1, b_out),
-                   self._spec_hbody("hbodyC", body2, c_in, q2, c_out)])
-        pre = self._spec_pre(self.runq_cf_in_stack)
-        post = self._spec_post(self.runq_cf_out_stack)
-        return self._spec_emit(pre, post, hyps, binders,
-                               self.runq_prog_app, deps)
+        # Self binders (one per frontier dep: every rec-reaching word
+        # reachable from here, v37).
+        binder_items = [f"({v} : Int)" for v in ctx.rec_self_vars]
+        # The `hself` hypothesis pins each self code to its Prog. The Prog
+        # application needs its self args (frontier call params, same
+        # global names, bound above) plus its lit args.
+        prog_app = self._spec_prog_app()
+        hself_hyps = []
+        # Literal lookups (bodies may contain `Tok.call self_*`).
+        hlit_hyps = []
+        for k, b in enumerate(ctx.rec_lit_bodies):
+            hlit_hyps.append(f"(hlookupLit{k} : lookup defs lit{k} = some {b})")
+        # Lit code binders (the word's own lit vars).
+        n_lits = len(ctx.rec_lit_bodies)
+        if n_lits:
+            binder_items.append(f"({' '.join(f'lit{k}' for k in range(n_lits))} : Int)")
+        # Non-self frontier deps with literal codes (e.g. `_loop`'s two
+        # lits when proving `loop`): the caller binds `{r}_lit{k}` codes
+        # and pins them to the callee's literal bodies (with `lit` refs
+        # renamed to the caller's `{r}_lit{j}` binders).
+        for r, v in zip(ctx.rec_frontier_sorted, ctx.rec_self_vars):
+            rln = lean_name(r)
+            got_r = self._compute_prog(r)
+            if got_r is None:
+                return None
+            _r_prog, r_lits, r_raw_lits = got_r
+            r_self_args = "".join(f" {s}" for s in self.prog_self_vars.get(r, []))
+            if r == ctx.name:
+                n_lits_self = len(ctx.rec_lit_bodies)
+                lit_args = "".join(f" lit{k}" for k in range(n_lits_self))
+                hself_hyps.append(
+                    f"(hself_{rln} : lookup defs {v} = some ({rln}Prog{r_self_args}{lit_args}))")
+                continue
+            r_prefix = f"{rln}_lit"
+            r_bodies = []
+            for k, raw in enumerate(r_raw_lits):
+                body_prog = r_lits[k]
+                if (len(raw) == 1 and isinstance(raw[0], str)
+                        and raw[0] in self.defs and raw[0] not in PRIMS):
+                    w = raw[0]
+                    if _is_rec_single_word(raw, body_prog, self.defs, self._frontier_cached()):
+                        r_bodies.append(
+                            "[" + ", ".join(_tok_lean_renamed(t, r_prefix)
+                                            for t in body_prog) + "]")
+                        if self._compute_prog(w) is None:
+                            return None
+                        continue
+                    if any(isinstance(t, tuple) and t[0] == "lit" for t in body_prog):
+                        return self.problem(
+                            f"a literal naming {w!r}, which itself contains a literal, "
+                            f"is not supported yet")
+                    r_bodies.append(f"{lean_name(w)}Prog")
+                    if self._compute_prog(w) is None:
+                        return None
+                    continue
+                elif len(raw) == 1 and isinstance(raw[0], str) and raw[0] in PRIMS:
+                    r_bodies.append(f"[{PRIMS[raw[0]]}]")
+                else:
+                    r_bodies.append(
+                        "[" + ", ".join(_tok_lean_renamed(t, r_prefix)
+                                        for t in body_prog) + "]")
+            r_args = "".join(f" {r_prefix}{k}" for k in range(len(r_bodies)))
+            hself_hyps.append(
+                f"(hself_{rln} : lookup defs {v} = some ({rln}Prog{r_self_args}{r_args}))")
+            for k, b in enumerate(r_bodies):
+                hlit_hyps.append(
+                    f"(hlookup{rln}Lit{k} : lookup defs {r_prefix}{k} = some {b})")
+            if r_bodies:
+                binder_items.append(f"({' '.join(f'{r_prefix}{k}' for k in range(len(r_bodies)))} : Int)")
+        return (binder_items, hself_hyps, hlit_hyps, prog_app)
 
     def _emit_spec_recursive(self, deps):
         """Recursive word (v37): Spec (or SpecExact when the flat program
@@ -6096,91 +5973,24 @@ class EmitCtx:
         flat = [t for t in self.prog_tokens.get(self.name, []) if isinstance(t, str)]
         head = "SpecExact" if any(t in ("clr", "depth", ".", "getc", "rand",
                                           "clock", "exit") for t in flat) else "Spec"
-        # Self binders + lookup hypotheses (one per frontier dep: every
-        # rec-reaching word reachable from here, v37).
-        self_binders = "".join(f" ({v} : Int)" for v in ctx.rec_self_vars)
-        # The `hself` hypothesis pins each self code to its Prog. The Prog
-        # application needs its self args (frontier call params, same
-        # global names, bound above) plus its lit args.
-        prog_app = self._spec_prog_app()
-        hself_hyps = []
-        # Literal lookups (bodies may contain `Tok.call self_*`).
-        hlit_hyps = []
-        for k, b in enumerate(ctx.rec_lit_bodies):
-            hlit_hyps.append(f"(hlookupLit{k} : lookup defs lit{k} = some {b})")
-        # Lit code binders (the word's own lit vars).
-        lit_binders = ""
-        n_lits = len(ctx.rec_lit_bodies)
-        if n_lits:
-            lit_binders = f" ({' '.join(f'lit{k}' for k in range(n_lits))} : Int)"
-        # Non-self frontier deps with literal codes (e.g. `_loop`'s two
-        # lits when proving `loop`): the caller binds `{r}_lit{k}` codes
-        # and pins them to the callee's literal bodies (with `lit` refs
-        # renamed to the caller's `{r}_lit{j}` binders).
-        for r, v in zip(ctx.rec_frontier_sorted, ctx.rec_self_vars):
-            rln = lean_name(r)
-            got_r = self._compute_prog(r)
-            if got_r is None:
-                return False
-            _r_prog, r_lits, r_raw_lits = got_r
-            r_self_args = "".join(f" {s}" for s in self.prog_self_vars.get(r, []))
-            if r == ctx.name:
-                n_lits_self = len(ctx.rec_lit_bodies)
-                lit_args = "".join(f" lit{k}" for k in range(n_lits_self))
-                hself_hyps.append(
-                    f"(hself_{rln} : lookup defs {v} = some ({rln}Prog{r_self_args}{lit_args}))")
-                continue
-            r_prefix = f"{rln}_lit"
-            r_bodies = []
-            for k, raw in enumerate(r_raw_lits):
-                body_prog = r_lits[k]
-                if (len(raw) == 1 and isinstance(raw[0], str)
-                        and raw[0] in self.defs and raw[0] not in PRIMS):
-                    w = raw[0]
-                    if _is_rec_single_word(raw, body_prog, self.defs, self._frontier_cached()):
-                        r_bodies.append(
-                            "[" + ", ".join(_tok_lean_renamed(t, r_prefix)
-                                            for t in body_prog) + "]")
-                        if self._compute_prog(w) is None:
-                            return False
-                        continue
-                    if any(isinstance(t, tuple) and t[0] == "lit" for t in body_prog):
-                        return self.problem(
-                            f"a literal naming {w!r}, which itself contains a literal, "
-                            f"is not supported yet")
-                    r_bodies.append(f"{lean_name(w)}Prog")
-                    if self._compute_prog(w) is None:
-                        return False
-                    continue
-                elif len(raw) == 1 and isinstance(raw[0], str) and raw[0] in PRIMS:
-                    r_bodies.append(f"[{PRIMS[raw[0]]}]")
-                else:
-                    r_bodies.append(
-                        "[" + ", ".join(_tok_lean_renamed(t, r_prefix)
-                                        for t in body_prog) + "]")
-            r_args = "".join(f" {r_prefix}{k}" for k in range(len(r_bodies)))
-            hself_hyps.append(
-                f"(hself_{rln} : lookup defs {v} = some ({rln}Prog{r_self_args}{r_args}))")
-            for k, b in enumerate(r_bodies):
-                hlit_hyps.append(
-                    f"(hlookup{rln}Lit{k} : lookup defs {r_prefix}{k} = some {b})")
-            if r_bodies:
-                lit_binders += f" ({' '.join(f'{r_prefix}{k}' for k in range(len(r_bodies)))} : Int)"
+        # Self/lit binders + lookup hypotheses (shared assembly with
+        # the `fbm_effect` `@by-axiom` path, 2.1c-ii).
+        parts = self._rec_prog_parts()
+        if not parts:
+            return False
+        binder_items, hself_hyps, hlit_hyps, prog_app = parts
+        rec_binders = "".join(f" {i}" for i in binder_items)
         binders = (f" (defs : Defs){ctx.binder_part}{ctx.rest_binder}"
-                   f"{ctx.hw_binder}{self_binders}{lit_binders} (qq : Stack)")
+                   f"{ctx.hw_binder}{rec_binders} (qq : Stack)")
         hyps = hself_hyps + hlit_hyps
         # Functional slots: the body's universally-quantified contract
         # (`B` maps `X :: R` to `(F X) :: X :: R`) plus the code lookup.
         # The caller's own body hypothesis discharges the callee lemma's
-        # body premise by assumption when the shapes match.
-        for qv, bv, X, F in ctx.rec_fun_slots:
-            hyps.append(
-                f"(hbody{qv} : ∀ (X : Int) (R qr : Stack), {head} {bv} "
-                f"(fun st q0 _ _ acts d => st = X :: R ∧ q0 = qr ∧ "
-                f"acts = [] ∧ d = defs) "
-                f"(fun s' q' acts' d' => s' = ({F} X) :: X :: R ∧ q' = qr ∧ "
-                f"acts' = [] ∧ d' = defs))")
-            hyps.append(f"(hlookup{qv} : lookup defs {qv} = some {bv})")
+        # body premise by assumption when the shapes match. Shared with
+        # the `fbm_effect` `@by-induction` path (2.1c-iii).
+        for _fb, hb, hl in ctx._rec_fun_slot_items(head):
+            hyps.append(hb)
+            hyps.append(hl)
         return self._spec_emit(pre, post, hyps, binders, prog_app, deps, head=head)
 
     def _emit_induction_skeleton(self, pre, post, hyps, binders, prog_app, deps,
@@ -6537,58 +6347,2255 @@ class EmitCtx:
         visit(self.name)
         return out
 
+    # ---- 2.1a: fbm_effect migration for leaf primitives ----
+    # Straight-line + requires/ensures + IO shapes emit concise
+    # `fbm_effect` declarations (the Lean elaborator in
+    # `Fbm/EffectMacro.lean` synthesizes the Spec-family statement).
+    # Everything else (quot slots, runQ paths, recursive words,
+    # proof clauses, where-existentials) keeps the Python Spec
+    # builders behind the existing routing below.
+    _FBM_EFFECT_EXACT_PRIMS = {"clr", "depth", "."}
+    _FBM_EFFECT_IO_PRIMS = {"rand", "clock", "getc"}
+
+    def _fbm_effect_migratable(self):
+        """True when this entry migrates to `fbm_effect` (2.1a): a leaf
+        primitive (no definition to inline) with no quotation slots,
+        no proof clause, no equational `where`, and rest markers (if
+        any) at the far left. `rand`/`getc` keep their `where` range
+        (carried as `ensures`); any other `where` stays on the Python
+        path. `else ERROR` branches migrate as `requires` + `error`.
+        """
+        # (2.1b) Quotation words: fully validated by prepare_quot;
+        # migrate leaf prims only (defined words stay Python path),
+        # and never with a proof clause (2.1c shapes).
+        # Closed 2.1c claim list (vi-1 update): the 18 `hbody` lines in
+        # the prelude output were the 16 defined-word quotation
+        # theorems on the Python path -- slip, dip, dipd, run, sip,
+        # sipd, bi, bi2, or_else, and_also, branch_1, branch_2,
+        # _loop, loop, times, seq -- plus the 2 `hbodyQ` proof lines
+        # inside `_loop` (`fbm_verify [_loopProg, hbodyQ]` / `[..., hbodyQ,
+        # ih]`). iii/iv migrated _loop/loop/times/seq (the macro
+        # induction/verbatim skeletons carry the hbodyQ lines now);
+        # vi-1 migrates the 6 single-eval words (slip/dip/dipd/run/
+        # sip/sipd); vi-4 migrates branch_1/branch_2, leaving bi,
+        # bi2, or_else, and_also on the Python path. 2.1c claims
+        # exactly these; no rediscovery.
+        if getattr(self, 'is_quot', False):
+            if self.name not in ("eval", "cons", "?"):
+                return False
+            if (self.by_proof is not None or self.by_induction is not None
+                    or self.by_assume is not None):
+                return False
+            return True
+        if self.by_induction is not None:
+            # (2.1c-iii) List / Nat / shr-countdown inductions only:
+            # recursive, plain route (no IO/exit/trace prims in the
+            # flat program), no quot/runq/ERROR, at most one fun
+            # slot, equational-or-absent `where`, and `requires` for
+            # the Nat/countdown shapes. `tdiv` countdowns (vii: ilog
+            # base arm needs dep lists) and `countdown by 2` stay on
+            # the Python path, as do unrecognized patterns.
+            if self.by_proof is not None:
+                return False
+            if not self.is_recursive:
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if self.is_error:
+                return False
+            if len(getattr(self, 'rec_fun_slots', []) or []) > 1:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("getc", "rand", "clock", "exit", "putc",
+                         "putn") for t in flat):
+                return False
+            if self.where_text is not None and not self.where_eqs:
+                return False
+            n_in = sum(1 for e in self.in_elems
+                       if isinstance(e, str) and e.startswith("["))
+            n_out = sum(1 for e in self.out_elems
+                        if isinstance(e, str) and e.startswith("["))
+            if n_in > 1 or n_out > 1:
+                return False
+            if (n_in + n_out) > 0 and not getattr(
+                    self, 'rec_fun_slots', None):
+                return False
+            if "ERROR" in self.out_elems:
+                return False
+            low = (self.by_induction or "").strip().lower()
+            is_list = ("r.length" in low or "r.tail" in low)
+            is_nat = ("n - 1" in low or "n-1" in low)
+            is_shr = (">> 1" in low or ">>1" in low
+                       or " shr " in f" {low} ")
+            is_tdiv = ("/ 10" in low or "/10" in low
+                       or " tdiv " in f" {low} ")
+            if is_tdiv or sum([is_list, is_nat, is_shr]) != 1:
+                return False
+            if is_list:
+                if getattr(self, 'rec_fun_slots', None):
+                    return False
+                if self.where_text is not None:
+                    return False
+                if self.cond_lean is not None:
+                    return False
+            else:
+                if self.cond_lean is None:
+                    return False
+            if is_shr:
+                if getattr(self, 'rec_fun_slots', None):
+                    return False
+                int_vars = [v for v in self.in_vars
+                            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", v)]
+                if len(int_vars) != 1:
+                    return False
+        if self.name == "loop" and self.by_proof is None \
+                and self.by_induction is None and self.by_assume is None:
+            # (2.1c-iv-a) Defined-word composition over one fun slot:
+            # `loop` only (name-gated; times/seq/range/count stay on
+            # the Python path until their boxes land). Recursive
+            # caller (not self-recursive), exactly one fun slot,
+            # `requires`, no where/ERROR/quot/runQ, plain-`Spec`
+            # flat program, splice (`++`) output.
+            if not self.is_recursive:
+                return False
+            if self.name in getattr(self, 'rec_deps_sorted', []):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if self.is_error:
+                return False
+            if len(getattr(self, 'rec_fun_slots', []) or []) != 1:
+                return False
+            if self.cond_lean is None:
+                return False
+            if self.where_text is not None:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            try:
+                _assembled = self._out_stack_lean({})
+            except Exception:
+                return False
+            if "++" not in _assembled:
+                return False
+            if "(if " in _assembled:
+                return False
+            self._fbm_effect_loop_plain = True
+        if self.name == "times" and self.by_proof is None \
+                and self.by_induction is None and self.by_assume is None:
+            # (2.1c-iv-b) `times` only (name-gated; seq/range/count
+            # stay on the Python path until their boxes land). Same
+            # plain-fun shape as `loop` (recursive caller, one fun
+            # slot, `requires`, no where/ERROR/quot/runQ, plain
+            # `Spec` flat program) but the element path: the output
+            # is a bare trajectory (`SpecHist2 ...` with no `++`),
+            # so the macro assembles via `mkStackList`, not verbatim.
+            if not self.is_recursive:
+                return False
+            if self.name in getattr(self, 'rec_deps_sorted', []):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if self.is_error:
+                return False
+            if len(getattr(self, 'rec_fun_slots', []) or []) != 1:
+                return False
+            if self.cond_lean is None:
+                return False
+            if self.where_text is not None:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            try:
+                _assembled = self._out_stack_lean({})
+            except Exception:
+                return False
+            if "++" in _assembled:
+                return False
+            if "(if " in _assembled:
+                return False
+            self._fbm_effect_loop_plain = True
+        if self.name == "seq" and self.by_proof is None \
+                and self.by_induction is None and self.by_assume is None:
+            # (2.1c-iv-c) `seq` only (name-gated; range/count stay
+            # on the Python path until their boxes land). Same
+            # plain-fun shape as `times` (recursive caller, one fun
+            # slot, `requires`, no where/ERROR/quot/runQ, plain
+            # `Spec` flat program) and the same element path: the
+            # output is a bare trajectory (`SpecHist2 ...` with no
+            # `++`), so the macro assembles via `verbatimOut`
+            # (bare-rest branch), not the element path.
+            if not self.is_recursive:
+                return False
+            if self.name in getattr(self, 'rec_deps_sorted', []):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if self.is_error:
+                return False
+            if len(getattr(self, 'rec_fun_slots', []) or []) != 1:
+                return False
+            if self.cond_lean is None:
+                return False
+            if self.where_text is not None:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            try:
+                _assembled = self._out_stack_lean({})
+            except Exception:
+                return False
+            if "++" in _assembled:
+                return False
+            if "(if " in _assembled:
+                return False
+            self._fbm_effect_loop_plain = True
+        if self.name == "range" and self.by_proof is not None \
+                and self.by_induction is None and self.by_assume is None:
+            # (2.1c-iv-d) `range` only (name-gated; count stays on
+            # the Python path until its box lands). Defined-word
+            # `@by-proof` bridge over `seq`: frontier caller (not
+            # self-recursive), no fun slots, `requires`, no
+            # where/ERROR/quot/runQ, plain `Spec` flat program,
+            # splice (`++`) output. Statement rides the same
+            # verbatim-`with` path as loop/times/seq (rec self/lit
+            # binders + lookup hyps as `with`; assembled
+            # `_out_stack_lean` as the single output); the tactic
+            # (`have` bridges + `fbm_verify [deps]`) splices
+            # verbatim (deps resolve via whnf).
+            if not self.is_recursive:
+                return False
+            if self.name in getattr(self, 'rec_deps_sorted', []):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if self.is_error:
+                return False
+            if getattr(self, 'rec_fun_slots', None):
+                return False
+            if self.cond_lean is None:
+                return False
+            if self.where_text is not None:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            try:
+                _assembled = self._out_stack_lean({})
+            except Exception:
+                return False
+            if "++" not in _assembled:
+                return False
+            if "(if " in _assembled:
+                return False
+            self._fbm_effect_loop_plain = True
+        if self.name == "count" and self.by_proof is not None \
+                and self.by_induction is None and self.by_assume is None:
+            # (2.1c-iv-e) `count` only (name-gated; closes the
+            # range/count pair). Defined-word `@by-proof` bridge
+            # over `seq`: frontier caller (not self-recursive), no
+            # fun slots, `requires`, no where/ERROR/quot/runQ,
+            # plain `Spec` flat program, splice (`++`) output.
+            # Statement rides the same verbatim-`with` path as
+            # loop/times/seq/range (rec self/lit binders + lookup
+            # hyps as `with`; assembled `_out_stack_lean` as the
+            # single output); the tactic (`have` bridges +
+            # `simp_all` + `fbm_verify [deps]`) splices verbatim
+            # (deps resolve via whnf). No shared-gate change: the
+            # 2.1c-iv-d flag-scoped 2.1c-i exemption already covers
+            # this box.
+            if not self.is_recursive:
+                return False
+            if self.name in getattr(self, 'rec_deps_sorted', []):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if self.is_error:
+                return False
+            if getattr(self, 'rec_fun_slots', None):
+                return False
+            if self.cond_lean is None:
+                return False
+            if self.where_text is not None:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            try:
+                _assembled = self._out_stack_lean({})
+            except Exception:
+                return False
+            if "++" not in _assembled:
+                return False
+            if "(if " in _assembled:
+                return False
+            self._fbm_effect_loop_plain = True
+        if self.name in ("slip", "dip", "dipd", "run", "sip", "sipd") \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-vi-1) Single-variable-eval family only
+            # (name-gated; bi/bi2 two-eval, sort2/choose/branch
+            # literal-`?`, between?, or_else/and_also computed-flag
+            # stay on the Python path until their boxes land).
+            # One `eval` on a variable quotation, no `when`/`where`/
+            # ERROR (runq preparation already refused those), plain
+            # `Spec` flat program. The slot rides pre-mapped to its
+            # code var (as the fun slot does on the loop-plain path),
+            # so the macro sees plain stacks; the output rest rides
+            # an emitter-supplied `(S : Stack)` with-item and the
+            # lit/body/lookup/body-contract ride `with` verbatim
+            # (pre-translated, queue dispatch included); proof is
+            # bare `fbm_verify`. The Python `_prepare_runq` prepare
+            # stays (the `_emit_spec_runq` emitter was deleted in vii:
+            # zero callers).
+            if not getattr(self, 'is_runq', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq_cond", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if self.is_error:
+                return False
+            if self.cond_lean is not None:
+                return False
+            if self.where_text is not None:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            self._fbm_effect_runq = True
+        if self.name == "choose" \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-vi-3) Single-literal-`?` cond family, choose only
+            # (name-gated per-word box; sort2 landed in vi-2 on the same
+            # statement shape; branch / between? / bi / bi2 / or_else /
+            # and_also are different proof shapes and stay on the Python
+            # path until their boxes land).
+            # One `?` dispatching on a quotation literal, fixed fuel,
+            # no body hypotheses; equational `where` substitutes into
+            # the output stack (direct form). The `(if (F ≠ 0) ...)`
+            # output is the bare-variable-test shape, so both the
+            # pre-lift here and the tail's lift leave it inline (no
+            # C-vars; probed in /tmp/vi3probe.lean: bare `fbm_verify`
+            # closes the inline statement, zero macro changes).
+            # The Python `_prepare_runq_cond` / `_emit_spec_cond`
+            # builders stay live (vii kept them: lib
+            # `atan_shared_abs_pair` still routes to `_emit_spec_cond`).
+            if self.is_recursive:
+                return False
+            if not getattr(self, 'is_runq_cond', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if self.is_error:
+                return False
+            if self.cond_lean is not None:
+                return False
+            # (cond preparation keeps the equations local, so parse
+            # here: equational `where` only, anything else parks.)
+            if self.where_text is None:
+                return False
+            try:
+                _cond_eqs = parse_where_clauses(self.where_text)
+            except ValueError:
+                return False
+            if not _cond_eqs:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if sum(1 for t in flat if t == "?") != 1:
+                return False
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            self._fbm_effect_cond = True
+        if self.name == "branch" \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-vi-4) `?`-plus-trailing-`eval` direct family,
+            # branch only (name-gated; bi/bi2 two-eval, between?,
+            # or_else/and_also computed-flag stay on the Python path
+            # until their boxes land).
+            # One `?` on a quotation literal plus a trailing `eval`
+            # on a variable quotation; two `requires` arms (run on
+            # `F != 0`, discard on `F == 0`), no `where`/ERROR. The
+            # two variable slots ride pre-mapped to their code vars
+            # (as the runq slot does in vi-1), so the macro sees
+            # plain stacks; the `requires` clause rides from
+            # `cond_lean` (the macro binds it as `hw`; the Python
+            # path names it `hf` -- the single documented binder
+            # delta). Proof is bare `fbm_verify` (probed: both arms
+            # close, zero macro changes beyond the hlookup-prefix
+            # gate widening). The Python `_prepare_runq_direct` prepare
+            # stays (the `_emit_spec_direct` emitter was deleted in
+            # vii: zero callers).
+            if self.is_recursive:
+                return False
+            if not getattr(self, 'is_runq_direct', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if self.is_error:
+                return False
+            # (`_prepare_runq_direct` keeps its `cond_lean` in the
+            # spec tuple, never on `self`: read the prepared spec,
+            # not the shared attribute (always None here).
+            _spec = getattr(self, 'runq_direct_spec', None)
+            if _spec is None or _spec[0] is None:
+                return False
+            if self.where_text is not None:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if sum(1 for t in flat if t == "?") != 1:
+                return False
+            if sum(1 for t in flat if t == "eval") != 1:
+                return False
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            self._fbm_effect_branch = True
+        if self.name == "between?" \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-vi-5) Literal-[W]-via-eval between family,
+            # between? only (name-gated; bi / bi2 two-eval,
+            # or_else / and_also computed-flag stay on the Python
+            # path until their boxes land).
+            # A defined word running a literal [W] via eval where W
+            # itself contains the single `?`; equational single-output
+            # `where` substitutes into the output stack (direct form,
+            # as in 2.1c-i) and the shared tail lifts the top-level
+            # nested `(if ...)` to C0 (single output, so tail order
+            # matches `_spec_emit`; no pre-lift needed, unlike the
+            # two-output cond boxes). Proof is bare `fbm_verify` (the
+            # tactic auto-applies the in-scope callee `Spec` lemmas).
+            # The Python `_prepare_runq_between` prepare stays (the
+            # `_emit_spec_between` emitter was deleted in vii: zero
+            # callers).
+            if self.is_recursive:
+                return False
+            if not getattr(self, 'is_runq_between', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if self.is_error:
+                return False
+            if self.cond_lean is not None:
+                return False
+            if self.where_text is None:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            self._fbm_effect_between = True
+        if self.name == "bi" \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-vi-6) Two-variable-eval compose family, bi only
+            # (name-gated; bi2 landed in vi-7 as its own per-word box
+            # on the same statement shape; or_else / and_also
+            # computed-flag stay on the Python path until their boxes
+            # land).
+            # Two `eval`s on variable quotations, no `when`/`where`/
+            # ERROR (compose preparation already refused those),
+            # plain `Spec` flat program. The two variable slots ride
+            # pre-mapped to their code vars (as the branch slots do
+            # in vi-4), so the macro sees plain stacks; lit codes,
+            # both bodies, all three lookups, and both body contracts
+            # ride `with` verbatim (pre-translated, exactly as
+            # `_emit_spec_compose` spells them, queue dispatch
+            # included). The two single-letter output values (`s`,
+            # `t`) rename to uppercase (`S1`, `T1`): the macro's
+            # `termElems` splits juxtaposed stack elements only for
+            # uppercase-led chains (a lowercase `s t` stays one
+            # function application and mistypes -- same class as the
+            # vi-1 `q`->`Q` rewrite, but on the outputs; the `s'`
+            # lambda binder is untouched, only parenthesised stack
+            # occurrences rename). Proof is bare `fbm_verify`.
+            # The Python `_prepare_runq_compose` prepare stays (the
+            # `_emit_spec_compose` emitter was deleted in vii: zero
+            # callers).
+            if self.is_recursive:
+                return False
+            if not getattr(self, 'is_runq_compose', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_between",
+                    "is_runq_computed_flag")):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if self.is_error:
+                return False
+            if self.cond_lean is not None:
+                return False
+            if self.where_text is not None:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            self._fbm_effect_compose = True
+        if self.name == "bi2" \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-vi-7) Two-variable-eval compose family, bi2 only
+            # (name-gated; bi landed in vi-6 on the same statement
+            # shape; or_else / and_also computed-flag stay on the
+            # Python path until their boxes land).
+            # Same shape as vi-6 bi (two `eval`s on variable
+            # quotations, no `when`/`where`/ERROR, plain `Spec` flat
+            # program; slots pre-mapped to code vars, lit codes /
+            # bodies / lookups / body contracts `with` verbatim,
+            # output values renamed `s`->`S1`, `t`->`T1`) except the
+            # dispatch carries a prefix: bi2's [dup2] doubles (A, B)
+            # before the first eval, so the prepared body stacks
+            # (copied verbatim) already carry the prefix -- probed:
+            # the elaborated statement is binder-multiset-equal and
+            # pre/post/hyp-identical modulo the S1/T1 rename, and
+            # bare `fbm_verify` closes (zero macro changes, same as
+            # vi-5/vi-6). Two lits ride (`(lit0 : Int) (lit1 : Int)`
+            # + both lookups); the out-elems rest exemption (`..S ..T`
+            # riding exempt, macro derives its own `..R S1 T1`)
+            # re-verified for this box.
+            # The Python `_prepare_runq_compose` prepare stays (the
+            # `_emit_spec_compose` emitter was deleted in vii: zero
+            # callers).
+            if self.is_recursive:
+                return False
+            if not getattr(self, 'is_runq_compose', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_between",
+                    "is_runq_computed_flag")):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if self.is_error:
+                return False
+            if self.cond_lean is not None:
+                return False
+            if self.where_text is not None:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            self._fbm_effect_compose = True
+        if self.name == "or_else" \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-vi-8) Computed-flag family, or_else only
+            # (name-gated; and_also lands in vi-9 as its own per-word box
+            # on the same statement shape; no other computed-flag words
+            # remain after the pair).
+            # One `eval` on the first variable quotation (via a dip),
+            # then a branch whose flag is B's single output, one arm a
+            # concrete literal and the other `[eval]` on the second
+            # quotation; single-equation `where` (`F = if B != 0 ...`)
+            # substitutes into the output stack (direct form, as in
+            # 2.1c-i/between); the shared tail leaves the
+            # bare-variable-test `if` inline (as in vi-3 choose: the
+            # condition is a bare `(B1 ≠ 0)` test, so no C-lift). The
+            # two slots ride pre-mapped to their code vars (as the
+            # compose slots do in vi-6/vi-7); lit codes, both bodies,
+            # all three lookups, and both body contracts ride `with`
+            # verbatim (pre-translated, exactly as `_emit_spec_cf`
+            # spells them, queue dispatch included). The two lowercase
+            # body-output values rename to uppercase (`b`->`B1`,
+            # `c`->`C1`, whole-word -- the vi-6/vi-7 output rule,
+            # fourth instance of the class). Proof is bare `fbm_verify`.
+            # The Python `_prepare_runq_computed_flag` prepare stays
+            # (the `_emit_spec_cf` emitter was deleted in vii: zero
+            # callers).
+            if self.is_recursive:
+                return False
+            if not getattr(self, 'is_runq_computed_flag', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_between",
+                    "is_runq_compose")):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if self.is_error:
+                return False
+            if self.cond_lean is not None:
+                return False
+            if self.where_text is None:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            self._fbm_effect_cf = True
+        if self.name == "and_also" \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-vi-9) Computed-flag family, and_also only
+            # (name-gated; or_else landed in vi-8 on the same statement
+            # shape; the pair completes the computed-flag family).
+            # Same shape as vi-8 or_else (dip-dispatched first eval,
+            # flag-branch with one concrete arm and one `[eval]` arm,
+            # single-equation `where` substituted direct, bare-var-test
+            # `if` left inline, slots pre-mapped, lit/bodies/lookups/
+            # contracts `with` verbatim, `b`->`B1` / `c`->`C1` renames)
+            # except the concrete arm is the else-branch (`0`) and the
+            # `[eval]` arm the then-branch (`C`) -- probed via the same
+            # `_emit_fbm_effect_cf` path: the elaborated statement is
+            # binder-multiset-equal and pre/post/hyp-identical modulo
+            # the B1/C1 rename, and bare `fbm_verify` closes (zero
+            # macro changes, same as vi-5/vi-6/vi-7).
+            # The Python `_prepare_runq_computed_flag` prepare stays
+            # (the `_emit_spec_cf` emitter was deleted in vii: zero
+            # callers).
+            if self.is_recursive:
+                return False
+            if not getattr(self, 'is_runq_computed_flag', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_between",
+                    "is_runq_compose")):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if self.is_error:
+                return False
+            if self.cond_lean is not None:
+                return False
+            if self.where_text is None:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            self._fbm_effect_cf = True
+        if self.name == "sort2" \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-vi-2) Single-literal-`?` cond family, sort2 only
+            # (name-gated; choose landed in vi-3 as its own per-word box
+            # on the same statement shape; branch / between? / bi / bi2 /
+            # or_else / and_also are different proof shapes and stay on
+            # the Python path until their boxes land).
+            # One `?` dispatching on a quotation literal, fixed fuel,
+            # no body hypotheses; equational `where` substitutes into
+            # the output stacks (direct form) and the `(if ...)` outputs
+            # pre-lift to C-vars in post order (top-first, as `_spec_emit`
+            # numbers them) so the macro assembles byte-identically;
+            # proof is bare `fbm_verify` (the C-lifted statement is what
+            # the tactic closes today -- probed: inline ifs stall the
+            # splitter on the `A > B` / `A < B` mismatch). The Python
+            # `_prepare_runq_cond` / `_emit_spec_cond` builders stay
+            # live (vii kept them: lib `atan_shared_abs_pair`).
+            if self.is_recursive:
+                return False
+            if not getattr(self, 'is_runq_cond', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if self.is_error:
+                return False
+            if self.cond_lean is not None:
+                return False
+            # (cond preparation keeps the equations local, so parse
+            # here: equational `where` only, anything else parks.)
+            if self.where_text is None:
+                return False
+            try:
+                _cond_eqs = parse_where_clauses(self.where_text)
+            except ValueError:
+                return False
+            if not _cond_eqs:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if sum(1 for t in flat if t == "?") != 1:
+                return False
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            self._fbm_effect_cond = True
+        if self.name == "abs" \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-vi-10) Single-literal-`?` cond family, abs only
+            # (name-gated; min lands in vi-11 as its own per-word box
+            # on the same statement shape; max / clamp / pick stay on
+            # the Python path until their boxes land).
+            # One `?` dispatching on a quotation literal with a callee
+            # prefix (`dup negitive? [ -1 * ] ?`: the flag is the
+            # comparison if-expression `N < 0`, so the single output
+            # pre-lifts to C0 exactly as sort2's outputs do — unlike
+            # the bare-variable-test choose shape, no inline
+            # exception); equational `where` substitutes into the
+            # output stack (direct form, as in 2.1c-i). Proof is bare
+            # `fbm_verify` (probed in /tmp/probe_absmin.lean: the
+            # elaborated statement is binder-multiset-equal and
+            # pre/post/hyp-identical to the Python theorem, and bare
+            # `fbm_verify` closes with zero macro changes).
+            # The Python `_prepare_runq_cond` / `_emit_spec_cond`
+            # builders stay live (vii kept them: lib
+            # `atan_shared_abs_pair` still routes to `_emit_spec_cond`).
+            if self.is_recursive:
+                return False
+            if not getattr(self, 'is_runq_cond', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if self.is_error:
+                return False
+            if self.cond_lean is not None:
+                return False
+            if self.where_text is None:
+                return False
+            try:
+                _cond_eqs = parse_where_clauses(self.where_text)
+            except ValueError:
+                return False
+            if not _cond_eqs:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if sum(1 for t in flat if t == "?") != 1:
+                return False
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            self._fbm_effect_cond = True
+        if self.name == "min" \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-vi-11) Single-literal-`?` cond family, min only
+            # (name-gated; abs landed in vi-10 on the same statement
+            # shape; max / clamp / pick stay on the Python path until
+            # their boxes land).
+            # One `?` via the inlined `sort2` region (`sort2 drop`:
+            # the flag is the comparison if-expression `A < B`, so
+            # the single output pre-lifts to C0 exactly as abs does);
+            # equational `where` substitutes into the output stack
+            # (direct form, as in 2.1c-i). Proof is bare `fbm_verify`
+            # (probed in /tmp/probe_absmin.lean: binder-multiset-equal
+            # and pre/post/hyp-identical, zero macro changes).
+            # The Python `_prepare_runq_cond` / `_emit_spec_cond`
+            # builders stay live (vii kept them: lib
+            # `atan_shared_abs_pair` still routes to `_emit_spec_cond`).
+            if self.is_recursive:
+                return False
+            if not getattr(self, 'is_runq_cond', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if self.is_error:
+                return False
+            if self.cond_lean is not None:
+                return False
+            if self.where_text is None:
+                return False
+            try:
+                _cond_eqs = parse_where_clauses(self.where_text)
+            except ValueError:
+                return False
+            if not _cond_eqs:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if sum(1 for t in flat if t == "?") != 1:
+                return False
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            self._fbm_effect_cond = True
+        if self.name == "max" \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-vi-12) Single-literal-`?` cond family, max only
+            # (name-gated; min landed in vi-11 on the same statement
+            # shape; clamp lands in vi-13 as its own per-word box;
+            # pick stays on the Python path until its box lands).
+            # One `?` via the inlined `sort2` region (`sort2 nip`:
+            # the flag is the comparison if-expression `A < B`, so
+            # the single output pre-lifts to C0 exactly as min does);
+            # equational `where` substitutes into the output stack
+            # (direct form, as in 2.1c-i). Proof is bare `fbm_verify`
+            # (probed in /tmp/probe_maxclamp.lean: binder-multiset-equal
+            # and pre/post/hyp-identical, zero macro changes).
+            # The Python `_prepare_runq_cond` / `_emit_spec_cond`
+            # builders stay live (vii kept them: lib
+            # `atan_shared_abs_pair` still routes to `_emit_spec_cond`).
+            if self.is_recursive:
+                return False
+            if not getattr(self, 'is_runq_cond', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if self.is_error:
+                return False
+            if self.cond_lean is not None:
+                return False
+            if self.where_text is None:
+                return False
+            try:
+                _cond_eqs = parse_where_clauses(self.where_text)
+            except ValueError:
+                return False
+            if not _cond_eqs:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if sum(1 for t in flat if t == "?") != 1:
+                return False
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            self._fbm_effect_cond = True
+        if self.name == "clamp" \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-vi-13) Multi-`?` cond family, clamp only
+            # (name-gated; max landed in vi-12 on the single-`?`
+            # statement shape; pick stays on the Python path until
+            # its box lands).
+            # Two `?`s via the inlined `max`/`min` regions (`dig max
+            # min`): each flag is a comparison if-expression, so the
+            # single output pre-lifts to C0; the equational `where`
+            # substitutes into the output stack (direct form, as in
+            # 2.1c-i). The `when` clause (`LO <= HI`) bridges onto
+            # the shared `cond_lean` attribute so the tail emits
+            # `requires` (the multi prepare keeps it local as an `hw`
+            # binder string, same bridge pattern as vi-4 branch — the
+            # macro binds it as `hw`, exactly as the Python path
+            # spells it, so zero binder renames). Proof is bare
+            # `fbm_verify` (probed in /tmp/probe_maxclamp.lean:
+            # binder-multiset-equal and pre/post/hyp-identical, zero
+            # macro changes).
+            # The Python `_prepare_runq_cond` / `_emit_spec_cond`
+            # builders stay live (vii kept them: lib
+            # `atan_shared_abs_pair` still routes to `_emit_spec_cond`).
+            if self.is_recursive:
+                return False
+            if not getattr(self, 'is_runq_cond', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if self.is_error:
+                return False
+            if self.cond is None:
+                return False
+            try:
+                self.cond_lean = translate_expr(self.cond)
+            except ExprError:
+                return False
+            if self.where_text is None:
+                return False
+            try:
+                _cond_eqs = parse_where_clauses(self.where_text)
+            except ValueError:
+                return False
+            if not _cond_eqs:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if sum(1 for t in flat if t == "?") != 2:
+                return False
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            self._fbm_effect_cond = True
+        if self.name == "__math_sqrt_ffp_uqfl13__pick" \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-vi-14) Single-literal-`?` cond family, pick only
+            # (name-gated; max/clamp landed in vi-12/vi-13 on the same
+            # statement shape; the cond family is complete with this
+            # box).
+            # One `?` dispatching on a quotation literal with a long
+            # callee prefix (`dup inc dup * dig le ... ?`: the flag is
+            # the comparison if-expression `(X+1)*(X+1) <= N`, so the
+            # single output pre-lifts to C0 exactly as abs/min/max do);
+            # equational `where` substitutes into the output stack
+            # (direct form, as in 2.1c-i). Proof is bare `fbm_verify`
+            # (probed in /tmp/probe_pick.lean: binder-multiset-equal
+            # and pre/post/hyp-identical, zero macro changes).
+            # The Python `_prepare_runq_cond` / `_emit_spec_cond`
+            # builders stay live (vii kept them: lib
+            # `atan_shared_abs_pair` still routes to `_emit_spec_cond`).
+            if self.is_recursive:
+                return False
+            if not getattr(self, 'is_runq_cond', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if self.is_error:
+                return False
+            if self.cond_lean is not None:
+                return False
+            if self.where_text is None:
+                return False
+            try:
+                _cond_eqs = parse_where_clauses(self.where_text)
+            except ValueError:
+                return False
+            if not _cond_eqs:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if sum(1 for t in flat if t == "?") != 1:
+                return False
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn") for t in flat):
+                return False
+            self._fbm_effect_cond = True
+        if self.name in ("true", "false", "--", "++",
+                "drop2", "dig", "bury", "rot", "over", "dup2",
+                "nip", "tuck", "zero?", "not", "nz?", "truthy?",
+                "falsey?", "!=", "bxor", "and", "or", "nand", "nor") \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (Parked: `pred`/`succ` (`N == N N-1`) stay on the Python
+            # path — their second output is bare arithmetic, which the
+            # macro grammar reads as application (`N (N-1)`:
+            # "Function expected at N"); parenthesizing does not help
+            # (still one application). Lifting to a C-var would change
+            # binders vs the Python inline statement, i.e. new proof
+            # machinery beyond a flag — parked permanently (grammar
+            # limitation, recorded in HELP.md), not silently renamed.
+            # (2.1c-B1) Plain core family: straight-line defined
+            # words with no `when`/`where`/ERROR, no quotation slots,
+            # no runq/quot/recursion, plain-`Spec` flat program.
+            # Statement renders via the generic `_emit_fbm_effect`
+            # tail (comparison-coercion `(if ...)` outputs lift to
+            # C-vars exactly as `_lift_post_conditionals` does them;
+            # bare-variable-test `if`s stay inline, same exception).
+            # Proof is bare `fbm_verify` (callees resolve via whnf).
+            # Python `_emit_spec_normal` stays live (vii kept it: 37
+            # lib users plus parked `pred`/`succ`).
+            if self.is_recursive:
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if self.is_error:
+                return False
+            if self.cond_lean is not None:
+                return False
+            if self.where_text is not None:
+                return False
+            if any(isinstance(e, str) and e.startswith("[")
+                   for e in list(self.in_elems) + list(self.out_elems)):
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn", "?",
+                         "eval", "cons") for t in flat):
+                return False
+            self._fbm_effect_plain = True
+        if self.name in ("<=", ">=") \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-B2) Single-equation `where` family: `<=` / `>=`
+            # only (name-gated; no other core word carries a bare
+            # `where` without `when`/runq — `when`+`where` is empty
+            # in core, verified by census: the only core `requires`
+            # words already migrated are loop/times/seq/range/count
+            # and clamp).
+            # Equational `where` substitutes into the output stack
+            # (direct form, as in 2.1c-i); the shared tail then lifts
+            # the top-level `(if ...)` to C0 exactly as
+            # `_lift_post_conditionals` does it (Python `le_effect` /
+            # `ge_effect` carry the same C0 binder). Proof is bare
+            # `fbm_verify`. Python `_emit_spec_normal` stays live
+            # (vii kept it: 37 lib users plus parked `pred`/`succ`).
+            if self.is_recursive:
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if self.is_error:
+                return False
+            if self.cond_lean is not None:
+                return False
+            if self.where_text is None or not self.where_eqs:
+                return False
+            if any(isinstance(e, str) and e.startswith("[")
+                   for e in list(self.in_elems) + list(self.out_elems)):
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn", "?",
+                         "eval", "cons") for t in flat):
+                return False
+            self._fbm_effect_where = True
+        if self.name in ("swapd", "dupd", "empty?") \
+                and self.by_proof is None and self.by_induction is None \
+                and self.by_assume is None:
+            # (2.1c-B3) Quot-wrapper + stack-observing family:
+            # `swapd`/`dupd` (bodies are `q<`/`q>` around one prim —
+            # the flat inlines to quot-stack ops, which `fbm_verify`
+            # already handles on the vi-1 path) and `empty?` (flat
+            # observes the stack via `depth`, so the head is
+            # `SpecExact` and the tail must emit the `exact` kind;
+            # its single comparison output stays inline exactly as
+            # `_emit_spec_exact` leaves it — no C-lift, unlike the
+            # normal-path words).
+            # Proof is bare `fbm_verify`. Python `_emit_spec_normal`
+            # stays live (vii kept it); the `_emit_spec_exact` emitter
+            # was deleted in vii (zero callers) and the tail bridges
+            # the `exact` kind directly.
+            if self.is_recursive:
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if self.is_error:
+                return False
+            if self.cond_lean is not None:
+                return False
+            if self.where_text is not None:
+                return False
+            if any(isinstance(e, str) and e.startswith("[")
+                   for e in list(self.in_elems) + list(self.out_elems)):
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", ".", "getc", "rand",
+                         "clock", "exit", "putc", "putn", "?",
+                         "eval", "cons") for t in flat):
+                return False
+            self._fbm_effect_stackobs = True
+        if self.by_assume is not None:
+            # (2.1c-ii) Recursive-statement axioms only: gcd + sqrt
+            # base/next. All three prepare via the recursive path
+            # (recursion prepares before quot/runQ dispatch, so all
+            # is_quot/is_runq* flags are False) with no fun slots,
+            # no ERROR, and the plain-`Spec` route. The `@by-axiom`
+            # justification rides the macro clause (plus a `-- ASSUMED:`
+            # source comment for check.py); equational `where` rides
+            # substituted into the output stacks, as in 2.1c-i.
+            # vii generalizes beyond this name set.
+            if self.by_proof is not None:
+                return False
+            if getattr(self, 'is_quot', False):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if self.is_error:
+                return False
+            if getattr(self, 'rec_fun_slots', None):
+                return False
+            if self.name != "gcd" and not (self.name.endswith("__base")
+                    or self.name.endswith("__next")):
+                return False
+            if self.where_text is not None and not self.where_eqs:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit") for t in flat):
+                return False
+        if self.by_proof is not None:
+            # (2.1c-i) Non-recursive straight-line `@by-proof` only:
+            # no recursion/runq/quotation (their statements need
+            # self/lit/hbody support from later sub-steps), and the
+            # plain-`Spec` route only (mirror `emit()`: no ERROR,
+            # no stack-observing prims in the flat program, which
+            # would route to `SpecErr`/`SpecExact`). Induction and
+            # axioms land in 2.1c-iii/iv and 2.1c-ii.
+            # (2.1c-iv-d) Frontier callers with the loop-plain flag
+            # (`range`, then `count`) ride the verbatim-`with` path,
+            # which carries the rec self/lit support, so they are
+            # exempt from the no-recursion rule.
+            if ((self.is_recursive
+                    and not getattr(self, '_fbm_effect_loop_plain', False))
+                    or getattr(self, 'is_quot', False)):
+                return False
+            if any(getattr(self, f, False) for f in (
+                    "is_runq", "is_runq_cond", "is_runq_direct",
+                    "is_runq_between", "is_runq_compose",
+                    "is_runq_computed_flag")):
+                return False
+            if self.is_error:
+                return False
+            flat = [t for t in self.prog_tokens.get(self.name, [])
+                    if isinstance(t, str)]
+            if any(t in ("clr", "depth", ".", "getc", "rand",
+                         "clock", "exit") for t in flat):
+                return False
+        elif (self.by_assume is None and self.by_induction is None
+              and self.name in self.defs
+              and not getattr(self, '_fbm_effect_loop_plain', False)
+              and not getattr(self, '_fbm_effect_runq', False)
+              and not getattr(self, '_fbm_effect_cond', False)
+              and not getattr(self, '_fbm_effect_branch', False)
+              and not getattr(self, '_fbm_effect_between', False)
+              and not getattr(self, '_fbm_effect_compose', False)
+              and not getattr(self, '_fbm_effect_cf', False)
+              and not getattr(self, '_fbm_effect_plain', False)
+              and not getattr(self, '_fbm_effect_where', False)
+              and not getattr(self, '_fbm_effect_stackobs', False)):
+            return False
+        # (2.1c-i) `@by-proof` words may carry an equational
+        # `where`/`ensures` (e.g. `M = X/10^N`): the emitter
+        # substitutes the translated witnesses into the output
+        # stacks, mirroring `_out_stack_lean(wit)`, so the macro
+        # never sees F♭m syntax. Non-equational `where` (no
+        # `where_eqs`) stays on the Python path.
+        if (self.by_proof is not None or self.by_assume is not None
+                or self.by_induction is not None):
+            if self.where_text is not None and not self.where_eqs:
+                return False
+        else:
+            # (2.1c-vi-2) The cond box carries `where` text with the
+            # equations substituted into the stacks (as in 2.1c-i);
+            # flag-scoped, no effect when unset.
+            if self.where_eqs is not None \
+                    and not getattr(self, '_fbm_effect_cond', False) \
+                    and not getattr(self, '_fbm_effect_between', False) \
+                    and not getattr(self, '_fbm_effect_cf', False) \
+                    and not getattr(self, '_fbm_effect_where', False):
+                return False
+            if self.where_text is not None \
+                    and self.name not in ("rand", "getc") \
+                    and not getattr(self, '_fbm_effect_cond', False) \
+                    and not getattr(self, '_fbm_effect_between', False) \
+                    and not getattr(self, '_fbm_effect_cf', False) \
+                    and not getattr(self, '_fbm_effect_where', False):
+                return False
+        if self.name in ("rand", "getc") and self.where_text is None:
+            return False
+        for i, e in enumerate(self.in_elems):
+            if e in ("...", "∅") or re.fullmatch(r"\.\.[A-Za-z_][A-Za-z0-9_]*", e):
+                if i != 0:
+                    return False
+                continue
+            if e.startswith("["):
+                # (2.1c-iii) a single fun slot rides pre-mapped to its
+                # code var (see `_emit_fbm_effect`); counts are gated
+                # above. (2.1c-iv-a) `loop` and (2.1c-iv-b) `times`
+                # ride the same way. (2.1c-vi-1) runq slots ride
+                # pre-mapped to q (see `_emit_fbm_effect_runq`).
+                # (2.1c-vi-4) branch slots ride pre-mapped to their
+                # code vars (see `_emit_fbm_effect_branch`).
+                # (2.1c-vi-8/vi-9) computed-flag slots ride pre-mapped
+                # to their code vars (see `_emit_fbm_effect_cf`).
+                if self.by_induction is None and not getattr(
+                        self, '_fbm_effect_loop_plain', False) \
+                        and not getattr(self, '_fbm_effect_runq', False) \
+                        and not getattr(self, '_fbm_effect_branch', False) \
+                        and not getattr(self, '_fbm_effect_compose', False) \
+                        and not getattr(self, '_fbm_effect_cf', False):
+                    return False
+                continue
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", e):
+                return False
+        for i, e in enumerate(self.out_elems):
+            if e in ("...", "∅") or re.fullmatch(r"\.\.[A-Za-z_][A-Za-z0-9_]*", e):
+                # (2.1c-vi-6/vi-7) bi/bi2 output two slot rests
+                # (`..S ..T`); the macro path derives its own
+                # `..R S1 T1` stacks from the compose spec, so rest
+                # positions ride exempt (load-bearing: re-verified per
+                # box, vi-7 re-confirms for the with-prefix shape).
+                if getattr(self, '_fbm_effect_compose', False):
+                    continue
+                if i != 0:
+                    # (2.1c-iii) `pushtop` outputs `A ..R`: a non-first
+                    # named rest is allowed when the output assembles
+                    # with `++` (the verbatim path preserves positions;
+                    # the element path would mis-order). `...`/`∅` and
+                    # element-path outputs stay on the Python path.
+                    if self.by_induction is None:
+                        return False
+                    if not re.fullmatch(r"\.\.[A-Za-z_][A-Za-z0-9_]*", e):
+                        return False
+                    try:
+                        _wit = {}
+                        if self.where_eqs:
+                            _wit = dict(zip(
+                                [lhs for lhs, _ in self.where_eqs],
+                                self.witnesses))
+                        _assembled = self._out_stack_lean(_wit)
+                    except Exception:
+                        return False
+                    if "++" not in _assembled:
+                        return False
+                    continue
+                continue
+            if e.startswith("["):
+                # (2.1c-iii) as for inputs above. (2.1c-iv-a/b)
+                # `loop`/`times` ride the same way. (2.1c-vi-1) runq
+                # slots ride pre-mapped to q (see
+                # `_emit_fbm_effect_runq`). (2.1c-vi-4) branch emits
+                # no output slots (single bare rest), so this arm is
+                # dead on the branch path; exempted for symmetry.
+                # (2.1c-vi-8/vi-9) computed-flag emits no output slots
+                # either (single value); exempted for symmetry.
+                if self.by_induction is None and not getattr(
+                        self, '_fbm_effect_loop_plain', False) \
+                        and not getattr(self, '_fbm_effect_runq', False) \
+                        and not getattr(self, '_fbm_effect_branch', False) \
+                        and not getattr(self, '_fbm_effect_compose', False) \
+                        and not getattr(self, '_fbm_effect_cf', False):
+                    return False
+                continue
+        if "ERROR" in self.in_elems:
+            return False
+        return True
+
+    def _emit_fbm_effect(self):
+        """Emit one `fbm_effect` declaration. Stacks reuse the
+        already-translated Lean expressions (`out_vars`, `cond_lean`);
+        `(if ...)` outputs lift to fresh value/hypothesis pairs via
+        `with` (same bare-variable-test exception as
+        `_lift_post_conditionals`). Records `was_spec` so downstream
+        callee-dep computation keeps working."""
+        ctx = self
+        # (2.1b) Quotation words render from the `quot_*` fields
+        # (no `in_vars`/`out_vars` on that path).
+        if getattr(ctx, 'is_quot', False):
+            return self._emit_fbm_effect_quot()
+        if getattr(ctx, '_fbm_effect_runq', False):
+            return self._emit_fbm_effect_runq()
+        if getattr(ctx, '_fbm_effect_cond', False):
+            return self._emit_fbm_effect_cond()
+        if getattr(ctx, '_fbm_effect_branch', False):
+            return self._emit_fbm_effect_branch()
+        if getattr(ctx, '_fbm_effect_between', False):
+            return self._emit_fbm_effect_between()
+        if getattr(ctx, '_fbm_effect_compose', False):
+            return self._emit_fbm_effect_compose()
+        if getattr(ctx, '_fbm_effect_cf', False):
+            return self._emit_fbm_effect_cf()
+
+        def rest_lean(e):
+            if e == "...":
+                return "..."
+            if e == "∅":
+                return "∅"
+            m = re.fullmatch(r"\.\.([A-Za-z_][A-Za-z0-9_]*)", e)
+            if m:
+                return f".. {m.group(1)}"
+            return None
+
+        ins, vi = [], 0
+        for e in ctx.in_elems:
+            r = rest_lean(e)
+            if r is not None:
+                ins.append(r)
+            else:
+                ins.append(ctx.in_vars[vi])
+                vi += 1
+        # (2.1c-i) `@by-proof` outputs use the `where`-substituted
+        # translated witnesses (mirroring `_out_stack_lean(wit)` in
+        # `_emit_spec_normal`), so the macro assembles exactly the
+        # Python statement and the verbatim tactic proves it.
+        wit = {}
+        if (ctx.by_proof is not None or ctx.by_assume is not None
+                or ctx.by_induction is not None
+                or getattr(ctx, '_fbm_effect_where', False)) \
+                and ctx.where_eqs:
+            wit = dict(zip([lhs for lhs, _ in ctx.where_eqs],
+                           ctx.witnesses))
+        outs, vo = [], 0
+        for e in ctx.out_elems:
+            r = rest_lean(e)
+            if r is not None:
+                outs.append(r)
+            elif e == "ERROR":
+                outs.append("ERROR")
+            else:
+                outs.append(wit.get(ctx.out_vars[vo], ctx.out_vars[vo]))
+                vo += 1
+        if ctx.by_induction is not None or getattr(
+                ctx, '_fbm_effect_loop_plain', False):
+            # (2.1c-iii) Rest-anywhere/splice output: the emitted
+            # `_out_stack_lean` string (with the fun slot already
+            # mapped to its code var, as above) rides verbatim as the
+            # single output stack -- the same `++` discriminator the
+            # macro uses. Bare-arithmetic second outputs (`pred`/
+            # `succ`) stay Python permanently: the macro grammar cannot
+            # express them, so they never migrate (vii recorded).
+            # (2.1c-iv-a) `loop` rides the same verbatim path.
+            assembled = self._out_stack_lean(wit)
+            if "++" in assembled:
+                if "(if " in assembled:
+                    return ctx.problem(
+                        "comparison output on the @by-induction path")
+                outs = [assembled]
+        if getattr(ctx, '_fbm_effect_plain', False):
+            # (2.1c-B1) Bare arithmetic outputs (`N-1`, `N+1`) must
+            # ride parenthesised: the macro's `termElems` splits
+            # juxtaposed uppercase-led chains, so `N N-1` would parse
+            # as application `N (N-1)` ("Function expected at N")
+            # instead of two stack elements. Single-output words
+            # (`--`: `N-1` alone) parse fine, but parenthesizing is
+            # statement-identical, so the rule is unconditional here.
+            # Already-parenthesised terms (`(if ...)`, `(xor ...)`,
+            # C-vars) ride untouched; flag-scoped, zero effect unset.
+            fixed = []
+            for o in outs:
+                if o in ("...", "∅", "ERROR") or o.startswith(".. ") \
+                        or o.startswith("("):
+                    fixed.append(o)
+                elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", o) \
+                        or re.fullmatch(r"-?\d+", o):
+                    fixed.append(o)
+                else:
+                    fixed.append(f"({o})")
+            outs = fixed
+        return self._emit_fbm_effect_tail(ins, outs, [])
+
+    def _emit_fbm_effect_runq(self):
+        """Emit one `fbm_effect` for the single-variable-eval family
+        (2.1c-vi-1): `slip`, `dip`, `dipd`, `run`, `sip`, `sipd`.
+        The quotation slot rides pre-mapped to its code var (as the
+        fun slot does on the loop-plain path), so the macro sees
+        plain stacks; a differing output rest rides an
+        emitter-supplied `(S : Stack)` with-item (the macro binds
+        only the input rest); lit codes, the body, and the
+        lookup/body contracts (pre-translated, queue dispatch
+        included) ride `with` verbatim. Proof is bare `fbm_verify`
+        (callees resolve via whnf, as on the loop-plain path).
+        The Python `_prepare_runq` prepare stays (the
+        `_emit_spec_runq` emitter was deleted in vii: zero callers)."""
+        ctx = self
+        if ctx.cond_lean is not None or ctx.where_text is not None:
+            return ctx.problem("vi-1 runq takes no when/where")
+        if ctx.by_proof is not None or ctx.by_induction is not None \
+                or ctx.by_assume is not None:
+            return ctx.problem("vi-1 runq takes no proof clause")
+        # (2.1c-vi-1) The code var rides UPPERCASE (`Q`, as on the
+        # loop-plain path): the macro's `termElems` splits juxtaposed
+        # stack elements only for uppercase-led chains (a lowercase
+        # `q B` stays one function application and mistypes). The
+        # Python `runq_q` (`q`) stays for the parked Python path; the
+        # macro path maps the slot to `Q` everywhere (stacks +
+        # `hlookup`/`hbody`). Park-fast on collision with an effect
+        # variable.
+        qcode = "Q"
+        taken_vars = set()
+        for e in ctx.in_elems + ctx.out_elems:
+            if e in ("...", "∅") or re.fullmatch(
+                    r"\.\.([A-Za-z_][A-Za-z0-9_]*)", e):
+                continue
+            if _parse_quot_slot(e) is not None:
+                continue
+            taken_vars.add(e)
+        if qcode in taken_vars:
+            return ctx.problem(
+                f"vi-1 runq code var {qcode} collides with an effect variable")
+
+        def rest_lean(e):
+            if e == "...":
+                return "..."
+            if e == "∅":
+                return "∅"
+            m = re.fullmatch(r"\.\.([A-Za-z_][A-Za-z0-9_]*)", e)
+            if m:
+                return f".. {m.group(1)}"
+            return None
+
+        def rest_name(e):
+            m = re.fullmatch(r"\.\.([A-Za-z_][A-Za-z0-9_]*)", e)
+            return m.group(1) if m else None
+
+        in_slot = None
+        ins = []
+        for e in ctx.in_elems:
+            r = rest_lean(e)
+            if r is not None:
+                ins.append(r)
+                continue
+            s = _parse_quot_slot(e)
+            if s is not None:
+                if s[0] != "ptr" or in_slot is not None:
+                    return ctx.problem(
+                        f"vi-1 runq input needs one pointer slot, found {e!r}")
+                in_slot = e
+                ins.append(qcode)
+                continue
+            ins.append(e)
+        if in_slot is None:
+            return ctx.problem("vi-1 runq input needs one pointer slot")
+        outs = []
+        for e in ctx.out_elems:
+            r = rest_lean(e)
+            if r is not None:
+                outs.append(r)
+                continue
+            if e == "ERROR":
+                return ctx.problem("vi-1 runq takes no ERROR")
+            s = _parse_quot_slot(e)
+            if s is not None:
+                if s[0] != "ptr" or e != in_slot:
+                    return ctx.problem(
+                        "vi-1 runq output slot must repeat the input slot, "
+                        f"found {e!r}")
+                outs.append(qcode)
+                continue
+            outs.append(e)
+        # Output rest: the macro binds only the input rest, so a
+        # differing output rest rides an emitter-supplied with-item
+        # (same rest: the macro auto-binds it, nothing to supply).
+        in_rest = None
+        for e in ctx.in_elems:
+            if rest_name(e) is not None:
+                in_rest = rest_name(e)
+        out_rest = None
+        for e in ctx.out_elems:
+            if rest_name(e) is not None:
+                out_rest = rest_name(e)
+        with_items = []
+        if out_rest is not None and out_rest != in_rest:
+            with_items.append(f"({out_rest} : Stack)")
+        with_items += [f"({lit} : Int)" for lit in ctx.runq_lit_vars]
+        with_items.append(f"({ctx.runq_body} : List Tok)")
+        with_items += ctx._spec_lit_hyps()
+        with_items.append(
+            f"(hlookup : lookup defs {qcode} = some {ctx.runq_body})")
+        # (2.1c-vi-1) The pre-translated body stacks/queue name the
+        # Python code var (`q`); rewrite whole-word to the macro-path
+        # `Q` (`run` queues the code itself: `(q) :: qq`). `\b`
+        # guards `qq`. Only `run` is affected.
+        qpat = re.compile(r"\b" + re.escape(ctx.runq_q) + r"\b")
+        bin_ = qpat.sub(qcode, ctx.runq_body_in_stack)
+        qd = qpat.sub(qcode, ctx.runq_queue_dispatch)
+        bout = qpat.sub(qcode, ctx.runq_body_out_stack)
+        with_items.append(
+            f"(hbody : Spec {ctx.runq_body} "
+            f"(fun st qu _ _ acts d => st = {bin_} ∧ "
+            f"qu = {qd} ∧ acts = [] ∧ d = defs) "
+            f"(fun s' q' acts' d' => s' = {bout} ∧ "
+            f"q' = {qd} ∧ acts' = [] ∧ d' = defs))")
+        return self._emit_fbm_effect_tail(ins, outs, with_items)
+
+    def _emit_fbm_effect_cond(self):
+        """Emit one `fbm_effect` for the single-literal-`?` cond family
+        (2.1c-vi-2/vi-3/vi-10/vi-11/vi-12/vi-13): `sort2` / `choose` /
+        `abs` / `min` / `max` / `clamp` (each name-gated; clamp rides
+        the multi-`?` prepare with a `when` clause bridged to
+        `requires`, same bridge pattern as vi-4 branch).
+        The `where` equations substitute into the output stacks (direct
+        form, as in 2.1c-i), the rest rides explicit (`.. R`: the Python
+        cond path defaults an absent rest marker to `R`, and the macro
+        must bind the same name), lit codes and their lookups ride
+        `with` verbatim, and the `(if ...)` outputs pre-lift to fresh
+        `C`-vars in POST order (top-first, exactly as `_spec_emit` /
+        `_lift_post_conditionals` number them -- the tail's own lift
+        would number in effect order, so the pre-lift leaves it a
+        no-op). The bare-variable-test exception matches
+        `_lift_post_conditionals`. Proof is bare `fbm_verify`.
+        The Python `_prepare_runq_cond` / `_emit_spec_cond`
+        builders stay live (vii kept them for lib
+        `atan_shared_abs_pair`)."""
+        ctx = self
+        if ctx.by_proof is not None or ctx.by_induction is not None \
+                or ctx.by_assume is not None:
+            return ctx.problem("vi-2 cond takes no proof clause")
+        got = ctx._cond_rest_vars(ctx.in_elems, ctx.out_elems)
+        if got is None:
+            return False
+        in_vars, out_vars, rest_name = got
+        if rest_name is None:
+            return ctx.problem("vi-2 cond needs a preserved rest")
+        where_rhs = ctx._cond_where_rhs(ctx.where_text, in_vars,
+                                        out_vars, rest_name)
+        if where_rhs is None:
+            return False
+        out_direct = [where_rhs.get(v, v) for v in out_vars]
+        # Pre-lift in post (top-first) order; each element holds at
+        # most one `(if ...)` on this path.
+        taken = " ".join(in_vars + out_vars + ctx.runq_lit_vars
+                           + [rest_name]
+                           + ([ctx.where_text] if ctx.where_text else []))
+        lifted_top_first = []
+        extra_binders = []
+        extra_hyps = []
+        for o in reversed(out_direct):
+            start = o.find("(if ")
+            if start < 0:
+                lifted_top_first.append(o)
+                continue
+            depth = 0
+            end = None
+            for i in range(start, len(o)):
+                if o[i] == "(":
+                    depth += 1
+                elif o[i] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        end = i + 1
+                        break
+            if end is None:
+                return ctx.problem(f"unbalanced parens in output {o!r}")
+            ite = o[start:end]
+            m = re.fullmatch(
+                r"\(if \(([A-Za-z_][A-Za-z0-9_']*) (≠|=) 0\) "
+                r"then (.*) else (.*)\)", ite, re.DOTALL)
+            if (m is not None and "(if " not in m.group(3)
+                    and "(if " not in m.group(4)):
+                lifted_top_first.append(o)
+                continue
+            k = 0
+            while re.search(rf"\bC{k}\b", taken):
+                k += 1
+            var, hyp = f"C{k}", f"hC{k}"
+            taken += f" {var} {hyp}"
+            lifted_top_first.append(o[:start] + var + o[end:])
+            extra_binders.append(f"({var} : Int)")
+            extra_hyps.append(f"({hyp} : {var} = {ite})")
+        out_lifted = list(reversed(lifted_top_first))
+        ins = [f".. {rest_name}"] + in_vars
+        outs = [f".. {rest_name}"] + out_lifted
+        with_items = ([f"({lit} : Int)" for lit in ctx.runq_lit_vars]
+                      + extra_binders
+                      + ctx._spec_lit_hyps()
+                      + extra_hyps)
+        return self._emit_fbm_effect_tail(ins, outs, with_items)
+
+    def _emit_fbm_effect_branch(self):
+        """Emit one `fbm_effect` for the `?`-plus-trailing-`eval`
+        direct family (2.1c-vi-4): `branch` only (name-gated, one
+        decl per `requires` arm).
+        The two variable quotation slots ride pre-mapped to their
+        code vars (as the runq slot does in vi-1), so the macro
+        sees plain stacks; the `requires` clause rides from
+        `cond_lean` via the shared tail (the macro binds it as
+        `hw`; the Python `_emit_spec_direct` names it `hf` -- the
+        single documented binder delta). Lit codes, both bodies,
+        both output rests, all three lookups, and the chosen arm's
+        body contract ride `with` verbatim (pre-translated, exactly
+        as `_emit_spec_direct` spells them). Proof is bare
+        `fbm_verify`. The Python `_prepare_runq_direct` prepare
+        stays (the `_emit_spec_direct` emitter was deleted in vii:
+        zero callers)."""
+        ctx = self
+        if ctx.by_proof is not None or ctx.by_induction is not None \
+                or ctx.by_assume is not None:
+            return ctx.problem("vi-4 branch takes no proof clause")
+        if not getattr(ctx, 'is_runq_direct', False):
+            return ctx.problem("vi-4 branch needs the ?-plus-eval shape")
+        spec = getattr(ctx, 'runq_direct_spec', None)
+        if spec is None:
+            return ctx.problem("vi-4 branch needs its runq_direct spec")
+        (cond_lean, in_rest, case_out_rest,
+         flag_var, code1, code2, body1, body2,
+         code_var, body_var) = spec
+        # Bridge the spec's `cond_lean` onto the shared attribute
+        # the tail reads for its `requires` clause (the direct
+        # prepare path never sets `self.cond_lean`); the value is
+        # the pre-translated `when` text, so the macro still never
+        # sees F♭m syntax.
+        ctx.cond_lean = cond_lean
+        # Both output rests (slot order matches the Python
+        # `(R S T)` binder group): the case rest rides the output
+        # stack, the other rides `with` for statement parity (the
+        # macro binds only the input rest, as in vi-1).
+        slot_outs = []
+        for e in ctx.in_elems:
+            s = _parse_quot_slot(e)
+            if s is not None and s[0] == "ptr":
+                r = ctx._quot_rest_name(s[2])
+                if r is None:
+                    return ctx.problem(
+                        f"vi-4 branch slot {e!r} needs a named output rest")
+                slot_outs.append(r)
+        if len(slot_outs) != 2:
+            return ctx.problem(
+                "vi-4 branch needs two quotation slots in its input")
+        with_items = ([f"({lit} : Int)" for lit in ctx.runq_lit_vars]
+                      + [f"({body1} {body2} : List Tok)"]
+                      + [f"({slot_outs[0]} {slot_outs[1]} : Stack)"]
+                      + ctx._spec_lit_hyps()
+                      + [f"(hlookup{code1} : lookup defs {code1} = "
+                           f"some {body1})",
+                           f"(hlookup{code2} : lookup defs {code2} = "
+                           f"some {body2})",
+                           ctx._spec_hbody("hbody", body_var, in_rest,
+                                           "qq", case_out_rest)])
+        ins = [f".. {in_rest}", flag_var, code1, code2]
+        outs = [f".. {case_out_rest}"]
+        return self._emit_fbm_effect_tail(ins, outs, with_items)
+
+    def _emit_fbm_effect_between(self):
+        """Emit one `fbm_effect` for the literal-[W]-via-eval between
+        family (2.1c-vi-5): `between?` only (name-gated, one decl).
+        The single-equation `where` (whose right-hand side holds the
+        top-level nested `(if ...)`) substitutes into the output stack
+        (direct form, as in 2.1c-i); the shared tail lifts it to C0
+        exactly as `_spec_emit` / `_lift_post_conditionals` do (one
+        output, so numbering coincides). The rest rides explicit
+        (`.. R`: the between prepare defaults an absent rest marker to
+        `R`, and the macro must bind the same name). Lit codes and
+        their lookups ride `with` verbatim (pre-translated, in lit
+        index order, exactly as `_emit_spec_between` spells them).
+        Proof is bare `fbm_verify`. The Python
+        `_prepare_runq_between` prepare stays (the
+        `_emit_spec_between` emitter was deleted in vii: zero
+        callers)."""
+        ctx = self
+        if ctx.by_proof is not None or ctx.by_induction is not None \
+                or ctx.by_assume is not None:
+            return ctx.problem("vi-5 between takes no proof clause")
+        if not getattr(ctx, 'is_runq_between', False):
+            return ctx.problem("vi-5 between needs the [W]-via-eval shape")
+        got = ctx._cond_rest_vars(ctx.in_elems, ctx.out_elems)
+        if got is None:
+            return False
+        in_vars, out_vars, rest_name = got
+        if rest_name is None:
+            return ctx.problem("vi-5 between needs a preserved rest")
+        if len(out_vars) != 1:
+            return ctx.problem("vi-5 between needs exactly one output value")
+        # (Single-equation parse mirroring `_prepare_runq_between`:
+        # `parse_where_clauses` splits on `\u2227`, which the nested
+        # if-expression itself contains, so the equation is split
+        # directly here.)
+        m_eq = re.split(r"(?<![=!<>])=(?![=])", ctx.where_text, maxsplit=1)
+        if len(m_eq) != 2:
+            return ctx.problem(
+                "vi-5 between needs a where clause `F = <if-expr>`")
+        where_lhs, where_rhs_text = m_eq[0].strip(), m_eq[1].strip()
+        if where_lhs != out_vars[0]:
+            return ctx.problem(
+                f"vi-5 between needs a where equation for its "
+                f"output {out_vars[0]!r} (got {where_lhs!r})")
+        try:
+            rhs_lean = translate_expr(where_rhs_text)
+        except ExprError as ex:
+            return ctx.problem(f"cannot translate where right-hand side: {ex}")
+        rhs_vars = _effect_vars([where_rhs_text])
+        bad = [v for v in rhs_vars
+               if v not in in_vars and v != rest_name]
+        if bad:
+            return ctx.problem(
+                f"where right-hand side mentions {bad[0]!r}, which is "
+                f"not an input variable")
+        ins = [f".. {rest_name}"] + in_vars
+        outs = [f".. {rest_name}", rhs_lean]
+        with_items = ([f"({lit} : Int)" for lit in ctx.runq_lit_vars]
+                      + [f"(hlookupLit{k} : {h})"
+                         for k, h in enumerate(ctx.runq_between_hyps)])
+        return self._emit_fbm_effect_tail(ins, outs, with_items)
+
+    def _emit_fbm_effect_compose(self):
+        """Emit one `fbm_effect` for the two-variable-eval compose
+        family (2.1c-vi-6/vi-7): `bi`/`bi2` (name-gated, one decl each).
+        The two variable slots ride pre-mapped to their code vars
+        (as the branch slots do in vi-4), so the macro sees plain
+        stacks; lit codes, both bodies, all three lookups, and both
+        body contracts ride `with` verbatim (pre-translated, exactly
+        as `_emit_spec_compose` spells them, queue dispatch
+        included). The two single-letter output values rename to
+        uppercase (`s`->`S1`, `t`->`T1`; only parenthesised stack
+        occurrences, the `s'` lambda binder is untouched) so the
+        macro's `termElems` splits them (same class as the vi-1
+        `q`->`Q` rewrite, but on the outputs). Proof is bare
+        `fbm_verify`. The Python `_prepare_runq_compose` prepare
+        stays (the `_emit_spec_compose` emitter was deleted in vii:
+        zero callers)."""
+        ctx = self
+        if ctx.by_proof is not None or ctx.by_induction is not None \
+                or ctx.by_assume is not None:
+            return ctx.problem("compose (bi/bi2) takes no proof clause")
+        if not getattr(ctx, 'is_runq_compose', False):
+            return ctx.problem("compose (bi/bi2) needs the two-eval shape")
+        spec = getattr(ctx, 'runq_compose_spec', None)
+        if spec is None:
+            return ctx.problem("compose (bi/bi2) needs its runq_compose spec")
+        (b1in, b1out, q1, code1, body1,
+         b2in, b2out, q2, code2, body2,
+         _fuel1, _fuel2) = spec
+        m = re.fullmatch(r"\.\.([A-Za-z_][A-Za-z0-9_]*)",
+                          ctx.in_elems[0] if ctx.in_elems else "")
+        if not m:
+            return ctx.problem("compose (bi/bi2) needs a named input rest")
+        in_rest = m.group(1)
+        in_here = (set(re.findall(r"\(([A-Za-z_][A-Za-z0-9_']*)\)",
+                                    ctx.runq_compose_in_stack))
+                  | {in_rest})
+        out_topfirst = re.findall(r"\(([A-Za-z_][A-Za-z0-9_']*)\)",
+                                    ctx.runq_compose_out_stack)
+        out_vals_top = []
+        for v in out_topfirst:
+            if v not in in_here and v not in out_vals_top:
+                out_vals_top.append(v)
+        out_vals = list(reversed(out_vals_top))
+        if len(out_vals) != 2:
+            return ctx.problem("compose (bi/bi2) needs exactly two output values")
+        taken = (set(_effect_vars(ctx.in_elems + ctx.out_elems))
+                 | set(ctx.runq_lit_vars)
+                 | {code1, code2, body1, body2, in_rest, "qq", "defs"})
+        ren = {}
+        for v in out_vals:
+            cand = v.upper() + "1"
+            if not re.fullmatch(r"[A-Z][A-Za-z0-9_']*", cand):
+                return ctx.problem(
+                    f"compose (bi/bi2) output value {v!r} has no uppercase form")
+            if cand in taken:
+                return ctx.problem(
+                    f"compose (bi/bi2) renamed output {cand!r} collides "
+                    f"with an effect variable")
+            ren[v] = cand
+            taken.add(cand)
+
+        def _rs(s):
+            for k, vv in ren.items():
+                s = s.replace(f"({k})", f"({vv})")
+            return s
+
+        b1in, b1out, q1 = _rs(b1in), _rs(b1out), _rs(q1)
+        b2in, b2out, q2 = _rs(b2in), _rs(b2out), _rs(q2)
+        ins = [f".. {in_rest}"]
+        slot_i = 0
+        for e in ctx.in_elems[1:]:
+            s_ = _parse_quot_slot(e)
+            if s_ is not None:
+                if s_[0] != "ptr" or slot_i >= 2:
+                    return ctx.problem(
+                        f"compose (bi/bi2) input needs two pointer slots, "
+                        f"found {e!r}")
+                ins.append(code1 if slot_i == 0 else code2)
+                slot_i += 1
+                continue
+            ins.append(e)
+        if slot_i != 2:
+            return ctx.problem("compose (bi/bi2) needs two quotation slots")
+        outs = [f".. {in_rest}"] + [ren[v] for v in out_vals]
+        with_items = ([f"({lit} : Int)" for lit in ctx.runq_lit_vars]
+                      + [f"({body1} {body2} : List Tok)"]
+                      + ctx._spec_lit_hyps()
+                      + [f"(hlookup{code1} : lookup defs {code1} = "
+                           f"some {body1})",
+                           f"(hlookup{code2} : lookup defs {code2} = "
+                           f"some {body2})",
+                           ctx._spec_hbody("hbodyB", body1, b1in, q1,
+                                           b1out),
+                           ctx._spec_hbody("hbodyC", body2, b2in, q2,
+                                           b2out)])
+        return self._emit_fbm_effect_tail(ins, outs, with_items)
+
+    def _emit_fbm_effect_cf(self):
+        """Emit one `fbm_effect` for the computed-flag family
+        (2.1c-vi-8/vi-9): `or_else`/`and_also` (each name-gated, one
+        decl each, same statement shape).
+        The two single-value slots ride pre-mapped to their code vars
+        (as the compose slots do in vi-6/vi-7), so the macro sees
+        plain stacks; the single-equation `where` (whose right-hand
+        side is the top-level `if` on the computed flag) substitutes
+        into the output stack (direct form, as in 2.1c-i/between);
+        the shared tail leaves the bare-variable-test `if` inline (as
+        in vi-3 choose: the condition is a bare `(B1 \u2260 0)` test,
+        so no C-lift). The two lowercase body-output values rename to
+        uppercase (`b`->`B1`, `c`->`C1`, whole-word -- the vi-6/vi-7
+        output rule, fourth instance of the class): the macro's
+        `termElems` splits juxtaposed stack elements only for
+        uppercase-led chains. Lit codes, both bodies, all three
+        lookups, and both body contracts ride `with` verbatim
+        (pre-translated, exactly as `_emit_spec_cf` spells them,
+        queue dispatch included). Proof is bare `fbm_verify`.
+        The Python `_prepare_runq_computed_flag` prepare stays (the
+        `_emit_spec_cf` emitter was deleted in vii: zero callers)."""
+        ctx = self
+        if ctx.by_proof is not None or ctx.by_induction is not None \
+                or ctx.by_assume is not None:
+            return ctx.problem("computed-flag (or_else/and_also) takes no proof clause")
+        if not getattr(ctx, 'is_runq_computed_flag', False):
+            return ctx.problem("computed-flag (or_else/and_also) needs the computed-flag shape")
+        spec = getattr(ctx, 'runq_cf_spec', None)
+        if spec is None:
+            return ctx.problem("computed-flag (or_else/and_also) needs its runq_cf spec")
+        (b_in, b_out, q1, code1, body1,
+         c_in, c_out, q2, code2, body2,
+         _fuel1, _fuel2, in_rest_name) = spec
+        m = re.fullmatch(r"\.\.([A-Za-z_][A-Za-z0-9_]*)",
+                          ctx.in_elems[0] if ctx.in_elems else "")
+        if not m or m.group(1) != in_rest_name:
+            return ctx.problem(
+                "computed-flag (or_else/and_also) needs a named input "
+                "rest matching its spec")
+        # Input walk: values in order, two slots to their code vars.
+        in_vals = []
+        ins = [f".. {in_rest_name}"]
+        slot_i = 0
+        for e in ctx.in_elems[1:]:
+            s_ = _parse_quot_slot(e)
+            if s_ is not None:
+                if s_[0] != "ptr_val" or slot_i >= 2:
+                    return ctx.problem(
+                        f"computed-flag (or_else/and_also) input needs two "
+                        f"single-value slots, found {e!r}")
+                ins.append(code1 if slot_i == 0 else code2)
+                slot_i += 1
+                continue
+            in_vals.append(e)
+            ins.append(e)
+        if slot_i != 2:
+            return ctx.problem(
+                "computed-flag (or_else/and_also) needs two quotation slots")
+        # Slot output names (uppercase originals, e.g. B/C).
+        slot_rights = []
+        for e in ctx.in_elems:
+            s_ = _parse_quot_slot(e)
+            if s_ is not None and s_[0] == "ptr_val":
+                slot_rights.append(s_[2])
+        if len(slot_rights) != 2:
+            return ctx.problem(
+                "computed-flag (or_else/and_also) needs two single-value slots")
+        # Body-output values: the parenthesised unknowns in the
+        # prepared body stacks (expect exactly two: b/c).
+        known = (set(in_vals) | {code1, code2, body1, body2,
+                                 in_rest_name, "qq", "defs"}
+                 | set(ctx.runq_lit_vars))
+        found = []
+        for s in (b_in, b_out, q1, c_in, c_out, q2,
+                  ctx.runq_cf_in_stack, ctx.runq_cf_out_stack):
+            for v in re.findall(r"\(([A-Za-z_][A-Za-z0-9_']*)\)", s):
+                if v not in known and v not in found:
+                    found.append(v)
+        if len(found) != 2:
+            return ctx.problem(
+                f"computed-flag (or_else/and_also) needs exactly two "
+                f"body-output values (found {found})")
+        taken = (set(_effect_vars(ctx.in_elems + ctx.out_elems))
+                 | set(ctx.runq_lit_vars)
+                 | {code1, code2, body1, body2, in_rest_name, "qq", "defs"})
+        ren = {}
+        for v in found:
+            base = v.rstrip("_").upper()
+            if not re.fullmatch(r"[A-Z][A-Za-z0-9_']*", base):
+                return ctx.problem(
+                    f"computed-flag (or_else/and_also) output value {v!r} "
+                    f"has no uppercase form")
+            cand = base + "1"
+            if not re.fullmatch(r"[A-Z][A-Za-z0-9_']*", cand):
+                return ctx.problem(
+                    f"computed-flag (or_else/and_also) renamed output "
+                    f"{cand!r} is not uppercase-led")
+            if cand in taken:
+                return ctx.problem(
+                    f"computed-flag (or_else/and_also) renamed output "
+                    f"{cand!r} collides with an effect variable")
+            ren[v] = cand
+            taken.add(cand)
+        # The slot-output originals ride the same targets (the fresh
+        # `where` translation below still spells them uppercase).
+        for w in slot_rights:
+            key = w.lower().rstrip("_")
+            hits = [v for v in found if v.rstrip("_").lower() == key]
+            if len(hits) != 1:
+                return ctx.problem(
+                    f"computed-flag (or_else/and_also) slot output {w!r} "
+                    f"matches no body value")
+            ren[w] = ren[hits[0]]
+
+        def _rw(s):
+            for k, vv in ren.items():
+                s = re.sub(r"\b" + re.escape(k) + r"\b", vv, s)
+            return s
+
+        # Output: the single-equation `where` re-split directly
+        # (between-style, bypassing `parse_where_clauses` for
+        # control; same single `F = <if-expr>` form).
+        if len(ctx.out_elems) != 2:
+            return ctx.problem(
+                "computed-flag (or_else/and_also) needs a rest and one "
+                "output value")
+        out_var = ctx.out_elems[1]
+        m_eq = re.split(r"(?<![=!<>])=(?![=])", ctx.where_text, maxsplit=1)
+        if len(m_eq) != 2:
+            return ctx.problem(
+                "computed-flag (or_else/and_also) needs a where clause "
+                "`F = <if-expr>`")
+        where_lhs, where_rhs_text = m_eq[0].strip(), m_eq[1].strip()
+        if where_lhs != out_var:
+            return ctx.problem(
+                f"computed-flag (or_else/and_also) needs a where equation "
+                f"for its output {out_var!r} (got {where_lhs!r})")
+        try:
+            rhs_lean = translate_expr(where_rhs_text)
+        except ExprError as ex:
+            return ctx.problem(f"cannot translate where right-hand side: {ex}")
+        rhs_vars = _effect_vars([where_rhs_text])
+        bad = [v for v in rhs_vars
+               if v not in in_vals and v not in slot_rights
+               and v != in_rest_name]
+        if bad:
+            return ctx.problem(
+                f"where right-hand side mentions {bad[0]!r}, which is "
+                f"not an input variable")
+        outs = [f".. {in_rest_name}", _rw(rhs_lean)]
+        b_in, b_out, q1 = _rw(b_in), _rw(b_out), _rw(q1)
+        c_in, c_out, q2 = _rw(c_in), _rw(c_out), _rw(q2)
+        with_items = ([f"({lit} : Int)" for lit in ctx.runq_lit_vars]
+                      + [f"({body1} {body2} : List Tok)"]
+                      + ctx._spec_lit_hyps()
+                      + [f"(hlookup{code1} : lookup defs {code1} = "
+                           f"some {body1})",
+                           f"(hlookup{code2} : lookup defs {code2} = "
+                           f"some {body2})",
+                           ctx._spec_hbody("hbodyB", body1, b_in, q1,
+                                           b_out),
+                           ctx._spec_hbody("hbodyC", body2, c_in, q2,
+                                           c_out)])
+        return self._emit_fbm_effect_tail(ins, outs, with_items)
+
+    def _emit_fbm_effect_tail(self, ins, outs, with_items):
+        """Shared `fbm_effect` statement tail (2.1c-vi-1): head, `(if`)
+        lifts, `with` for the by-assume/by-induction/loop-plain paths,
+        and the `theorem ... := by ...` (or `axiom`) emission.
+        `wit` is unused past the stack build, so only the assembled
+        stacks ride in."""
+        ctx = self
+        # (2.1c-iii) Spec-family head, mirroring `_emit_spec_recursive`.
+        flat = [t for t in ctx.prog_tokens.get(ctx.name, [])
+                if isinstance(t, str)]
+        head = "SpecExact" if any(t in ("clr", "depth", ".", "getc",
+                                          "rand", "clock", "exit")
+                                     for t in flat) else "Spec"
+        # Lift `(if ...)` outputs (comparisons) to fresh `C`-vars with
+        # equality hyps, carried via `with` (the macro splices them
+        # after `qq` and excludes them from binder inference).
+        # (2.1c-vi-1) No re-init: `with_items` rides in (runq items
+        # or `[]`), lifts append after.
+        taken = " ".join(ctx.in_vars + ctx.out_vars
+                           + ([ctx.cond_lean] if ctx.cond_lean else [])
+                           + ([ctx.where_text] if ctx.where_text else []))
+
+        def fresh(base):
+            k = 0
+            while re.search(rf"\b{base}{k}\b", taken):
+                k += 1
+            return k
+
+        final_outs = []
+        for o in outs:
+            if o in ("...", "∅", "ERROR") or o.startswith(".. "):
+                final_outs.append(o)
+                continue
+            if getattr(ctx, '_fbm_effect_stackobs', False):
+                # (2.1c-B3) Exact-path words keep comparison outputs
+                # inline exactly as `_emit_spec_exact` leaves them
+                # (`empty?` proves with the `(if ...)` in the post) —
+                # no C-lift. Flag-scoped: no effect when unset.
+                final_outs.append(o)
+                continue
+            start = o.find("(if ")
+            if start < 0:
+                final_outs.append(o)
+                continue
+            depth = 0
+            end = None
+            for i in range(start, len(o)):
+                if o[i] == "(":
+                    depth += 1
+                elif o[i] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        end = i + 1
+                        break
+            if end is None:
+                return ctx.problem(f"unbalanced parens in output {o!r}")
+            ite = o[start:end]
+            m = re.fullmatch(
+                r"\(if \(([A-Za-z_][A-Za-z0-9_']*) (≠|=) 0\) "
+                r"then (.*) else (.*)\)", ite, re.DOTALL)
+            if (m is not None and "(if " not in m.group(3)
+                    and "(if " not in m.group(4)):
+                final_outs.append(o)
+                continue
+            k = fresh("C")
+            var, hyp = f"C{k}", f"hC{k}"
+            taken += f" {var} {hyp}"
+            final_outs.append(o[:start] + var + o[end:])
+            with_items.append(f"({var} : Int)")
+            with_items.append(f"({hyp} : {var} = {ite})")
+        outs = final_outs
+        if ctx.by_assume is not None:
+            # (2.1c-ii) Recursive-statement axioms: the rec self/lit
+            # binders + lookup hypotheses ride as `with` items (same
+            # order as `_emit_spec_recursive`, binders before hyps so
+            # forward references elaborate). No `ensures`: equational
+            # `where` is already substituted into the stacks above.
+            rec_parts = self._rec_prog_parts()
+            if not rec_parts:
+                return False
+            binder_items, hself_hyps, hlit_hyps, _rec_prog = rec_parts
+            with_items = binder_items + hself_hyps + hlit_hyps + with_items
+        if ctx.by_induction is not None or getattr(
+                ctx, '_fbm_effect_loop_plain', False):
+            # (2.1c-iii) Recursive induction statements: the rec
+            # self/lit binders + lookup hypotheses ride as `with`
+            # items (same order as `_emit_spec_recursive`, binders
+            # before hyps), then the fun-slot items (code binder,
+            # body contract, code lookup). No `ensures`: equational
+            # `where` is already substituted into the stacks above.
+            # (2.1c-iv-a) `loop` rides the same `with` path (plain
+            # defined-word composition over one fun slot).
+            rec_parts = self._rec_prog_parts()
+            if not rec_parts:
+                return False
+            binder_items, hself_hyps, hlit_hyps, _rec_prog = rec_parts
+            fun_binders, fun_hyps = [], []
+            for fb, hb, hl in ctx._rec_fun_slot_items(head):
+                fun_binders.append(fb)
+                fun_hyps.append(hb)
+                fun_hyps.append(hl)
+            with_items = (binder_items + fun_binders + hself_hyps
+                          + hlit_hyps + fun_hyps + with_items)
+        # Statement: program, requires/ensures, kind flag, with.
+        parts = [f"fbm_effect {ctx.ln}_effect{ctx.suffix}",
+                 ctx._spec_prog_app()]
+        if ctx.cond_lean is not None:
+            parts.append(f"requires {ctx.cond_lean}")
+        # `@by-proof` words carry no `ensures`: an equational
+        # `where` is already substituted into the output stacks above.
+        if ctx.by_proof is None and ctx.name in ("rand", "getc"):
+            parts.append(f"ensures ({ctx.where_text})")
+        if ctx.is_error:
+            parts.append("error")
+        elif ctx.by_induction is not None and head == "SpecExact":
+            # (2.1c-iii) `exact` selects the `SpecExact` statement
+            # (e.g. `pushtop`, whose flat program observes the stack).
+            parts.append("exact")
+        elif getattr(ctx, '_fbm_effect_stackobs', False) \
+                and head == "SpecExact":
+            # (2.1c-B3) `empty?` observes the stack via `depth`:
+            # select `SpecExact` exactly as `_emit_spec_exact`
+            # does. Flag-scoped: no other migrating word has a
+            # stack-observing flat program without a proof clause.
+            parts.append("exact")
+        elif ctx.name in self._FBM_EFFECT_EXACT_PRIMS:
+            parts.append("exact")
+        elif ctx.name in self._FBM_EFFECT_IO_PRIMS:
+            parts.append("io")
+        elif ctx.name == "exit":
+            parts.append("exit")
+        if with_items:
+            parts.append("with " + " ".join(with_items))
+        if ctx.by_proof is not None:
+            # (2.1c-i) Custom tactic body, parenthesised (the tactic
+            # may contain `:` / `[` / `;`, e.g. `have h : T := ...`).
+            # A leading `by` is stripped, as in `_spec_emit`.
+            tac = ctx.by_proof.strip()
+            if tac.startswith("by\n") or tac.startswith("by "):
+                tac = tac[2:].strip()
+            elif tac == "by":
+                tac = ""
+            parts.append(f"@by-proof ({tac})" if tac else "@by-proof (skip)")
+        elif ctx.by_assume is not None:
+            # (2.1c-ii) The justification rides the clause as a Lean
+            # string literal (backslash/quote-escaped); the same text
+            # rides a `-- ASSUMED:` source comment below for check.py.
+            just = ctx.by_assume.replace("\\", "\\\\").replace('"', '\\"')
+            parts.append(f'@by-axiom "{just}"')
+        elif ctx.by_induction is not None:
+            # (2.1c-iii) The raw pattern text (`R.length`, `N - 1`,
+            # `N >> 1`); parses as a `term` clause payload.
+            parts.append(f"@by-induction {ctx.by_induction}")
+        # Provenance comment is `/- ... -/` (regular comment), NOT
+        # `/-- ... -/`: Lean reports a spurious `unexpected token`
+        # parse error for a doc comment before a non-declaration
+        # command (with recovery, but TAP must be clean). check.py
+        # reads both spellings for TAP names.
+        if ctx.by_assume is not None:
+            # (2.1c-ii) TAP marker, as on the Python axiom path: check.py
+            # reports `ok ... # ASSUMED: <justification>` and `grep ASSUMED`
+            # audits open assumptions in generated files.
+            ctx.out_lines.append(f"-- ASSUMED: {ctx.by_assume}")
+        ctx.out_lines.append(f"/- {ctx.name}: @effect {ctx.effect_body} -/")
+        ctx.out_lines.append(" ".join(parts)
+                               + " : " + " ".join(ins)
+                               + " == " + " ".join(outs))
+        ctx.was_spec = True
+        return True
+
+    def _emit_fbm_effect_quot(self):
+        """Emit `fbm_effect` for a quotation word (2.1b): `eval`,
+        `cons`, `?` (run + discard). Stacks render from the validated
+        `quot_*` fields; slots use `=>` with spaced rests (`.. R`).
+        Records `was_spec` like the straight-line path."""
+        ctx = self
+        prog = ctx._spec_prog_app()
+        ir, orr = ctx.quot_in_rest, ctx.quot_out_rest
+        head = f"fbm_effect {ctx.ln}_effect{ctx.suffix} {prog}"
+        if ctx.quot_kind == "eval":
+            stmt = (f"{head} : .. {ir} [.. {ir} => .. {orr}]"
+                    f" == .. {orr}")
+        elif ctx.quot_kind == "cons":
+            a, b = ctx.quot_a, ctx.quot_b
+            stmt = (f"{head} : .. {ir} {a} [{b}] == .. {ir} [{a} {b}]")
+        elif ctx.quot_kind == "?":
+            flag = ctx.quot_flag
+            if orr != ir:
+                stmt = (f"{head} requires {ctx.quot_cond_lean} :"
+                        f" .. {ir} {flag} [.. {ir} => .. {orr}]"
+                        f" == .. {orr}")
+            else:
+                stmt = (f"{head} requires {ctx.quot_cond_lean} :"
+                        f" .. {ir} {flag} [.. {ir} => .. {orr}]"
+                        f" == .. {ir}")
+        else:
+            return ctx.problem(
+                f"not a quotation word: {ctx.quot_kind!r}")
+        ctx.out_lines.append(
+            f"/- {ctx.name}: @effect {ctx.effect_body} -/")
+        ctx.out_lines.append(stmt)
+        ctx.was_spec = True
+        return True
+
     def emit(self, deps):
         """Write the doc comment and the theorem. Returns True when
         a theorem was emitted. `deps` are the `fbm_verify` dep
         names (own Prog def plus already-emitted callee Specs)."""
         ln = self.ln
         name = self.name
+        # (2.1a) Leaf primitives with straight-line + requires/ensures
+        # + IO shapes emit concise `fbm_effect` declarations; the Lean
+        # elaborator synthesizes the statement. Everything else keeps
+        # the Python Spec builders below.
+        if self._fbm_effect_migratable():
+            return self._emit_fbm_effect()
         # Prog defs are emitted up front by main(), in dependency
         # order (compositional `++` over callee Progs).
-        # Non-frame-polymorphic prims go through the Spec family:
-        # `exit` via `SpecExit`, `getc`/`clock`/`rand` via `SpecIO`,
-        # the rest (`clr`/`depth`/`print`) via `SpecExact` below.
-        if self.name == "exit":
-            return self._emit_spec_exit(deps)
-        if self.name == "rand":
-            return self._emit_spec_io(deps)
-        if self.name == "clock":
-            return self._emit_spec_io(deps)
-        if self.name == "getc":
-            return self._emit_spec_io(deps)
-        # Quotation primitives: direct Spec corollaries.
-        if getattr(self, "is_quot", False):
-            return self._emit_spec_quot(deps)
-        # Defined words with quotation structure: Spec forms.
-        if getattr(self, "is_runq", False):
-            return self._emit_spec_runq(deps)
+        # Python-path survivors (vii): only words the `fbm_effect`
+        # gate declines still reach here — lib `where`-plain words
+        # (`_emit_spec_normal`, incl. parked `pred`/`succ`), lib
+        # recursion (`_emit_spec_recursive`), and the one lib
+        # `?`-on-literal word (`_emit_spec_cond` for
+        # `atan_shared_abs_pair`). Every other shape migrates via
+        # the gate above, so the deleted builders (`_emit_spec_quot`
+        # / `_runq` / `_direct` / `_between` / `_compose` / `_cf` /
+        # `_exact` / `_error` / `_exit` / `_io`) have zero callers.
         if getattr(self, "is_runq_cond", False):
             return self._emit_spec_cond(deps)
-        if getattr(self, "is_runq_direct", False):
-            return self._emit_spec_direct(deps)
-        if getattr(self, "is_runq_between", False):
-            return self._emit_spec_between(deps)
-        if getattr(self, "is_runq_compose", False):
-            return self._emit_spec_compose(deps)
-        if getattr(self, "is_runq_computed_flag", False):
-            return self._emit_spec_cf(deps)
         # (v37) Recursive words: Spec/SpecExact with self + lit hyps,
         # proved via @by-proof / @by-induction (fbm_verify cannot do
         # induction, so a missing clause is a clean problem).
         if getattr(self, "is_recursive", False):
             return self._emit_spec_recursive(deps)
-        # Guarded-prim `else ERROR` branches: SpecErr.
-        if self.is_error:
-            return self._emit_spec_error(deps)
-        # Plain words: Spec, unless the flat program touches a
-        # non-frame-polymorphic primitive (clr/depth/print/getc/
-        # rand/clock/exit), which goes through the Spec family
-        # (`SpecExact` for stack-observing words like `empty?`).
-        flat = [t for t in self.prog_tokens.get(self.name, [])
-                if isinstance(t, str)]
-        if any(t in ("clr", "depth", ".", "getc", "rand", "clock",
-                      "exit") for t in flat):
-            return self._emit_spec_exact(deps)
         return self._emit_spec_normal(deps)
 
 

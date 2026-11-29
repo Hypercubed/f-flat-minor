@@ -54,9 +54,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 GENERATOR = HERE / "generate.py"
 
-THEOREM_RE = re.compile(r"^(?:theorem|axiom) (\S+)")
-DOC_RE = re.compile(r"^/-- (.*) -/$")
+THEOREM_RE = re.compile(r"^(?:theorem|axiom|fbm_effect) (\S+)")
+DOC_RE = re.compile(r"^/--? (.*) -/$")
 ASSUMED_RE = re.compile(r"^-- ASSUMED:\s*(.*)$")
+# (2.1c-ii) `fbm_effect ... @by-axiom "<justification>"` declarations
+# carry the assumption in the clause itself (plus the `-- ASSUMED:`
+# source comment the generator writes above them).
+FBM_ASSUME_RE = re.compile(r"@(?:by-axiom|assume)\s+\"((?:[^\"\\\\]|\\\\.)*)\"")
 SUMMARY_RE = re.compile(r"(\d+) theorem\(s\) emitted, (\d+) problem\(s\)")
 
 
@@ -134,9 +138,11 @@ def run_lean(lake_bin, lean_bin, lean_path):
 def parse_theorems(lean_text):
     """Emitted theorems (and assumed axioms) in file order.
 
-    Returns a list of (gen_line, theorem, name, assumed). The name is
+    Returns a list of (gen_line, theorem, name, assumed).     The name is
     the effect text from the nearest `/-- word: @effect <effect> -/`
-    doc comment above the theorem/axiom (the `@effect ` tag word is
+    doc comment (or `/- word: @effect <effect> -/` provenance
+    comment above an `fbm_effect` declaration) above the
+    theorem/axiom (the `@effect ` tag word is
     stripped so it reads as the effect text); when no doc comment
     is found (e.g. a multi-line effect body), the name falls back
     to the theorem name. `assumed` is the `-- ASSUMED: <justification>`
@@ -160,6 +166,15 @@ def parse_theorems(lean_text):
                 a = ASSUMED_RE.match(back)
                 if a:
                     assumed = a.group(1).strip()
+        elif line.startswith("fbm_effect"):
+            for back in lines[max(0, i - 3):i]:
+                a = ASSUMED_RE.match(back)
+                if a:
+                    assumed = a.group(1).strip()
+            if assumed is None:
+                m2 = FBM_ASSUME_RE.search(line)
+                if m2:
+                    assumed = m2.group(1).strip()
         theorems.append((i + 1, theorem, name, assumed))
     return theorems
 

@@ -3,3 +3,4 @@
 import Fbm.Interp
 import Fbm.Arith
 import Fbm.Prover
+import Fbm.EffectMacro

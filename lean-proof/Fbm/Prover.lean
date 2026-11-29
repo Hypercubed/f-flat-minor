@@ -2606,6 +2606,95 @@ def FbmVerify.tryNeGuard : TacticM Bool := do
     return false
   catch _ => return false
 
+/-- Local (current-file) `Spec`-family theorems (callee `*_effect` lemmas).
+    Collected like `localEqThms`/`localNeThms` (current-file only, `Prog`
+    defs excluded by the `Spec`-family check). Used by `tryAutoCallee`
+    to `apply` callee lemmas without a dep list (lean-effect-macro:
+    `fbm_effect` takes no deps; the tactic resolves callees itself via
+    `whnf` (Prog unfolding) + auto-`apply` (Spec lemmas). `branch_*`
+    handled with `branchOk` guard by the caller. -/
+def FbmVerify.localSpecThms : MetaM (Array Name) := do
+  try
+    let env ← getEnv
+    let mut out : Array Name := #[]
+    let all : Array (Name × ConstantInfo) :=
+      env.constants.foldStage2 (fun acc n ci => acc.push (n, ci)) #[]
+    for (n, ci) in all do
+      if (env.getModuleIdxFor? n).isSome then continue
+      let ty := ci.type
+      let isSpec ← forallTelescope ty fun _ body =>
+        pure (body.getAppFn.isConstOf `Spec || body.getAppFn.isConstOf `SpecExact ||
+          body.getAppFn.isConstOf `SpecIO || body.getAppFn.isConstOf `SpecExit ||
+          body.getAppFn.isConstOf `SpecErr)
+      if isSpec then out := out.push n
+    return out
+  catch _ => return #[]
+
+/-- Program argument of a `Spec`-family lemma (first explicit arg of
+    its conclusion), with binders replaced by fresh metavariables so
+    the result can one-sided-match a goal program via `isDefEq`. -/
+def FbmVerify.lemmaProg (n : Name) : MetaM (Option Expr) := do
+  try
+    let ci ← getConstInfo n
+    let (_, _, body) ← forallMetaTelescope ci.type
+    let args := body.getAppArgs
+    if args.size == 0 then return none
+    return some args[0]!
+  catch _ => return none
+
+/-- Auto-apply a callee `Spec` lemma (no-dep compositional).
+    The candidate list is computed once per proof (caller passes the
+    cached `localSpecThms`) since a full-environment fold per step is
+    prohibitive. Three guards keep this sound and cheap: (1)
+    metavariable programs (`Spec ?body` from `eval`/`call` heads)
+    are skipped (closed by `assumption` against the explicit body
+    hypothesis; auto-applying a random lemma here grounds the body
+    wrongly); (2) only same-shape programs are tried (a sibling
+    case shares one `Prog`; unrelated words fail fast on head
+    mismatch instead of attempting full unification); (3) strict
+    backtracking as in `tryIHDep` (a sibling-case lemma unifies the
+    program but strands contradictory side goals, so only a
+    fully-closing instantiation commits). `branch_effect_1`/
+    `branch_effect_2` respect `branchOk` (only the decided arm
+    applies). -/
+def FbmVerify.tryAutoCallee (auto : Array Name) : TacticM Bool := do
+  try
+    let mvar ← getMainGoal
+    let ty ← FbmVerify.goalTy mvar
+    let fn := ty.getAppFn
+    if !(fn.isConstOf `Spec || fn.isConstOf `SpecExact ||
+         fn.isConstOf `SpecIO || fn.isConstOf `SpecExit ||
+         fn.isConstOf `SpecErr) then return false
+    let args := ty.getAppArgs
+    if args.size == 0 then return false
+    let prog := args[0]!
+    if prog.hasMVar then return false
+    for d in auto do
+      let s := d.toString
+      if s.endsWith "branch_effect_1" then
+        if !(← FbmVerify.branchOk true) then continue
+      else if s.endsWith "branch_effect_2" then
+        if !(← FbmVerify.branchOk false) then continue
+      -- Same-shape only. Fresh lemma metas make this a one-sided
+      -- match; the goal program has no metavariables, and failed
+      -- matches assign only fresh unreachable metas, so no
+      -- rollback is needed.
+      let same ← try
+        match ← FbmVerify.lemmaProg d with
+        | none => pure false
+        | some lp => isDefEq lp prog
+      catch _ => pure false
+      if !same then continue
+      let t : Term ← `(term| $(mkIdent d))
+      let ok ← FbmVerify.atomic do
+        try
+          evalTactic (← `(tactic| apply $t <;> (first | rfl | assumption | contradiction | omega | decide)))
+          return true
+        catch _ => return false
+      if ok then return true
+    return false
+  catch _ => return false
+
 /-- Apply an `ih` dep with backtracking: `apply ih` unifies the
     conclusion, leaving `0 ≤ N'`, `N'.toNat = k` side goals. If those
     are closable via `omega`/`assumption` the instantiation was correct
@@ -2714,6 +2803,9 @@ def FbmVerify.run (_deps : Array Term) : TacticM Unit := do
   -- (e.g. `nck`'s denominator order) need `ac_rfl`. Tried last among
   -- the pure closers, as a must-apply (atomic rollback), before giving up.
   let acRflTac ← `(tactic| ac_rfl)
+  -- Current-file `Spec`-family lemmas for no-dep callee resolution,
+  -- computed once per proof (see `tryAutoCallee`).
+  let autoCallees ← FbmVerify.localSpecThms
   -- One pass over the current main goal. Returns true on progress.
   -- Single focus (no round-robin): every head lemma consumes its
   -- head token (or closes its goal), side conditions are `Prop`s
@@ -2811,6 +2903,14 @@ def FbmVerify.run (_deps : Array Term) : TacticM Unit := do
             return true
           catch _ => return false
         if applied then return true
+    -- No-dep callee resolution (lean-effect-macro): `fbm_effect` emits plain
+    -- `fbm_verify` (no dep list); the tactic finds callee `*_effect` lemmas
+    -- in the current file itself (they precede callers topologically) and
+    -- `apply`s them with strict backtracking. Deps (old path) tried
+    -- first; auto-apply covers the new path. Candidate list cached per
+    -- proof in `autoCallees` (a full-environment fold per step is
+    -- prohibitive).
+    if ← FbmVerify.tryAutoCallee autoCallees then return true
     if ← FbmVerify.tryApply normTac then return true
     let some hd ← FbmVerify.headTok | return false
     match hd with

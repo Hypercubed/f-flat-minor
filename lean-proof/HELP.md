@@ -472,10 +472,98 @@ is an error (the axiom and theorem would collide). Lifecycle:
 assume now → prove later → delete the clause; everything
 downstream recompiles unchanged when the assumption is
 discharged. Audit with `grep axiom` (open assumptions in
-generated Lean) or `grep ASSUMED` (TAP + generator output);
+generated Lean — Python path only) alongside `grep ASSUMED`
+(TAP + generator output, both paths) and `grep by-axiom`
+(macro-path assumptions: `fbm_effect ... @by-axiom` expands to
+an axiom only at elaboration, so `grep axiom` alone misses the
+macro path while both emission paths coexist);
 open assumptions are declared debt at archive review, not done.
 First users: `gcd` (assumed remainder-decrease) with `lcm`
 proved over it.
+
+Standing rule (lean-effect-macro 2.1c): the `fbm_effect` macro
+must never see F♭m syntax — the emitter passes pre-translated
+Lean stacks, and the macro assembles exactly the Python
+statement from them. Concretely: `requires` arrives as the
+already-translated `cond_lean` expression, equational `where`
+clauses arrive substituted into the output stacks (the emitter
+mirrors `_out_stack_lean(wit)`, so no `ensures` rides the
+macro declaration), and the `@by-proof` verbatim tactic then
+proves exactly that statement. The proof is `M = X/10^N`: the
+emitter substitutes the translated `X / 10 ^ N` witness into
+the output stack before emission, so the macro never parses
+`/`-vs-`//` or `^` from F♭m text — future emitter work must
+preserve this boundary (translate first, emit Lean, splice
+verbatim).
+
+Naming conventions carry semantic weight across the boundary
+(2.1c-vi-1 lesson, same class as the `is_recursive` trap:
+`is_recursive` means the word *reaches* the recursive frontier,
+not that it is self-recursive — annotated at its definition).
+The emitter's code-var choice is load-bearing for the macro:
+quotation/fun slots ride pre-mapped to UPPERCASE `Q` (loop-plain
+`rec_fun_slots` precedent), because the macro's `termElems`
+splits juxtaposed stack elements only for uppercase-led chains
+— a lowercase `q B` stays one function application and mistypes.
+The Python-side name (`runq_q = q`) stays for the parked Python
+path; the macro path rewrites whole-word (`\bq\b`, guarding
+`qq`) to `Q` everywhere (stacks + `hlookup`/`hbody`; `run`
+queues the code itself as `(Q) :: qq`). A collision with an
+effect variable parks the word (clean problem) rather than
+renaming silently — future grammar or macro-tokenizer changes
+must preserve this contract.
+
+The same rule covers output *values* (2.1c-vi-6/vi-7 lesson,
+third instance of the class): the compose outputs ride renamed
+to UPPERCASE (`s`->`S1`, `t`->`T1`) for the same reason — a
+lowercase `s t` stays one function application and mistypes.
+Only parenthesised stack occurrences rename (the `s'` lambda
+binder is untouched); a rename collision parks the word, same
+as code vars. The computed-flag outputs are the fourth instance
+(`b`->`B1`, `c`->`C1`, whole-word — the slot-output originals
+`B`/`C` map onto the same targets so the fresh `where`
+translation and the prepared body stacks converge). Rule of thumb: every stack element the macro sees
+must be uppercase-led (or a rest / `C`-var); a lowercase
+survivor is an emitter bug, not an inference the macro makes.
+
+Grammar limitation (permanent, not a TODO): the macro grammar
+cannot express a bare-arithmetic second output. `pred` (`N == N
+N-1`) and `succ` stay on the Python path: the second output
+`N-1` parses as the application `N (N-1)` ("Function expected
+at N"), and parenthesizing does not help (still one
+application). Lifting to a `C`-var is not a fix -- it changes
+binders versus the Python inline statement, i.e. a migrated
+statement with different binders is a different theorem wearing
+the same TAP name, and byte-identical output is non-negotiable.
+They migrate when the grammar learns bare-arithmetic outputs,
+or they go with the Python path under thin-generator. If an
+`@effect` with a bare-arithmetic second output fails with
+"Function expected", this is why: restate with a `where`
+equation or keep the word on the Python path.
+
+`fbm_effect` syntax (lean-effect-macro 2.3): one declaration per
+`@effect`, emitted by `generate.py`, proved by bare `fbm_verify`
+(no dep list -- the tactic resolves callees itself):
+
+  fbm_effect <word>_effect <word>Prog [lit...]
+    [requires (<cond>)] [ensures (<cond>)]
+    [error | exact | io | exit] [with (<binders>...)]
+    [@by-proof (<tac>) | @by-induction <pat> | @by-axiom "<just>" | @assume "<just>"]
+    : <ins> == <outs>
+
+Inputs read bottom-to-top (`A B` means B on top); `..R` / `...`
+frame the rest, `∅` the empty stack, `[Q => ...]` quotation
+slots (code vars ride UPPERCASE). `requires` carries the
+pre-translated `cond_lean`; `where` equations arrive already
+substituted into the outputs (never as `ensures`). Quotation
+shapes take no proof clause and no `ensures`. Examples: `drop`
+(`: ... A == ...`), `clr` (`exact : ... == ∅`), `rand`
+(`requires (0 < M) ensures (0 <= N ∧ N < M) io : M == N`),
+`range` (`with (...) @by-proof (...) : A B == ...`). Full
+grammar is the `fbmEffect` syntax in `Fbm/EffectMacro.lean`;
+the boundary rules above apply (never F♭m syntax,
+uppercase-led elements, bare-arithmetic outputs
+unexpressible).
 
 `@lean` blocks (v37): `/* @lean ... */` is emitted verbatim
 in file order (same `sorry`/`admit`/`axiom` rejection).

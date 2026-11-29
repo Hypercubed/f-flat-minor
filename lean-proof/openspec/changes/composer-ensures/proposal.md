@@ -6,7 +6,7 @@ Two completed changes converge on the same missing capability from opposite side
 
 ## What Changes
 
-- Teach the runQ composer (`_prepare_runq_compose` + `_emit_spec_compose` in `generate.py`, plus `fbm_verify`'s `execQ_append` application path) to carry `ensures` witnesses through eval boundaries: each quotation slot's output binds its `where`-equation witnesses, threaded through the nested `execQ_append` composition instead of refused.
+- Teach the runQ compose shape (two evals on variable quotations, detected today by the `_prepare_runq_compose` shape probe + `fbm_effect` tail flag; `_emit_spec_compose` was deleted Nov 29 2026 by `lean-effect-macro` vii as globally dead) to carry `ensures` witnesses through eval boundaries: each quotation slot's output binds its `where`-equation witnesses, threaded through the nested `execQ_append` composition instead of refused. Work lands in the `fbm_effect` tail / `fbm_verify` `execQ_append` application path, not in a resurrected Python emitter; `_prepare_runq_compose` is probe-only pending `thin-generator` routing deletion.
 - Acceptance: `__tail_loop` (atan core) proves via its explicit-measure clause with an `ensures` on the queued state; `__parts` lifts as follow-up (not in-gate).
 - Extends the existing two-eval composer; three-or-more evals stay a clean problem; `dip`-nested quotations (the `__tail_loop` shape) are the target, not arbitrary nesting.
 
@@ -17,7 +17,7 @@ Two completed changes converge on the same missing capability from opposite side
 
 ## Impact
 
-- `lean-proof/generate.py` (`_prepare_runq_compose`, `_emit_spec_compose`: witness threading, replacing the `where` refusal).
+- `lean-proof/generate.py` (compose-shape `fbm_effect` tail flag + `_prepare_runq_compose` probe: witness threading, replacing the `where` refusal; `_emit_spec_compose` already deleted Nov 29 2026 — do not resurrect).
 - `lean-proof/Fbm/Prover.lean` (composer-side `execQ_append` application carrying existential witnesses — as needed; straight-line `Spec.seq` splitting already lands there).
 - `ff/lib/math/atan-core.ffp` (`__tail_loop` effect with `ensures`; model lemmas already in-file and green).
 - `lean-proof/HELP.md` (compose-path `ensures` docs).

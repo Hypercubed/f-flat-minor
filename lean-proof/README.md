@@ -121,6 +121,16 @@ each result as a TAP
   actions, and `defs`), the `Spec.*_head` continuation lemmas,
   and the `fbm_verify` tactic that discharges `Spec` goals by
   head-peeling. Generated files start with `import Fbm.Prover`.
+- `Fbm/EffectMacro.lean` — the `fbm_effect` elaborator
+  (lean-effect-macro): expands one concise declaration per
+  `@effect` (`fbm_effect <word>_effect <word>Prog ...
+  : <ins> == <outs>`, with optional `requires` / `ensures`, an
+  `error` / `exact` / `io` / `exit` kind flag, `with` binders, and
+  an `@by-proof` / `@by-induction` / `@by-axiom` clause) into a
+  full `Spec`-family theorem proved by bare `fbm_verify`.
+  `generate.py` emits the declarations; statement assembly lives
+  here, not in Python string interpolation. Syntax reference in
+  `HELP.md`.
 
 ## Emission (Phase B, 2026-11-22): compositional `Spec` theorems
 

@@ -2,7 +2,7 @@
 
 ## Context
 
-`_prepare_runq_compose` (generate.py:3859): splits the program at each of two evals, each body becoming a `p1` in an `execQ_append` application, remainder as `p2`, nested. Body hypotheses are universally quantified over leftover input/oracle. Currently gates `where_text is not None → problem`. The induction-generalization park showed the rest works: explicit-measure motive, `ih_call`, base arm all close; only the witness-carrying recursive arm fails (composer doom-loop: `iteration limit, 13 goals`, unassigned `S`/`defs'` midpoint metas — the midpoints existentially bound by `ensures` have nowhere to go through `execQ_append`).
+Compose-shape probe `_prepare_runq_compose` (generate.py; `_emit_spec_compose` deleted Nov 29 2026 by `lean-effect-macro` vii): splits the program at each of two evals, each body becoming a `p1` in an `execQ_append` application, remainder as `p2`, nested. Body hypotheses are universally quantified over leftover input/oracle. Currently gates `where_text is not None → problem`. New work lands in the `fbm_effect` tail + `fbm_verify`, not in the deleted emitter. The induction-generalization park showed the rest works: explicit-measure motive, `ih_call`, base arm all close; only the witness-carrying recursive arm fails (composer doom-loop: `iteration limit, 13 goals`, unassigned `S`/`defs'` midpoint metas — the midpoints existentially bound by `ensures` have nowhere to go through `execQ_append`).
 
 ## Goals / Non-Goals
 
