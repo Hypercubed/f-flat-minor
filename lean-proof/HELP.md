@@ -437,6 +437,18 @@ need split-free `@lean` helpers (`ilog2_base`/`ilog2_step`
 shape: base and step equations with strong side conditions for
 `tryArithUnfold`); the raw `if`-unfold refires and diverges.
 First users: `ilb`, `ilog`. Anything else is a clean problem.
+The dep list is load-bearing here, not cosmetic: the countdown
+skeleton hands its base arm an explicit `fbm_verify [<deps>]`,
+so the Python call-graph dep list is what closes that arm.
+Measured Nov 29, 2026 by dropping the transitive callee deps:
+`ilog_effect`'s base arm alone failed (prelude 127/128, every
+other theorem identical), and it closes again once the list is
+back -- its base arm needs `ge not zero_ branch choose rot bury
+swapd`. Bare `fbm_verify`'s self-resolution covers the top-level
+peels, not the skeleton's base arm. `fbm_effect` takes no dep
+parameter by design, which is why `ilog` has not migrated to the
+macro path. Deleting the dep-list computation therefore waits
+until the countdown skeleton resolves its own callees.
 The by-2 arm (`generate.py`, before the generic countdown
 fallback) has motive `∀ (m) (<measure> <accumulators>...) (qq),
 <measure>.toNat = m → Spec ...` — measure FIRST, NO nonneg
@@ -543,7 +555,10 @@ equation or keep the word on the Python path.
 
 `fbm_effect` syntax (lean-effect-macro 2.3): one declaration per
 `@effect`, emitted by `generate.py`, proved by bare `fbm_verify`
-(no dep list -- the tactic resolves callees itself):
+(no dep list -- the tactic resolves callees itself; the
+countdown induction skeleton's base arm is the one exception
+that still consumes an explicit dep list, see `@by-induction`
+above):
 
   fbm_effect <word>_effect <word>Prog [lit...]
     [requires (<cond>)] [ensures (<cond>)]
