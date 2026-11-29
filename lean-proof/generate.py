@@ -2288,13 +2288,40 @@ class EmitCtx:
             body_var += "_"
         self.quot_q = q_var
         self.quot_body = body_var
-        if name == "eval":
-            return self._prepare_quot_eval(in_elems, out_elems, cond)
+        got = self._quot_emit_inputs()
+        if got is None:
+            return False
+        # Legacy `quot_*` state (the deleted `_emit_spec_quot` read it;
+        # the macro emitter computes its own fields -- generate-
+        # decoupling 1.1). Kept in sync here for the Python path's
+        # remaining validation bookkeeping only.
+        self.quot_in_rest = got["in_rest"]
+        self.quot_out_rest = got["out_rest"]
         if name == "cons":
-            return self._prepare_quot_cons(in_elems, out_elems, cond)
+            self.quot_a, self.quot_b = got["a"], got["b"]
         if name == "?":
-            return self._prepare_quot_cond(in_elems, out_elems, cond)
-        return self.problem(f"not a quotation word: {name!r}")
+            self.quot_flag = got["flag"]
+            self.quot_cond_lean = got["cond_lean"]
+        return True
+
+    def _quot_emit_inputs(self):
+        """The quotation emitter's statement fields, computed locally
+        from the parsed effect (decoupled from `prepare_quot`'s state):
+        a dict with `kind` plus the rest names and, for `cons`, the two
+        values, and, for `?`, the flag and its translated condition.
+        Records clean problems and returns None on failure."""
+        name = self.name
+        if name == "eval":
+            return self._prepare_quot_eval(self.in_elems, self.out_elems,
+                                           self.cond)
+        if name == "cons":
+            return self._prepare_quot_cons(self.in_elems, self.out_elems,
+                                           self.cond)
+        if name == "?":
+            return self._prepare_quot_cond(self.in_elems, self.out_elems,
+                                           self.cond)
+        self.problem(f"not a quotation word: {name!r}")
+        return None
 
     def _prepare_runq(self):
         """A defined word whose (inlined) program contains a
@@ -2716,8 +2743,14 @@ class EmitCtx:
         rest_name = in_named or out_named
         if rest_name is None and not in_empty:
             used_names = set(_effect_vars(in_elems + out_elems))
+            # (generate-decoupling 1.1) Literal code names are computed
+            # locally (the same `lit{i}` names the emitter uses), not
+            # read from `_prepare_*` state.
+            got_prog = self._compute_prog(self.name)
+            lit_names = ([f"lit{i}" for i in range(len(got_prog[1]))]
+                         if got_prog is not None else [])
             rest_name = "R"
-            while rest_name in used_names or rest_name in self.runq_lit_vars:
+            while rest_name in used_names or rest_name in lit_names:
                 rest_name += "_"
         in_vars = [e for e in in_elems if not is_rest_tok(e)]
         out_vars = [e for e in out_elems if not is_rest_tok(e)]
@@ -2755,6 +2788,323 @@ class EmitCtx:
                     return None
                 where_rhs[lhs] = rhs_lean
         return where_rhs
+
+    def _shape_quot_tokens(self):
+        """The quotation tokens of this entry's program, collected the
+        way the prepare dispatch collects them (top-level program tokens
+        plus the tokens of every literal body). Returns None when the
+        program cannot be built.
+
+        Local computation on the uniform path: an emitter's routing
+        decision must not depend on `_prepare_*` state (decoupling,
+        generate-decoupling 1.1)."""
+        got = self._compute_prog(self.name)
+        if got is None:
+            return None
+        prog, lits, _raw = got
+        toks = set()
+        for t in prog:
+            if isinstance(t, str) and t in QUOT_TOKENS:
+                toks.add(t)
+        for lit in lits:
+            for t in lit:
+                if isinstance(t, str) and t in QUOT_TOKENS:
+                    toks.add(t)
+        return toks
+
+    def _cond_emit_lits(self):
+        """The cond emitter's literal inputs, computed locally from the
+        program: the `lit{k}` code names and the Lean body of each
+        quotation literal (the same values `_prepare_runq_cond` derives
+        through `_cond_lit_bodies`). Returns (lit_vars, lit_bodies), or
+        None after recording a clean problem."""
+        got = self._compute_prog(self.name)
+        if got is None:
+            return None
+        _prog, lits, raw_lits = got
+        bodies = self._cond_lit_bodies(lits, raw_lits)
+        if bodies is None:
+            return None
+        lit_body_lean, _prog_defs, _words = bodies
+        return [f"lit{i}" for i in range(len(lits))], lit_body_lean
+
+    def _is_cond_shape(self):
+        """True when the program's quotation-token set is exactly
+        {"?"} -- the cond router's own discriminator, computed locally
+        (decoupling: the gate must not read `_prepare_runq_cond`'s
+        state)."""
+        return self._shape_quot_tokens() == {"?"}
+
+    def _is_direct_shape(self):
+        """True when the program is the `?`-plus-trailing-`eval` shape
+        (the direct/branch router's own discriminator), computed
+        locally."""
+        if self._shape_quot_tokens() != {"?", "eval"}:
+            return False
+        got = self._compute_prog(self.name)
+        if got is None:
+            return False
+        prog, lits, _raw = got
+        idx = [i for i, t in enumerate(prog)
+               if isinstance(t, str) and t in QUOT_TOKENS]
+        if len(idx) != 2 or prog[idx[0]] != "?" or prog[idx[1]] != "eval":
+            return False
+        if idx[1] != len(prog) - 1:
+            return False
+        if any(isinstance(t, str) and t == "cons" for t in prog):
+            return False
+        for body in lits:
+            for t in body:
+                if isinstance(t, str) and t in QUOT_TOKENS:
+                    return False
+        return True
+
+    def _direct_emit_inputs(self):
+        """The direct/branch emitter's spec, computed locally from the
+        parsed effect: (cond_lean, in_rest, case_out_rest, flag_var,
+        code1, code2, body1, body2, code_var, body_var). Mirrors
+        `_prepare_runq_direct`'s derivation (names and the translated
+        condition only), recording clean problems; returns None on
+        failure."""
+        ctx = self
+        in_elems, out_elems = ctx.in_elems, ctx.out_elems
+
+        def fail(msg):
+            ctx.problem(msg)
+            return None
+
+        cond = ctx.cond
+        if cond is None:
+            return fail(
+                "vi-4 branch needs a when clause "
+                "(`requires F != 0` or `requires F == 0`)")
+        if len(in_elems) != 4 or len(out_elems) != 1:
+            return fail(
+                "vi-4 branch needs `..R F [..R -- ..S] [..R -- ..T] == ..S`")
+        in_first = in_elems[0]
+        flag_var = in_elems[1]
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", flag_var or ""):
+            return fail(f"vi-4 branch flag {flag_var!r} must be a variable")
+        slot1 = _parse_quot_slot(in_elems[2])
+        slot2 = _parse_quot_slot(in_elems[3])
+        if (slot1 is None or slot1[0] != "ptr"
+                or slot2 is None or slot2[0] != "ptr"):
+            return fail("vi-4 branch needs two quotation slots in its input")
+        got = ctx._compute_prog(ctx.name)
+        if got is None:
+            return None
+        _prog, lits, _raw = got
+        lit_vars = [f"lit{i}" for i in range(len(lits))]
+        used_names = set(_effect_vars(in_elems + out_elems))
+        in_rest = ctx._quot_rest_name(in_first)
+        if in_rest is None:
+            if in_first == "...":
+                in_rest = "R"
+                while in_rest in used_names or in_rest in lit_vars:
+                    in_rest += "_"
+            else:
+                return fail(
+                    "vi-4 branch needs a named input rest `..R` (or `...`)")
+        if slot1[1] != f"..{in_rest}" or slot2[1] != f"..{in_rest}":
+            return fail(
+                f"both quotation slots must start from the input rest "
+                f"..{in_rest}")
+        out_rest1 = ctx._quot_rest_name(slot1[2])
+        out_rest2 = ctx._quot_rest_name(slot2[2])
+        if out_rest1 is None or out_rest2 is None:
+            return fail("both quotation slots must name their output rest")
+        out_rest = ctx._quot_rest_name(out_elems[0])
+        if out_rest is None:
+            return fail("vi-4 branch needs a named output rest (`..S` or `..T`)")
+        try:
+            cond_lean = translate_expr(cond)
+        except ExprError as ex:
+            return fail(f"cannot translate expression: {ex}")
+        if cond_lean == f"({flag_var} ≠ 0)":
+            code_var, body_var = "QB", "B1"
+            case_out_rest = out_rest1
+        elif cond_lean == f"({flag_var} = 0)":
+            code_var, body_var = "QC", "C1"
+            case_out_rest = out_rest2
+        else:
+            return fail(
+                f"vi-4 branch needs `requires {flag_var} != 0` (run) "
+                f"or `requires {flag_var} == 0` (discard)")
+        if out_rest != case_out_rest:
+            return fail(
+                f"the output rest ..{out_rest} does not match the case "
+                f"rest (..{case_out_rest})")
+        code1, code2, body1, body2 = "QB", "QC", "B1", "C1"
+        if any(v in used_names for v in (code1, code2, body1, body2)):
+            return fail("an effect variable is named QB, QC, B1, or C1; rename it")
+        return (cond_lean, in_rest, case_out_rest, flag_var, code1, code2,
+                body1, body2, code_var, body_var)
+
+    def _between_lit_scan(self):
+        """The [W]-literal scan for the between shape, computed locally:
+        (outer_lit_k, inner_lit_k, w_name), or None when the program is
+        not the between shape. Records no problems (used for routing as
+        well as emission)."""
+        got = self._compute_prog(self.name)
+        if got is None:
+            return None
+        prog, lits, raw_lits = got
+        marks = [t[1] for t in prog
+                 if isinstance(t, tuple) and t[0] == "lit"]
+        if len(marks) != 1:
+            return None
+        outer_k = marks[0]
+        raw = raw_lits[outer_k]
+        if not (len(raw) == 1 and isinstance(raw[0], str)
+                and raw[0] in self.defs and raw[0] not in PRIMS):
+            return None
+        w_name = raw[0]
+        wgot = self._compute_prog(w_name)
+        if wgot is None:
+            return None
+        w_prog, w_lits, _w_raw = wgot
+        w_quot_top = [x for x in w_prog
+                      if isinstance(x, str) and x in QUOT_TOKENS]
+        if w_quot_top != ["?"]:
+            return None
+        for wl in w_lits:
+            for x in wl:
+                if isinstance(x, str) and x in QUOT_TOKENS:
+                    return None
+        w_body = lits[outer_k]
+        inner_marks = [t[1] for t in w_body
+                       if isinstance(t, tuple) and t[0] == "lit"]
+        if len(inner_marks) != 1:
+            return None
+        outer_quot = [x for x in prog
+                      if isinstance(x, str) and x in QUOT_TOKENS]
+        if outer_quot != ["eval"]:
+            return None
+        if len(lits) != 2:
+            return None
+        return outer_k, inner_marks[0], w_name
+
+    def _is_between_shape(self):
+        """True when the program is the literal-[W]-via-eval shape (the
+        between router's own discriminator), computed locally."""
+        return self._between_lit_scan() is not None
+
+    def _between_emit_lits(self):
+        """Between-emitter literal inputs, computed locally from the
+        program: the lit code names and the two lookup hypotheses (the
+        inner literal's body, and the outer literal as `WProg lit<inner>`),
+        exactly as `_prepare_runq_between` derives them."""
+        got = self._compute_prog(self.name)
+        if got is None:
+            return None
+        _prog, lits, _raw = got
+        scan = self._between_lit_scan()
+        if scan is None:
+            self.problem("vi-5 between needs the [W]-via-eval shape")
+            return None
+        outer_k, inner_k, w_name = scan
+        w_ln = lean_name(w_name)
+        inner_body_lean = (
+            "[" + ", ".join(_tok_lean(t) for t in lits[inner_k]) + "]")
+        outer_body_lean = f"({w_ln}Prog lit{inner_k})"
+        hyps = []
+        for k in range(len(lits)):
+            if k == inner_k:
+                hyps.append(f"lookup defs lit{k} = some {inner_body_lean}")
+            elif k == outer_k:
+                hyps.append(f"lookup defs lit{k} = some {outer_body_lean}")
+            else:
+                return None
+        return [f"lit{i}" for i in range(len(lits))], hyps
+
+    def _is_runq_shape(self):
+        """True when the program is the single-variable-eval shape (the
+        runq router's own discriminator), computed locally."""
+        if self._shape_quot_tokens() != {"eval"}:
+            return False
+        got = self._compute_prog(self.name)
+        if got is None:
+            return False
+        prog = got[0]
+        return sum(1 for t in prog if isinstance(t, str) and t == "eval") == 1
+
+    def _runq_emit_inputs(self):
+        """The single-variable-eval (runq) emitter's inputs, computed
+        locally from the parsed effect and program: code/body names,
+        literal codes and bodies, the body's in/out stacks, and the
+        dispatch queue. Mirrors `_prepare_runq`'s derivation (the slot's
+        declared sides plus the prefix simulation), recording clean
+        problems; returns None on failure."""
+        ctx = self
+        got = ctx._compute_prog(ctx.name)
+        if got is None:
+            return None
+        prog, lits, raw_lits = got
+        bodies = ctx._cond_lit_bodies(lits, raw_lits)
+        if bodies is None:
+            return None
+        lit_body_lean, _lit_defs, _lit_words = bodies
+        lit_vars = [f"lit{i}" for i in range(len(lits))]
+        used = set(_effect_vars(ctx.in_elems + ctx.out_elems))
+        q_var = "q"
+        while q_var in used:
+            q_var += "_"
+        body_var = "body"
+        while body_var in used:
+            body_var += "_"
+        slot = None
+        for e in ctx.in_elems:
+            s = _parse_quot_slot(e)
+            if s is not None and s[0] == "ptr":
+                slot = s
+                break
+        if slot is None:
+            ctx.problem("vi-1 runq needs a quotation slot `[..r -- ..s]`")
+            return None
+
+        def parse_side(side):
+            parts = side.split()
+            if not parts:
+                return None, None
+            r = ctx._quot_rest_name(parts[0])
+            if r is None:
+                return None, None
+            return r, parts[1:]
+
+        body_in_rest, body_in_extra = parse_side(slot[1])
+        body_out_rest, body_out_extra = parse_side(slot[2])
+        if body_in_rest is None or body_out_rest is None:
+            ctx.problem("vi-1 runq slot sides must start with a named rest")
+            return None
+        is_rest_tok = lambda e: (e in ("...", "∅")
+                                 or ctx._quot_rest_name(e) is not None)
+        in_vars = []
+        for e in ctx.in_elems:
+            if is_rest_tok(e):
+                continue
+            in_vars.append(q_var if _parse_quot_slot(e) is not None else e)
+        try:
+            p_stack, p_rest, p_queue, p_tail, _steps, _remaining = (
+                _shape_runq_expanded(
+                    prog, lits, list(in_vars), body_in_rest, [], "qq"))
+        except ValueError as ex:
+            ctx.problem(str(ex))
+            return None
+        if not p_stack or p_stack[-1] != q_var:
+            ctx.problem(
+                "vi-1 runq: the quotation code is not on top of the stack "
+                "when eval runs")
+            return None
+        return {
+            "q": q_var,
+            "body": body_var,
+            "lit_vars": lit_vars,
+            "lit_bodies": lit_body_lean,
+            "body_in": _stack_lean(p_stack[:-1], p_rest),
+            "body_out": lean_list_bottom_to_top(body_out_extra,
+                                                body_out_rest),
+            "queue": _queue_lean(p_queue, p_tail),
+        }
 
     def _prepare_runq_cond(self):
         """A defined word whose (inlined) program contains exactly
@@ -5017,18 +5367,7 @@ class EmitCtx:
             return self.problem(
                 f"the pointer slot {in_elems[1]!r} does not match the "
                 f"rests ..{in_rest} and ..{out_rest}")
-        self.quot_in_rest, self.quot_out_rest = in_rest, out_rest
-        self.quot_in_stack = f"({self.quot_q} :: {in_rest})"
-        self.quot_out_stack = out_rest
-        self.quot_defs_prime = "defs'"
-        self.quot_hyps = [
-            f"lookup defs {self.quot_q} = some {self.quot_body}",
-            f"execQ fuel {self.quot_body} {in_rest} qq [] [] [] defs = "
-            f"(Outcome.ok {out_rest} qq [], defs')"]
-        self.quot_intro = "intro hlookup hbody"
-        self.quot_simp = f"simp [execQ, {self.ln}Prog, hlookup]"
-        self.quot_finish = "exact hbody"
-        return True
+        return {"kind": "eval", "in_rest": in_rest, "out_rest": out_rest}
 
     def _prepare_quot_cons(self, in_elems, out_elems, cond):
         if cond is not None:
@@ -5064,17 +5403,8 @@ class EmitCtx:
                 "cons needs `..r a [B] == ..r [a B]` (a rest, "
                 "a value, a quotation, and the built quotation; "
                 "`...` is accepted as an unnamed rest)")
-        self.quot_in_rest, self.quot_out_rest = in_rest, out_rest
-        self.quot_a, self.quot_b = a_var, b_var
-        self.quot_in_stack = f"({b_var} :: {a_var} :: {in_rest})"
-        self.quot_out_stack = f"((defs.length : Int) :: {in_rest})"
-        self.quot_defs_prime = (
-            f"defs ++ [[Tok.push {a_var}, Tok.call {b_var}]]")
-        self.quot_hyps = []
-        self.quot_intro = None
-        self.quot_simp = f"simp [execQ, {self.ln}Prog]"
-        self.quot_finish = None
-        return True
+        return {"kind": "cons", "in_rest": in_rest, "out_rest": out_rest,
+                "a": a_var, "b": b_var}
 
     def _prepare_quot_cond(self, in_elems, out_elems, cond):
         if cond is None:
@@ -5120,10 +5450,6 @@ class EmitCtx:
                 "? needs `..r f [..r -- ..s] == ..s` (run) or "
                 "`..r f [..r -- ..s] == ..r` (discard); `...` is "
                 "accepted as an unnamed rest")
-        self.quot_in_rest, self.quot_out_rest = in_rest, out_rest
-        self.quot_flag = flag
-        self.quot_cond_lean = cond_lean
-        self.quot_in_stack = f"({self.quot_q} :: {flag} :: {in_rest})"
         if out_rest != in_rest:
             # Run case: the body transforms ..r into ..s, and the
             # when clause must say the flag is non-zero.
@@ -5131,16 +5457,6 @@ class EmitCtx:
                 return self.problem(
                     "? run case needs `..r f [..r -- ..s] == ..s "
                     "requires f != 0`")
-            self.quot_out_stack = out_rest
-            self.quot_defs_prime = "defs'"
-            self.quot_hyps = [
-                cond_lean,
-                f"lookup defs {self.quot_q} = some {self.quot_body}",
-                f"execQ fuel {self.quot_body} {in_rest} qq [] [] [] defs = "
-                f"(Outcome.ok {out_rest} qq [], defs')"]
-            self.quot_intro = "intro hf hlookup hbody"
-            self.quot_simp = f"simp [execQ, {self.ln}Prog, hf, hlookup]"
-            self.quot_finish = "exact hbody"
         else:
             # Discard case: the quotation is dropped, the stack is
             # unchanged, and the when clause must say the flag is 0.
@@ -5148,13 +5464,8 @@ class EmitCtx:
                 return self.problem(
                     "? discard case needs `..r f [..r -- ..s] == ..r "
                     "requires f == 0`")
-            self.quot_out_stack = in_rest
-            self.quot_defs_prime = "defs"
-            self.quot_hyps = [cond_lean]
-            self.quot_intro = "intro hf"
-            self.quot_simp = f"simp [execQ, {self.ln}Prog, hf]"
-            self.quot_finish = None
-        return True
+        return {"kind": "?", "in_rest": in_rest, "out_rest": out_rest,
+                "flag": flag, "cond_lean": cond_lean}
 
     def prepare(self):
         """Run the validations and compute the derived Lean fragments.
@@ -6380,9 +6691,9 @@ class EmitCtx:
         # sip/sipd); vi-4 migrates branch_1/branch_2, leaving bi,
         # bi2, or_else, and_also on the Python path. 2.1c claims
         # exactly these; no rediscovery.
-        if getattr(self, 'is_quot', False):
-            if self.name not in ("eval", "cons", "?"):
-                return False
+        if self.name in ("eval", "cons", "?"):
+            # (generate-decoupling 1.1) Shape by name (the quotation
+            # words), not by `prepare_quot`'s `is_quot` flag.
             if (self.by_proof is not None or self.by_induction is not None
                     or self.by_assume is not None):
                 return False
@@ -6399,7 +6710,7 @@ class EmitCtx:
                 return False
             if not self.is_recursive:
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_cond", "is_runq_direct",
@@ -6466,7 +6777,7 @@ class EmitCtx:
                 return False
             if self.name in getattr(self, 'rec_deps_sorted', []):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_cond", "is_runq_direct",
@@ -6508,7 +6819,7 @@ class EmitCtx:
                 return False
             if self.name in getattr(self, 'rec_deps_sorted', []):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_cond", "is_runq_direct",
@@ -6551,7 +6862,7 @@ class EmitCtx:
                 return False
             if self.name in getattr(self, 'rec_deps_sorted', []):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_cond", "is_runq_direct",
@@ -6597,7 +6908,7 @@ class EmitCtx:
                 return False
             if self.name in getattr(self, 'rec_deps_sorted', []):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_cond", "is_runq_direct",
@@ -6645,7 +6956,7 @@ class EmitCtx:
                 return False
             if self.name in getattr(self, 'rec_deps_sorted', []):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_cond", "is_runq_direct",
@@ -6692,14 +7003,14 @@ class EmitCtx:
             # bare `fbm_verify`. The Python `_prepare_runq` prepare
             # stays (the `_emit_spec_runq` emitter was deleted in vii:
             # zero callers).
-            if not getattr(self, 'is_runq', False):
+            if not self._is_runq_shape():
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq_cond", "is_runq_direct",
                     "is_runq_between", "is_runq_compose",
                     "is_runq_computed_flag")):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if self.is_error:
                 return False
@@ -6733,14 +7044,14 @@ class EmitCtx:
             # `atan_shared_abs_pair` still routes to `_emit_spec_cond`).
             if self.is_recursive:
                 return False
-            if not getattr(self, 'is_runq_cond', False):
+            if not self._is_cond_shape():
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_direct",
                     "is_runq_between", "is_runq_compose",
                     "is_runq_computed_flag")):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if self.is_error:
                 return False
@@ -6786,23 +7097,20 @@ class EmitCtx:
             # vii: zero callers).
             if self.is_recursive:
                 return False
-            if not getattr(self, 'is_runq_direct', False):
+            if not self._is_direct_shape():
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_cond",
                     "is_runq_between", "is_runq_compose",
                     "is_runq_computed_flag")):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if self.is_error:
                 return False
-            # (`_prepare_runq_direct` keeps its `cond_lean` in the
-            # spec tuple, never on `self`: read the prepared spec,
-            # not the shared attribute (always None here).
-            _spec = getattr(self, 'runq_direct_spec', None)
-            if _spec is None or _spec[0] is None:
-                return False
+            # (generate-decoupling 1.1) The spec is computed locally
+            # by the emitter (`_direct_emit_inputs`); the gate only
+            # needs the shape classifier above.
             if self.where_text is not None:
                 return False
             flat = [t for t in self.prog_tokens.get(self.name, [])
@@ -6835,14 +7143,14 @@ class EmitCtx:
             # callers).
             if self.is_recursive:
                 return False
-            if not getattr(self, 'is_runq_between', False):
+            if not self._is_between_shape():
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_cond", "is_runq_direct",
                     "is_runq_compose",
                     "is_runq_computed_flag")):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if self.is_error:
                 return False
@@ -6892,7 +7200,7 @@ class EmitCtx:
                     "is_runq_between",
                     "is_runq_computed_flag")):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if self.is_error:
                 return False
@@ -6940,7 +7248,7 @@ class EmitCtx:
                     "is_runq_between",
                     "is_runq_computed_flag")):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if self.is_error:
                 return False
@@ -6989,7 +7297,7 @@ class EmitCtx:
                     "is_runq_between",
                     "is_runq_compose")):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if self.is_error:
                 return False
@@ -7032,7 +7340,7 @@ class EmitCtx:
                     "is_runq_between",
                     "is_runq_compose")):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if self.is_error:
                 return False
@@ -7066,14 +7374,14 @@ class EmitCtx:
             # live (vii kept them: lib `atan_shared_abs_pair`).
             if self.is_recursive:
                 return False
-            if not getattr(self, 'is_runq_cond', False):
+            if not self._is_cond_shape():
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_direct",
                     "is_runq_between", "is_runq_compose",
                     "is_runq_computed_flag")):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if self.is_error:
                 return False
@@ -7120,14 +7428,14 @@ class EmitCtx:
             # `atan_shared_abs_pair` still routes to `_emit_spec_cond`).
             if self.is_recursive:
                 return False
-            if not getattr(self, 'is_runq_cond', False):
+            if not self._is_cond_shape():
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_direct",
                     "is_runq_between", "is_runq_compose",
                     "is_runq_computed_flag")):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if self.is_error:
                 return False
@@ -7168,14 +7476,14 @@ class EmitCtx:
             # `atan_shared_abs_pair` still routes to `_emit_spec_cond`).
             if self.is_recursive:
                 return False
-            if not getattr(self, 'is_runq_cond', False):
+            if not self._is_cond_shape():
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_direct",
                     "is_runq_between", "is_runq_compose",
                     "is_runq_computed_flag")):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if self.is_error:
                 return False
@@ -7216,14 +7524,14 @@ class EmitCtx:
             # `atan_shared_abs_pair` still routes to `_emit_spec_cond`).
             if self.is_recursive:
                 return False
-            if not getattr(self, 'is_runq_cond', False):
+            if not self._is_cond_shape():
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_direct",
                     "is_runq_between", "is_runq_compose",
                     "is_runq_computed_flag")):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if self.is_error:
                 return False
@@ -7270,14 +7578,14 @@ class EmitCtx:
             # `atan_shared_abs_pair` still routes to `_emit_spec_cond`).
             if self.is_recursive:
                 return False
-            if not getattr(self, 'is_runq_cond', False):
+            if not self._is_cond_shape():
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_direct",
                     "is_runq_between", "is_runq_compose",
                     "is_runq_computed_flag")):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if self.is_error:
                 return False
@@ -7323,14 +7631,14 @@ class EmitCtx:
             # `atan_shared_abs_pair` still routes to `_emit_spec_cond`).
             if self.is_recursive:
                 return False
-            if not getattr(self, 'is_runq_cond', False):
+            if not self._is_cond_shape():
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_direct",
                     "is_runq_between", "is_runq_compose",
                     "is_runq_computed_flag")):
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if self.is_error:
                 return False
@@ -7378,7 +7686,7 @@ class EmitCtx:
             # lib users plus parked `pred`/`succ`).
             if self.is_recursive:
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_cond", "is_runq_direct",
@@ -7419,7 +7727,7 @@ class EmitCtx:
             # (vii kept it: 37 lib users plus parked `pred`/`succ`).
             if self.is_recursive:
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_cond", "is_runq_direct",
@@ -7460,7 +7768,7 @@ class EmitCtx:
             # the `exact` kind directly.
             if self.is_recursive:
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_cond", "is_runq_direct",
@@ -7495,7 +7803,7 @@ class EmitCtx:
             # vii generalizes beyond this name set.
             if self.by_proof is not None:
                 return False
-            if getattr(self, 'is_quot', False):
+            if self.name in ("eval", "cons", "?"):
                 return False
             if any(getattr(self, f, False) for f in (
                     "is_runq", "is_runq_cond", "is_runq_direct",
@@ -7672,9 +7980,11 @@ class EmitCtx:
         `_lift_post_conditionals`). Records `was_spec` so downstream
         callee-dep computation keeps working."""
         ctx = self
-        # (2.1b) Quotation words render from the `quot_*` fields
-        # (no `in_vars`/`out_vars` on that path).
-        if getattr(ctx, 'is_quot', False):
+        # (2.1b) Quotation words render from locally computed fields
+        # (no `in_vars`/`out_vars` on that path). Dispatched by name:
+        # `prepare_quot`'s `is_quot` flag is not read (generate-
+        # decoupling 1.1).
+        if ctx.name in ("eval", "cons", "?"):
             return self._emit_fbm_effect_quot()
         if getattr(ctx, '_fbm_effect_runq', False):
             return self._emit_fbm_effect_runq()
@@ -7870,21 +8180,30 @@ class EmitCtx:
         with_items = []
         if out_rest is not None and out_rest != in_rest:
             with_items.append(f"({out_rest} : Stack)")
-        with_items += [f"({lit} : Int)" for lit in ctx.runq_lit_vars]
-        with_items.append(f"({ctx.runq_body} : List Tok)")
-        with_items += ctx._spec_lit_hyps()
+        # (generate-decoupling 1.1) Code/body names, literal codes and
+        # bodies, body stacks, and the dispatch queue are computed
+        # locally; `_prepare_runq`'s state is not read.
+        spec = ctx._runq_emit_inputs()
+        if spec is None:
+            return False
+        body = spec["body"]
+        lit_hyps = [f"(hlookupLit{k} : lookup defs lit{k} = some {b})"
+                    for k, b in enumerate(spec["lit_bodies"])]
+        with_items += [f"({lit} : Int)" for lit in spec["lit_vars"]]
+        with_items.append(f"({body} : List Tok)")
+        with_items += lit_hyps
         with_items.append(
-            f"(hlookup : lookup defs {qcode} = some {ctx.runq_body})")
+            f"(hlookup : lookup defs {qcode} = some {body})")
         # (2.1c-vi-1) The pre-translated body stacks/queue name the
         # Python code var (`q`); rewrite whole-word to the macro-path
         # `Q` (`run` queues the code itself: `(q) :: qq`). `\b`
         # guards `qq`. Only `run` is affected.
-        qpat = re.compile(r"\b" + re.escape(ctx.runq_q) + r"\b")
-        bin_ = qpat.sub(qcode, ctx.runq_body_in_stack)
-        qd = qpat.sub(qcode, ctx.runq_queue_dispatch)
-        bout = qpat.sub(qcode, ctx.runq_body_out_stack)
+        qpat = re.compile(r"\b" + re.escape(spec["q"]) + r"\b")
+        bin_ = qpat.sub(qcode, spec["body_in"])
+        qd = qpat.sub(qcode, spec["queue"])
+        bout = qpat.sub(qcode, spec["body_out"])
         with_items.append(
-            f"(hbody : Spec {ctx.runq_body} "
+            f"(hbody : Spec {body} "
             f"(fun st qu _ _ acts d => st = {bin_} ∧ "
             f"qu = {qd} ∧ acts = [] ∧ d = defs) "
             f"(fun s' q' acts' d' => s' = {bout} ∧ "
@@ -7920,6 +8239,14 @@ class EmitCtx:
         in_vars, out_vars, rest_name = got
         if rest_name is None:
             return ctx.problem("vi-2 cond needs a preserved rest")
+        # (generate-decoupling 1.1) Literal codes/bodies computed locally
+        # from the program, not read from `_prepare_runq_cond`'s state.
+        lits_got = ctx._cond_emit_lits()
+        if lits_got is None:
+            return False
+        lit_vars, lit_body_lean = lits_got
+        lit_hyps = [f"(hlookupLit{k} : lookup defs lit{k} = some {b})"
+                    for k, b in enumerate(lit_body_lean)]
         where_rhs = ctx._cond_where_rhs(ctx.where_text, in_vars,
                                         out_vars, rest_name)
         if where_rhs is None:
@@ -7927,7 +8254,7 @@ class EmitCtx:
         out_direct = [where_rhs.get(v, v) for v in out_vars]
         # Pre-lift in post (top-first) order; each element holds at
         # most one `(if ...)` on this path.
-        taken = " ".join(in_vars + out_vars + ctx.runq_lit_vars
+        taken = " ".join(in_vars + out_vars + lit_vars
                            + [rest_name]
                            + ([ctx.where_text] if ctx.where_text else []))
         lifted_top_first = []
@@ -7969,9 +8296,9 @@ class EmitCtx:
         out_lifted = list(reversed(lifted_top_first))
         ins = [f".. {rest_name}"] + in_vars
         outs = [f".. {rest_name}"] + out_lifted
-        with_items = ([f"({lit} : Int)" for lit in ctx.runq_lit_vars]
+        with_items = ([f"({lit} : Int)" for lit in lit_vars]
                       + extra_binders
-                      + ctx._spec_lit_hyps()
+                      + lit_hyps
                       + extra_hyps)
         return self._emit_fbm_effect_tail(ins, outs, with_items)
 
@@ -7995,14 +8322,21 @@ class EmitCtx:
         if ctx.by_proof is not None or ctx.by_induction is not None \
                 or ctx.by_assume is not None:
             return ctx.problem("vi-4 branch takes no proof clause")
-        if not getattr(ctx, 'is_runq_direct', False):
-            return ctx.problem("vi-4 branch needs the ?-plus-eval shape")
-        spec = getattr(ctx, 'runq_direct_spec', None)
+        # (generate-decoupling 1.1) The spec is derived locally from the
+        # parsed effect (the prepare tuple held only names and the
+        # translated condition, never simulation results).
+        spec = ctx._direct_emit_inputs()
         if spec is None:
-            return ctx.problem("vi-4 branch needs its runq_direct spec")
+            return False
         (cond_lean, in_rest, case_out_rest,
          flag_var, code1, code2, body1, body2,
          code_var, body_var) = spec
+        lits_got = ctx._cond_emit_lits()
+        if lits_got is None:
+            return False
+        lit_vars, lit_body_lean = lits_got
+        lit_hyps = [f"(hlookupLit{k} : lookup defs lit{k} = some {b})"
+                    for k, b in enumerate(lit_body_lean)]
         # Bridge the spec's `cond_lean` onto the shared attribute
         # the tail reads for its `requires` clause (the direct
         # prepare path never sets `self.cond_lean`); the value is
@@ -8025,10 +8359,10 @@ class EmitCtx:
         if len(slot_outs) != 2:
             return ctx.problem(
                 "vi-4 branch needs two quotation slots in its input")
-        with_items = ([f"({lit} : Int)" for lit in ctx.runq_lit_vars]
+        with_items = ([f"({lit} : Int)" for lit in lit_vars]
                       + [f"({body1} {body2} : List Tok)"]
                       + [f"({slot_outs[0]} {slot_outs[1]} : Stack)"]
-                      + ctx._spec_lit_hyps()
+                      + lit_hyps
                       + [f"(hlookup{code1} : lookup defs {code1} = "
                            f"some {body1})",
                            f"(hlookup{code2} : lookup defs {code2} = "
@@ -8059,7 +8393,7 @@ class EmitCtx:
         if ctx.by_proof is not None or ctx.by_induction is not None \
                 or ctx.by_assume is not None:
             return ctx.problem("vi-5 between takes no proof clause")
-        if not getattr(ctx, 'is_runq_between', False):
+        if not ctx._is_between_shape():
             return ctx.problem("vi-5 between needs the [W]-via-eval shape")
         got = ctx._cond_rest_vars(ctx.in_elems, ctx.out_elems)
         if got is None:
@@ -8095,9 +8429,15 @@ class EmitCtx:
                 f"not an input variable")
         ins = [f".. {rest_name}"] + in_vars
         outs = [f".. {rest_name}", rhs_lean]
-        with_items = ([f"({lit} : Int)" for lit in ctx.runq_lit_vars]
+        # (generate-decoupling 1.1) Literal codes and the two lookup
+        # hypotheses computed locally from the program.
+        lits_got = ctx._between_emit_lits()
+        if lits_got is None:
+            return False
+        lit_vars, lit_hyps = lits_got
+        with_items = ([f"({lit} : Int)" for lit in lit_vars]
                       + [f"(hlookupLit{k} : {h})"
-                         for k, h in enumerate(ctx.runq_between_hyps)])
+                         for k, h in enumerate(lit_hyps)])
         return self._emit_fbm_effect_tail(ins, outs, with_items)
 
     def _emit_fbm_effect_compose(self):
@@ -8534,32 +8874,38 @@ class EmitCtx:
 
     def _emit_fbm_effect_quot(self):
         """Emit `fbm_effect` for a quotation word (2.1b): `eval`,
-        `cons`, `?` (run + discard). Stacks render from the validated
-        `quot_*` fields; slots use `=>` with spaced rests (`.. R`).
-        Records `was_spec` like the straight-line path."""
+        `cons`, `?` (run + discard). The statement fields are computed
+        locally by `_quot_emit_inputs` (generate-decoupling 1.1); slots
+        use `=>` with spaced rests (`.. R`). Records `was_spec` like the
+        straight-line path."""
         ctx = self
+        got = ctx._quot_emit_inputs()
+        if got is None:
+            return False
+        kind = got["kind"]
         prog = ctx._spec_prog_app()
-        ir, orr = ctx.quot_in_rest, ctx.quot_out_rest
-        head = f"fbm_effect {ctx.ln}_effect{ctx.suffix} {prog}"
-        if ctx.quot_kind == "eval":
+        ir, orr = got["in_rest"], got["out_rest"]
+        suffix = "" if ctx.n_effects == 1 else f"_{ctx.idx + 1}"
+        head = f"fbm_effect {ctx.ln}_effect{suffix} {prog}"
+        if kind == "eval":
             stmt = (f"{head} : .. {ir} [.. {ir} => .. {orr}]"
                     f" == .. {orr}")
-        elif ctx.quot_kind == "cons":
-            a, b = ctx.quot_a, ctx.quot_b
+        elif kind == "cons":
+            a, b = got["a"], got["b"]
             stmt = (f"{head} : .. {ir} {a} [{b}] == .. {ir} [{a} {b}]")
-        elif ctx.quot_kind == "?":
-            flag = ctx.quot_flag
+        elif kind == "?":
+            flag, cond_lean = got["flag"], got["cond_lean"]
             if orr != ir:
-                stmt = (f"{head} requires {ctx.quot_cond_lean} :"
+                stmt = (f"{head} requires {cond_lean} :"
                         f" .. {ir} {flag} [.. {ir} => .. {orr}]"
                         f" == .. {orr}")
             else:
-                stmt = (f"{head} requires {ctx.quot_cond_lean} :"
+                stmt = (f"{head} requires {cond_lean} :"
                         f" .. {ir} {flag} [.. {ir} => .. {orr}]"
                         f" == .. {ir}")
         else:
             return ctx.problem(
-                f"not a quotation word: {ctx.quot_kind!r}")
+                f"not a quotation word: {kind!r}")
         ctx.out_lines.append(
             f"/- {ctx.name}: @effect {ctx.effect_body} -/")
         ctx.out_lines.append(stmt)
