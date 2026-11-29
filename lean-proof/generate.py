@@ -6438,17 +6438,19 @@ class EmitCtx:
             is_shr_pat = (">> 1" in low or ">>1" in low or "shr" in low)
             is_tdiv_pat = ("/ 10" in low or "/10" in low or "tdiv" in low)
             single_var = (len(int_vars) == 1 and not hbodies)
-            # Arm-filtered deps for the division countdown skeletons:
-            # `by_cases` decides the branch flag, so each arm passes
-            # only its live arm lemma. The dead arm lemma's conclusion
-            # is fully general (`R S T` metas), so unconditional `apply`
-            # unifies and walks a doomed path that burns heartbeats in
-            # `whnf`/`isDefEq` instead of failing fast. True/nonzero arm
-            # (`1 < X`, `10 ≤ X`) needs `branch_effect_1`; false/zero arm
-            # needs `branch_effect_2`.
-            rec_deps = ([d for d in deps + hbodies if d != "branch_effect_2"]
-                        + ["ih_call", "ih"])
-            base_deps = [d for d in deps + hbodies if d != "branch_effect_1"]
+            # Countdown arm deps are syntactic, not the call-graph
+            # walk: the skeleton gives the recursive arm the `branch`
+            # true arm and the base arm the false arm, so each arm
+            # needs exactly its own arm lemma (`branch_effect_1` /
+            # `branch_effect_2`) plus the pre-built `ih_call` on the
+            # recursive side. Every other transitive callee is inert
+            # here (probed on `ilog`, TAP 162/162), and the dead arm's
+            # general conclusion must never be listed: it unifies and
+            # walks a doomed path. Assumes a body written
+            # `[rec] [base] branch` (guard true on recursion); the
+            # skeleton does not inspect which quotation recurses.
+            rec_deps = [f"{self.ln}Prog", "branch_effect_1", "ih_call", "ih"]
+            base_deps = [f"{self.ln}Prog", "branch_effect_2"]
             if single_var and is_shr_pat and not is_tdiv_pat:
                 self.out_lines.append(f"  have hnn : 0 \u2264 {target} := by omega")
                 self.out_lines.append(

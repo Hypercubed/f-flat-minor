@@ -430,25 +430,46 @@ explicit-measure countdown-by-2 (`countdown by 2 on <measure>`
 for accumulator loops). The countdown skeletons are
 explicit-motive (`have key` + `Nat.strongRecOn` over the
 measure's `toNat`, no `generalizing`): `by_cases` on the guard,
-a pre-built `ih_call` for the recursive arm, and per-arm dep
-filtering (the dead branch arm lemma is excluded — its general
-conclusion unifies and walks a doomed path). Countdown specs
+a pre-built `ih_call` for the recursive arm, and a fixed per-arm
+dep list — only that arm's own `branch` lemma (the dead arm's
+general conclusion unifies and walks a doomed path, so it is
+never listed). Countdown specs
 need split-free `@lean` helpers (`ilog2_base`/`ilog2_step`
 shape: base and step equations with strong side conditions for
 `tryArithUnfold`); the raw `if`-unfold refires and diverges.
 First users: `ilb`, `ilog`. Anything else is a clean problem.
-The dep list is load-bearing here, not cosmetic: the countdown
-skeleton hands its base arm an explicit `fbm_verify [<deps>]`,
-so the Python call-graph dep list is what closes that arm.
-Measured Nov 29, 2026 by dropping the transitive callee deps:
-`ilog_effect`'s base arm alone failed (prelude 127/128, every
-other theorem identical), and it closes again once the list is
-back -- its base arm needs `ge not zero_ branch choose rot bury
-swapd`. Bare `fbm_verify`'s self-resolution covers the top-level
-peels, not the skeleton's base arm. `fbm_effect` takes no dep
-parameter by design, which is why `ilog` has not migrated to the
-macro path. Deleting the dep-list computation therefore waits
-until the countdown skeleton resolves its own callees.
+The countdown skeleton hands each arm an explicit `fbm_verify
+[<deps>]`, and that list is now syntactic rather than the
+call-graph walk (measured and applied Nov 29, 2026,
+`tdiv-countdown` 1.1):
+the recursive arm is `branch`'s true arm and the base arm its
+false arm, so the division skeletons emit `[<word>Prog,
+branch_effect_1, ih_call, ih]` (recursive) and `[<word>Prog,
+branch_effect_2]` (base). `ilog` proves 162/162 with exactly
+those lists -- every other transitive callee (`ge`/`not`/`zero_`
+and `choose`/`rot`/`bury`/`swapd`) is inert on both arms.
+Deriving the index: `branch_effect_1` is the true arm (`hf :
+F ≠ 0`, body `B1`), `branch_effect_2` the false arm (`hf : F =
+0`, body `C1`), and the skeleton's `by_cases h : 10 ≤ N` always
+puts recursion in the true case -- so this assumes, without
+checking, a body written `[rec] [base] branch`. The by-2 skeleton
+and the generic countdown fallback still take `deps + hbodies`.
+`ilb` no longer uses the Python skeleton at all (it emits as
+`fbm_effect … @by-induction N >> 1`, no deps), so `ilog` is the
+last live user. The earlier leave-one-out still holds as the
+base-arm half: dropping `ge`/`not`/`zero_` or all of
+`choose`/`rot`/`bury`/`swapd` proved the base arm, and
+`fbm_verify [branch_effect_2]` alone closes it.
+
+The dep-free *tactic* route is parked: `fbm_verify`'s no-dep path
+cannot apply a branch lemma here (a branch lemma must leave a body
+`Spec`, so auto-application re-unifies with its own deferred body
+goal and loops), and the guard arithmetic is not the missing
+piece (`simp_all` derives `N < 10`, hence the flag, from
+`requires`). Four variants were measured and reverted -- see
+`openspec/changes/tdiv-countdown/design.md`. A truly dep-free base
+arm needs a one-shot / fixed-program discipline in
+`tryAutoCallee`, a `Fbm/Prover.lean` restructuring.
 The by-2 arm (`generate.py`, before the generic countdown
 fallback) has motive `∀ (m) (<measure> <accumulators>...) (qq),
 <measure>.toNat = m → Spec ...` — measure FIRST, NO nonneg
