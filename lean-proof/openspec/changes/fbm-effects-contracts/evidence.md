@@ -270,6 +270,35 @@ Revised, for a dedicated agent working like the last one did:
 - If (B) had failed, the work would have stopped at the prototype
   and reported the blocker instead. It did not fail.
 
+**How the numbers are derived (added 2026-11-30, after the owner
+challenged the elapsed figures):** the estimate is built bottom-up
+from the work, not top-down from a calendar. Each piece is sized by
+analogy to already-done work — the spikes are the calibration data
+((B) spike ~22 min of session time; prototype-gate spike ~21 min;
+baseline + inventory ~2 hrs; false-contract + ERROR spikes ~17 min).
+Active hours are the estimate; elapsed time is active hours divided
+by the real weekly hours spent on the task, and the earlier elapsed
+figures smuggled in an unstated cadence assumption (roughly daily
+sessions) that was never checked against the owner's calendar.
+
+- Prototype: patch port + 162/162 gate ~1 hr (the patch exists;
+  mechanical); emitter ~10–25 hrs (fresh ~200-line program, 4 known
+  edge cases — SpecErr, `..R C`, Prog-name substitution, @lean
+  passthrough — are the variance); gate words through the real checker
+  ~2–4 hrs. **Total ~15–30 active hours.**
+- Full spec: prototype + migration of 51 words at ~15–30 min each
+  (~13–26 hrs) + docs/deletion ~4–8 hrs. **Total ~30–60 active
+  hours.**
+- Elapsed = active ÷ weekly hours on the task: at 1 hr/week the
+  prototype is 15–30 weeks and the full spec 30–60; at 3 hrs/week
+  5–10 / 10–20 weeks; at 1 hr/day 2–4 / 4–9 weeks; at half-time
+  (20 hrs/week) ~1 / 2–3 weeks; at full-time 3–5 days / 1–1.5 weeks.
+  The "2 weeks" figure quoted earlier corresponds to roughly
+  half-time cadence. A local coding agent works in long uninterrupted
+  runs, so its elapsed is close to its active time; sessions carry a
+  re-read cost on every return, which is the real source of the +1
+  week for Tessa in sessions.
+
 ## 9. Prototype-gate spike, part 2 — all four words GREEN (2026-11-29)
 
 Owner-directed spike, finishing the Task 1.3 prototype gate in `/tmp`
