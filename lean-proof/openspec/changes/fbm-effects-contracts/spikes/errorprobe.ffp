@@ -1,0 +1,7 @@
+.import /home/hatch/workspace/repos/f-flat-minor/ff/lib/prelude.ffp
+
+/* ERROR-word spike: fresh names for the primitive ERROR words.
+   The generator must emit both the success decl and the error decl
+   (mydiv_effect_1 / _2, mypow_effect_1 / _2) and both must prove. */
+mydiv: % ; /* @effect mydiv: A B == A%B requires B != 0 else ERROR */
+mypow: ^ ; /* @effect mypow: A B == A^B requires 0 <= B else ERROR */

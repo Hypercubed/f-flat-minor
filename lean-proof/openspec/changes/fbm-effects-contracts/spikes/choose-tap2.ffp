@@ -1,0 +1,43 @@
+.import /home/hatch/workspace/repos/f-flat-minor/ff/lib/core/core.ff
+.import /home/hatch/workspace/repos/f-flat-minor/ff/lib/seq/seq.ffp
+.import /home/hatch/workspace/repos/f-flat-minor/ff/lib/tap.ffp
+
+/* choose2: branch route (inverted branch) — no ? in its own source */
+choose2: rot [ nip ] [ drop ] branch ;
+
+/* choose3: helper route */
+presel: rot ;
+sel: [ nip ] [ drop ] branch ;
+choose3: presel sel ;
+
+/* choose4: arithmetic route — X = B + S*(A-B), S = (F != 0) */
+choose4: rot dup truthy? swap drop dup 1 swap - rot * swap rot swap [ * ] dip + ;
+
+TAP-VERSION
+
+'\0choose2' SUBTEST
+  1 5 8 choose2 5 = OK
+  0 5 8 choose2 8 = OK
+  7 5 8 choose2 5 = OK
+  -3 5 8 choose2 5 = OK
+  4 PLAN OK
+
+'\0choose3' SUBTEST
+  1 5 8 choose3 5 = OK
+  0 5 8 choose3 8 = OK
+  7 5 8 choose3 5 = OK
+  -3 5 8 choose3 5 = OK
+  5 8 1 sel 8 = OK
+  5 8 0 sel 5 = OK
+  6 PLAN OK
+
+'\0choose4' SUBTEST
+  1 5 8 choose4 5 = OK
+  0 5 8 choose4 8 = OK
+  7 5 8 choose4 5 = OK
+  -3 5 8 choose4 5 = OK
+  2 10 20 choose4 10 = OK
+  0 10 20 choose4 20 = OK
+  1 0 0 choose4 0 = OK
+  0 0 0 choose4 0 = OK
+  8 PLAN OK

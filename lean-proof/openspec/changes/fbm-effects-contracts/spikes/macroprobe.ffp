@@ -1,0 +1,14 @@
+.import /home/hatch/workspace/repos/f-flat-minor/ff/lib/prelude.ffp
+
+/* fresh-name probes: same defs/effects as the originals, new names only */
+mychoose: rot [ swap ] ? drop ; .inline /* @effect mychoose: F A B == X ensures X = if F != 0 then A else B */
+mysort2: dup2 > [swap] ? ; .inline /* @effect mysort2: A B == X Y ensures X = if A < B then A else B ∧ Y = if A < B then B else A */
+myloop: _loop drop ; /* @effect myloop: A [X -- F X] N == iterates(F,N,A) [X -- F X] when 0 <= N */
+/* @effect myrange: A B == intRange(A,B+1) when 0 <= B - A
+   @by-proof have hBA : ((B - A).toNat : Int) = B - A := Int.toNat_of_nonneg hw; have hAdd : A + (B - A) = B := (by omega);
+   fbm_verify [rangeProg, over_effect, dupd_effect, succ_effect, inc_effect, seq_effect, times_effect, loop_effect, _loop_effect] */
+myrange: over - [succ] seq ;
+/* @effect mycount: N == intRange(0,N+1) when 0 <= N
+   @by-proof have hN : (N + 1).toNat = N.toNat + 1 := (by omega); have hcast : ((N.toNat : Int)) = N := Int.toNat_of_nonneg hw; simp_all;
+   fbm_verify [countProg, inc_effect, succ_effect, seq_effect, times_effect, loop_effect, _loop_effect] */
+mycount: 0 swap ++ [succ] seq drop ;

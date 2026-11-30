@@ -1,0 +1,766 @@
+# Evidence — baseline, inventory, and (B) spike (2026-11-29)
+
+Findings recorded during review of this change, before implementation.
+Nothing in this file authorizes implementation; the change is still at
+plan stage (implementation paused by the owner, 2026-11-29).
+
+## 1. Baseline — Gate 0.1 verified on this VM
+
+- Branch `lean` at `626af6a`, tree clean. `chomp` is not installed on the
+  VM (it comes via `mise`, npm:chomp), so the `test:lean` task was
+  replicated by hand: `lake build` → flatten prelude → `prove`.
+- Lean 4.36.0 / Lake 5.0.0 (elan downloaded the toolchain on first run
+  here, ~37s; it was not cached on the VM before).
+- `lake build`: PASS, 17 jobs, 80s wall (Prover.lean alone 62s).
+- Flatten: `./shell/ff-preprocess.sh --pp node ff/lib/prelude.ffp` →
+  1,098 lines, 110 `@effect` lines, exit 0.
+- `prove --exec "python3 check.py" ./build/prelude.flat.ff ../ff/__tests__/primitives.test.ffp`:
+  **PASS — Files=2, Tests=162, 113 wallclock secs.**
+- Gate 0.1 holds at `626af6a`: 162/162.
+
+## 2. Why 162, not 141
+
+- `@effect` lines in source: **141 total** = 110 in `ff/lib/` + 31 in
+  `ff/__tests__/primitives.test.ffp`.
+  **Corrected by the §11 inventory: 138 real blocks = 107 lib + 31
+  primitives** — the 3 extra grep lines are prose mentions, not
+  effects. The TAP arithmetic below ("162 from 141") should read
+  "162 from 138".
+- Generator "theorem(s) emitted": prelude 107, primitives 34 → 141 effects.
+- TAP tests: prelude 128 declarations (62 `fbm_effect` + 66 `theorem`),
+  primitives 34 → **162**. The extra 21 in the prelude come from effects
+  that emit more than one theorem (e.g. `branch` emits `branch_effect_1`
+  and `branch_effect_2`; `pred`/`succ` emit plain `theorem`s alongside
+  `dec`/`inc` `fbm_effect`s). "162 theorems" is the TAP count, not the
+  effect count.
+
+## 3. Inventory — @effect per file (ff/lib)
+
+| file | @effect |
+|---|---|
+| core/core.ff | 53 |
+| math/atan-shared.ffp | 7 |
+| math/arith.ffp | 7 |
+| math/exp.ffp | 6 |
+| math/log.ffp | 6 |
+| math/sqrt.ffp | 6 |
+| math/pred.ffp | 5 |
+| math/precision.ffp | 5 |
+| math/ack.ffp | 4 |
+| math/gcd.ffp | 2 |
+| math/num.ffp | 2 |
+| math/primes.ffp | 2 |
+| math/atan-core.ffp, atan.ffp, cbrt.ffp, pi.ffp, prn.ffp | 1 each |
+| math/math.ffp, seq/seq.ffp, string/string.ffp, time/time.ffp | 0 (imports only) |
+| **lib total** | **110** |
+
+Core words (52 `@effect` blocks / 51 distinct words — corrected by
+the §11 inventory; the earlier "53" counted the `core.ff` header
+comment): true, false, pred, succ, slip, swapd,
+dupd, drop2, dip, dipd, dig, bury, rot, over, dup2, run, nip, tuck, sip,
+sipd, bi, bi2, zero?, not, nz?, truthy?, falsey?, sort2, between?, bxor,
+and, or, nand, nor, or_else, and_also, choose, branch (2 theorems),
+empty?, pushtop, _loop, loop, times, seq, range, count.
+
+## 4. Inventory — effect syntax
+
+Counts over the 141 `@effect` lines (single-line grep; multi-line
+effects undercount — range/count carry multi-line `/* @effect …
+@by-proof … */` comments):
+
+- `requires`: 28
+- `ensures`: 51 (corrected from 52 by §11)
+- `when`: 6 (`_loop`, `loop`, `times`, `seq`, `range`, `count`)
+- `where`: 0
+- `@by-induction`: 5 words — pushtop (`R.length`), `_loop` (`N - 1`),
+  ilb (`N >> 1`), ilog (`N / 10`), `!` (factorial, `N - 1`; missed in
+  the first count — corrected by §11)
+- `@assume` / `@by-axiom`: 3 words — gcd (remainder-decrease),
+  `__base`, `__next` (mutual sqrt cluster, n/4 strong induction).
+  These are the 3 `-- ASSUMED:` lines in generated Lean.
+- `@by-proof`: 6 generated declarations — range, count, ntrunc, iexp,
+  `__needs_zero` (prn), nsqrt (missed in the first count — corrected
+  by §11; its block is inlined without the marker in generated Lean).
+
+## 5. Inventory — generator size / routing (at 626af6a)
+
+- `lean-proof/generate.py`: 9,193 lines
+- `lean-proof/Fbm/Prover.lean`: 3,097 lines
+- `lean-proof/Fbm/EffectMacro.lean`: 1,353 lines
+- `lean-proof/Fbm/Interp.lean`: 275 lines
+- `lean-proof/check.py`: 333 lines
+- `self.name` occurrences in generate.py: 102
+- `_fbm_effect_*` flag uses in generate.py: ~93 total (cond 13, cf 12,
+  loop_plain 11, runq 9, compose 9, branch 8, between 7, tail 8, where 5,
+  stackobs 4, plain 3, migratable 2, quot 2)
+
+Caveat: running `generate.py` on a single lib file (not the flattened
+prelude) reports many "unsupported token" problems (e.g. sqrt.ffp 0
+emitted / 6 problems) because callees from other files are not in
+scope. That is expected: the real pipeline always runs on the flattened
+prelude, where it emits 107 effects / 0 problems. Do not use
+single-file counts as the baseline.
+
+## 6. (B) spike — eval-point rule proven feasible (2026-11-29)
+
+Owner-directed spike, run after the plan was approved in direction
+only. Spike files live in `/tmp` only (`/tmp/spike_b1.lean`,
+`/tmp/spike_c1.lean`, `/tmp/spike_c2.lean`, `/tmp/spike_b2.lean`–
+`/tmp/spike_b7.lean`, `/tmp/spike_proj/` with the patched
+`Fbm/Prover.lean`). The repo was untouched throughout; nothing was
+committed.
+
+### Verdict
+
+**(B) is feasible as sketched — proven end-to-end.** `bi2`, `or_else`,
+and `and_also` all go GREEN with generic body hypotheses (no
+Python-computed dispatch stacks, no macro-emitted dispatch terms)
+once `fbm_verify` gains one small change. The full 162-theorem suite
+still passes with that change (116s vs 113s baseline).
+
+### The surprise: no prefix simulation is needed
+
+The dispatch stack is **not** computed by simulating the program
+prefix in Lean — it is **derived by Lean's unifier** from the goal's
+pre at the eval point. Python's `_prepare_runq_compose` simulation
+(generate.py:4271 — split at each eval, compute dispatch stack
+including the v35 prefix, fuel arithmetic, emit `hbody` hypotheses
+instantiated to that stack) is replaced by **unification**, not by a
+Lean simulation. Candidate (B) as originally framed ("Lean-side
+prefix simulation") is therefore the wrong description of the
+mechanism; the mechanism is ∀-instantiation + unification (below).
+
+### The mechanism (31 added lines, `FbmVerify.atomicAssumption` only)
+
+Generic body hypothesis, emitted from the quot-slot contract in the
+`@effect` (no simulation — e.g. bi2's slot `[..R A B --..S]` becomes):
+
+```lean
+(hbodyB : ∀ (R0 qq0 : Stack), Spec B_body
+  (fun st qu _ _ acts d => st = (B) :: (A) :: R0 ∧ qu = qq0 ∧ acts = [] ∧ d = defs)
+  (fun s' q' acts' d' => s' = (S1) :: R0 ∧ q' = qq0 ∧ acts' = [] ∧ d' = defs))
+```
+
+Tactic change: in `atomicAssumption`, after the plain `isDefEq`
+attempt fails, if the hypothesis is a ∀, instantiate its binders
+with fresh metavariables (`forallMetaTelescope`) and retry `isDefEq`;
+on success assign the hypothesis applied to the metavariables.
+The full diff is `diff lean-proof/Fbm/Prover.lean
+/tmp/spike_proj/Fbm/Prover.lean` — 31 added lines, nothing else.
+
+### Two guards are load-bearing
+
+- Only **data binders** (no `Prop` binders, checked with `isProp`).
+- Only a **`Spec`/`SpecExact` body**.
+- The unguarded version broke 4/162 — `_loop`, `!` (factorial), `ilb`,
+  `ilog`, all `@by-induction` words — with `don't know how to
+  synthesize placeholder`. Cause: it applied the induction hypothesis
+  `ih`, whose ∀ binders include proof arguments (`0 ≤ N`,
+  `N.toNat = k`); `isDefEq` matched the conclusion but left those
+  proof metavariables dangling. `ih` must stay on its guarded
+  `tryIHDep` path. Generic body contracts quantify only over
+  frame/queue/value variables, so the guards do not exclude them.
+- After the guards: 162/162.
+
+### Evidence (all observed, nothing claimed without a run)
+
+| Test | Result |
+|---|---|
+| B1 — bi2, generic hyps, **unpatched** tactic | FAIL — `fbm_verify: no progress, 6 goals` (2 hbody Spec goals + 4 deferred type goals). First stuck goal: `Spec B_body (… s = B :: A :: B :: A :: R ∧ q = QC :: qq …)` with `hbodyB : ∀ (R0 qq0 : Stack), Spec B_body …` in context. `atomicAssumption`'s `isDefEq` cannot use a ∀ hypothesis — that is the exact gap (B) closes. |
+| B1 — bi2, generic hyps, **patched** tactic | GREEN — exit 0, `fbm_effect bi2_effect: done` (independently re-run by the reviewer, 2s) |
+| C1 — or_else, generic hyps, patched | GREEN — exit 0, `fbm_effect or_else_effect: done` (9s) |
+| C2 — and_also, generic hyps, patched | GREEN — exit 0, `fbm_effect and_also_effect: done` (12s) |
+| Full suite, patched tactic | PASS — Files=2, Tests=162, 116 wallclock secs (baseline 113s — no meaningful slowdown) |
+| B7 — isolated `apply hbodyB` with explicit binder types | GREEN — confirms the unifier derives `R0 := (B)::(A)::R`, `qq0 := (QC)::qq` from the goal's pre |
+
+Re-run (patched build already built in `/tmp/spike_proj`):
+
+```sh
+cd /tmp/spike_proj && ~/.elan/bin/lake env lean /tmp/spike_b1.lean  # bi2, expect exit 0 + "fbm_effect bi2_effect: done"
+cd /tmp/spike_proj && ~/.elan/bin/lake env lean /tmp/spike_c1.lean  # or_else, expect exit 0
+cd /tmp/spike_proj && ~/.elan/bin/lake env lean /tmp/spike_c2.lean  # and_also, expect exit 0
+```
+
+### Caution from the spike (hand-written goals only)
+
+`_`-binder lambdas in hand-written goals elaborate to non-defeq
+terms: in isolated tests, `apply hbodyB` failed on a hand-written
+goal whose pre/post lambdas used `_` for the In/Oracle binders, but
+passed with explicit binder types. This is an elaboration artifact
+of hand-written test goals, not a (B) blocker: the real pipeline is
+unaffected — the macro-generated goals and the Python-emitted hyps
+(which also use `_` binders) match, as shown by the baseline passing
+and by B1/C1/C2 going GREEN with `_`-binder generic hyps exactly as
+the emitter would write them.
+
+### What (B) still needs (not done in the spike)
+
+1. Port the 31-line `atomicAssumption` patch from
+   `/tmp/spike_proj/Fbm/Prover.lean` into the real
+   `lean-proof/Fbm/Prover.lean`, with a regression gate (full 162/162).
+2. Emitter change (the ~200-line emitter's job): emit body hypotheses
+   in the generic ∀ form above, mechanically translated from the
+   quot-slot contracts in the `@effect`. No simulation, no dispatch
+   computation, no per-word code. Proven for two-slot words; the
+   emitter must confirm it for all families (esp. `where`/`when`/
+   ERROR words).
+3. Prototype gate, still unrun: `choose` (cond — already passes via
+   macro path, needs re-check under generic hyps),
+   **redefined-`choose`** (the key test — a redefinition via
+   `branch`/helper/`eval` with no top-level `?` must verify with zero
+   framework edits; the mechanism is proven for two-eval words but
+   this specific word was not run), `bi2` (**done here**), `loop`
+   (loop-plain with `@by-induction` — the `ih` guard interaction is
+   addressed by the patch guards and the full suite passing, but loop
+   itself under generic hyps was not run as a prototype word).
+4. Macro: no macro change was needed in the spike — `fbm_effect`
+   accepted ∀ `with`-items for bi2/or_else/and_also. Confirm for all
+   families when the emitter lands.
+5. Performance: the ∀-attempt runs on every failed assumption per
+   step; full suite 116s vs 113s baseline is negligible, but
+   re-measure at migration scale.
+6. Deletion: once the new checker covers core, delete the old routing
+   — `_prepare_runq_compose` (generate.py:4271), `_runq_emit_inputs`
+   (:3040), and the instantiated-hbody emission paths — per Task 3.1.
+
+## 7. Design rules restated from review (2026-11-29)
+
+These are the owner's words as reviewed into the plan; they are the
+rules that kept the three earlier plans from repeating the same error:
+
+- Goal: **effect contracts for F♭m in Lean, like TypeScript is for JS
+  but stronger and verifiable.** An `@effect` is a contract written in
+  the `.ff` file; Lean machine-checks that the definition satisfies
+  it, using the definition plus the contracts of the words it calls —
+  no other information.
+- `@by-axiom` statements are OK — explicit, auditable assumptions that
+  let work continue on other lib words and be revisited later. The big
+  issue is the name-gated, per-word branches in `generate.py`.
+- Do **not** just move code back to Python that was wanted in Lean.
+  The goal is the generator/Lean pipeline is independent of the ff
+  lib files. If that is not achievable, state it clearly, per family,
+  with the blocker named.
+- **Flags for primitives make sense. But not for lib defined words.**
+  Primitives are fixed by `Interp.lean`; lib words are user code.
+  Special-case primitives, never special-case lib words.
+- **Start over for the routing layer, not from zero.** Keep
+  Interp/Spec/`fbm_verify`-core/`@effect` syntax/`Prog` emission/
+  `check.py`/162 theorems as regression evidence. Throw away the
+  routing layer by building the minimal new checker alongside and
+  migrating word by word — not by deleting boxes one at a time, which
+  bottoms out at shape routing (proven by the withdrawn Phase 1:
+  `_is_cond_shape` reads the program's quotation-token set, so a
+  redefined `choose` without `?` fails the gate; name-independence is
+  not implementation-independence).
+
+## 9. Prototype-gate spike, part 2 — all four words GREEN (2026-11-29)
+
+Owner-directed spike, finishing the Task 1.3 prototype gate in `/tmp`
+(then preserved — see the wipe note below). `bi2` was already GREEN
+from the (B) spike (§6); this spike ran the other three.
+
+### Verdict
+
+**Prototype gate: GREEN in spike, all four words.** `choose`,
+redefined-`choose` (×3), `bi2`, `loop` all prove with generic
+hypotheses, zero framework edits, no Python dispatch terms. Full
+162-theorem suite passes under the rebuilt patch (112s vs 113s
+baseline).
+
+| Word | Verdict | Notes |
+|---|---|---|
+| `choose` (D1, decl verbatim from prelude) | GREEN | Bare `fbm_verify`, patched tactic |
+| `choose2` via `branch` (D2) | GREEN | Lit lookups only, no hbody hyps |
+| `choose3` via helper (D3) | GREEN | `presel`/`sel`/`choose3` all GREEN |
+| `choose4` arithmetic (D4) | GREEN | Bare `fbm_verify` reconciles `T*B + S*A` with the if-form ensures via split/omega, no `@by-proof` |
+| `loop` + `_loop` (D5, decls verbatim) | GREEN | `@by-induction N - 1` skeleton as macro-emitted; `ih` guard interaction fine |
+| `bi2` (B1, rebuilt) | GREEN | Generic ∀ hyps, patched tactic |
+| D6 `#eval` cross-check | GREEN | Lean's own `execQ` on the hand-written Prog defs matches the interpreter exactly |
+| Full suite, rebuilt `spike_proj` | PASS 162/162, 112s | vs 113s baseline |
+
+### The verified redefined-choose definitions (exact .ff text)
+
+```ff
+choose2: rot [ nip ] [ drop ] branch ;
+presel: rot ;
+sel: [ nip ] [ drop ] branch ;
+choose3: presel sel ;
+choose4: rot dup truthy? swap drop dup 1 swap - rot * swap rot swap [ * ] dip + ;
+```
+
+Verification: flattened with `./shell/ff-preprocess.sh --pp node
+choose-tap2.ffp`, run with `bun -- bun/bin/ff-run.ts --no-preprocess`.
+TAP: `ok 1` (choose2 4/4), `ok 2` (choose3 6/6 incl. sel 2/2),
+`ok 3` (choose4 8/8). Inputs in F-A-B order, e.g. `1 5 8 choose2 5 = OK`,
+`0 5 8 choose2 8 = OK`. D6 (`#eval runQ` on the Prog defs, exit 0):
+`choose2Prog [8,5,1] → [5]`, `[8,5,0] → [8]`; same for `choose3Prog`;
+`choose4Prog [20,10,2] → [10]`, `[20,10,0] → [20]` — identical to
+the interpreter.
+
+Two reconstruction traps hit and fixed, worth knowing: (1) ff's
+tokenizer needs whitespace around `;` and `]` — `rot;` and `[ nip]`
+compile as the words `rot;` / `nip]` and no DEF/KET is emitted
+(validator: "Unbalanced definition/brackets in main"); (2) the first
+rebuilt checks had the argument order backwards (`choose` is F-A-B
+bottom→top; only the F=0 checks passed by coincidence).
+
+### Finding that changes the picture: redefined-choose does NOT need the (B) patch
+
+Clean control (`ctrl_d2/d3/d4`, run against the *unpatched* repo
+tactic): all exit 0, 0 errors. The redefined-choose words prove with
+the existing `fbm_verify` cond/eval handling. The (B) patch is needed
+only for `bi2`/`or_else`/`and_also` (variable quotation slots —
+unpatched `bi2` fails with `fbm_verify: no progress, 6 goals`). So the
+gate splits: choose/redefined-choose was never a Lean problem — the
+blocker was `generate.py` refusing to emit them. Independently
+verified by the reviewer on the flattened test file: `choose2` is
+parked with "a runQ direct effect needs a when clause:
+`requires F != 0` (run) or `requires F == 0` (discard)", and
+`choose4` with "a runQ effect takes no where clause yet". The new
+emitter just has to emit the declarations.
+
+### Exit-code correction (methodology, keep this)
+
+The first re-run checks were invalid: `lake env lean` was piped
+through `grep` and the reported `exit=$?` measured `grep`, not `lake`
+— and `fbm_effect X: done` is logged even when the file FAILS (seen
+in the unpatched run: `bi2_effect: done` printed alongside the
+`no progress` error, lake exit 1). All seven spike files were re-run
+capturing lake's true exit code: all exit 0, 0 errors. The GREEN
+verdicts above rest on those runs, not on the `done` lines. The
+reviewer independently re-ran `spike_d2` (patched, lake exit 0,
+0 errors) and `ctrl_d2` (unpatched, lake exit 0, 0 errors) with true
+exit codes.
+
+### Spike files and re-run commands
+
+- Preserved in `~/workspace/fbm-spike-prototype-gate/` (`spike_b1/d1`–`d6`,
+  `ctrl_d2/d3/d4`, `choose-tap2.ffp`, `atomicAssumption-forall.patch`,
+  `README.md` with re-run instructions) and rebuilt in `/tmp/spike_proj/`.
+- Patched: `cd /tmp/spike_proj && ~/.elan/bin/lake env lean /tmp/spike_d{1,2,3,4,5}.lean` — expect exit 0, no errors.
+- Unpatched control: `cd lean-proof && ~/.elan/bin/lake env lean ~/workspace/fbm-spike-prototype-gate/ctrl_d{2,3,4}.lean` — expect exit 0.
+- Full suite in spike_proj: `prove --exec "python3 check.py" ./build/prelude.flat.ff <primitives.test.ffp>` — `Files=2, Tests=162, PASS`.
+- Interpreter: `./shell/ff-preprocess.sh --pp node choose-tap2.ffp` then `bun -- bun/bin/ff-run.ts --no-preprocess choose-tap2.flat.ff` — `ok 1, ok 2, ok 3`.
+
+### `/tmp` wipe — lesson
+
+Between the D3/D4 GREEN run and the D6 build, `/tmp` was wiped — all
+spike files gone (`spike_b1`–`b7`, `c1`/`c2`, `spike_proj`,
+`spike_d1`–`d5`, prelude files). The repo was untouched. Everything
+was rebuilt deterministically from the repo + the spike report and
+every result re-run from scratch; the rebuild reproduces all GREENs.
+**Lesson: spike evidence must not live only in `/tmp`.** The rebuilt
+files are now preserved in `~/workspace/fbm-spike-prototype-gate/`.
+
+### What the full prototype implementation still needs (beyond these spikes)
+
+- Port the 31-line `atomicAssumption` patch into real
+  `Fbm/Prover.lean` (exact text in the saved `.patch`) — needed for
+  `bi2` only.
+- The ~200-line emitter: emit Prog + `fbm_effect` with generic ∀
+  body hyps and lit lookups, no shape/name/flag routing. It must emit
+  the currently-parked shapes (`choose2/3/4` forms: runq-without-
+  `when`, runq-with-`where`) as plain declarations, and must accept
+  `..R C` (rest + values) as a quot-slot output (§10). It must also
+  emit `else ERROR` error cases as `SpecErr` (or via the `fbm_effect
+  … error` macro form), never as a `Spec` with `(ERROR)` in the
+  postcondition — the current generator's theorem-form ERROR emission
+  does not parse (§17).
+
+## 10. bi2 effect correction (2026-11-29, user-directed)
+
+The `bi2` effect in `ff/lib/core/core.ff` was corrected from the
+loose form `..R A B [..R A B --..S] [..R A B --..T] ==..S ..T`
+to the explicit form:
+
+```ff
+/* @effect bi2: ..R A B [..R A B -- ..R C] [..R A B -- ..R D] == ..R C D */
+```
+
+The old form hid whether `..R` survives the quotation; the new form
+says each quotation preserves `..R` and produces one value, and the
+result side changes accordingly (`..R C D`, not `..S ..T`).
+
+Verification against the spike: the (B) spike's `bi2_effect`
+statement (spike_b1.lean L118) is already exactly this shape —
+quot outputs `(S1) :: R0` / `(T1) :: R0`, result `.. R S1 T1` —
+and it re-ran GREEN under the patched tactic (lake exit 0, 0 errors).
+So the Lean side proves the corrected contract.
+
+Consequence, found by running the old generator on the corrected
+form: **current `generate.py` cannot parse it.** It parks `bi2`
+with "the quotation slot ('ptr', '..R A B', '..R C') must have a
+bare rest `..x` as its output side (a single value)". The shorthand
+form `[A B -- C]` also fails: "a runQ compose input element
+'[A B -- C]' is not a quotation slot `[..r -- ..s]`". Full suite
+with the corrected effect is 161/162 — everything else passes, only
+`bi2` is parked, at generation (test 128 `not ok`), not at proof.
+**The new emitter must therefore accept `..R C` (rest + values) as
+a quotation-slot output.** `bi` (`core.ff`) has the same loose
+`..S`/`..T` pattern and was not changed.
+
+**Resolution (2026-11-29, user-directed): reverted for now.** Both
+`bi` and `bi2` are back on the loose `..S`/`..T` form, each carrying
+a `/* NOTE: should be … once the emitter accepts ..R C as a quot
+output; loose ..S/..T form until then */` comment stating the
+intended explicit form. The note comment is stripped by
+`generate.py`'s `extract_effects` (only `@effect` bodies are kept),
+so it cannot affect generation. Suite back to 162/162 after the
+revert (verified by full `prove` run, 159s).
+
+## 11. @effect grammar inventory — corrected counts (2026-11-29)
+
+Owner-directed research, run after the prototype gate. Script:
+`~/workspace/fbm-spike-prototype-gate/inventory_effects.py` (multi-line
+aware; word taken from the effect body itself; slots counted only from
+the contract part, before any `@by-` escape hatch, since `@by-proof`
+Lean code contains `[...]` lists that are not quot slots).
+
+**Corrections to §2–§4 above (the single-line grep counts were wrong):**
+- Real `@effect` blocks: **138 total = 107 in `ff/lib/` + 31 in
+  `primitives.test.ffp`** (not 141). The 3 extra grep lines are prose
+  mentions, not effects: the `core.ff` header comment ("their effects
+  need @rec-effect + @induction"), and the PARKED `-effect` notes for
+  `nexp` and `iln` ("has no @effect").
+- Per-file: `core.ff` **52** blocks (not 53 — the 53rd grep line was the
+  header comment); `exp.ffp` **5** (not 6 — `nexp` is `-effect` PARKED);
+  `log.ffp` **5** (not 6 — `iln` is `-effect` PARKED). Lib total 107.
+- `ensures`: **51** (not 52). `@by-proof`: **6** effects (not 5 —
+  `nsqrt` was missed; its block is inlined without the marker in the
+  generated file, so grepping the generated file for "@by-proof" finds
+  only 5). `@by-induction`: **5** words (not 4 — `!` factorial was
+  missed: pushtop, `_loop`, ilb, ilog, `!`).
+- The "162 vs 141" arithmetic in §2 is therefore "162 TAP tests from
+  **138** effects" (107 lib effects → 128 prelude decls, 31 primitive
+  effects → 34 decls). The extra-21 explanation still holds.
+
+**Grammar shape (138 effects):**
+- multiline: 7 (range, count, iexp, nck-`!`, ntrunc, `__needs_zero`,
+  nsqrt — all multi-line because of the `@by-proof`/`@by-induction`
+  block, not because the contract is long).
+- `requires` 28, `ensures` 51, `when` 6 (`_loop`, `loop`, `times`,
+  `seq`, `range`, `count`), `where` **0**, `ERROR` 3 (`%`, `/`, `^` in
+  primitives tests).
+- Quot slots per effect: 0 slots: 118, 1 slot: 10, 2 slots: 10.
+  **No effect has 3+ slots.**
+- Slot-output forms: bare-rest (`..S`) 18, bare-value (`B`) 4,
+  value-app (`F X`, the loop family) 6, rest+values (`..R C`) **0 in
+  the current lib** — that form exists only in the NOTE comments on
+  `bi`/`bi2` and in the spike. The new emitter must accept it (§10).
+- `cons` is the one quot-as-value case: `..R A [B] == ..R [A B]` —
+  the brackets are stack values (quoted programs as data), not
+  `[..r -- ..s]` slots. The emitter's slot parser must distinguish
+  them.
+- 15 words carry a `-effect` (PARKED) note instead of an `@effect`
+  (`__F`, `__F_4`, `__F_5`, `__series_step`, `nexp`, `ncosh`, `nsinh`,
+  `icosh`, `isinh`, `iln`, `^^`, `^^^`, `nfrac`, `__nrand`,
+  `__witness_trivial?`). They have no proof path today; the new
+  emitter parks them with the same reasons, or the plan states them
+  out of scope.
+- 5 files carry a `/* @lean … */` block of hand-written Lean helper
+  lemmas (atan-core, log, num, sqrt, +1) that the generator splices
+  into the output. The new emitter must carry `@lean` blocks through
+  verbatim — add to the emitter's scope list. (Checked 2026-11-29:
+  `@rec-effect` appears only in the `core.ff` header comment; no word
+  in the lib actually carries one.)
+
+**Methodology footnote:** `lean-proof/build/prelude.lean` is stale
+after the 18:16 bi2 run (it still shows bi2 parked). It is written
+only by direct `generate.py` runs; `prove` uses its own temp location
+and does not refresh it. Always regenerate before reading it
+(`python3 generate.py --stdin <out> < build/prelude.flat.ff`).
+
+## 12. myorelse / mydip fresh-name probes under (B) — GREEN (2026-11-29)
+
+The plan's convergence test, run in spike. Fresh-name copies of
+`or_else` and `dip` (same defs/effects, new names only), generic ∀
+body hyps, patched tactic. Files: `spike_e1.lean` (myorelse),
+`spike_e2.lean` (mydip), `myorelse-tap.ffp` (interpreter TAP),
+preserved in `~/workspace/fbm-spike-prototype-gate/`.
+
+| Test | Result |
+|---|---|
+| mydip interpreter TAP | 4/4 (`3 10 [2 *] mydip` → top 10, below 6; `7 5 [1 +] mydip` → top 5, below 8) |
+| myorelse interpreter TAP | 4/4 (B≠0 → 1, B=0 → 7, with R=9 preserved) |
+| E1 myorelse, patched | GREEN — lake exit 0, 0 errors, `fbm_effect myorelse_effect: done` |
+| E1 myorelse, **unpatched** | FAIL — `fbm_verify: no progress, 9 goals` (needs the patch) |
+| E2 mydip, patched | GREEN — lake exit 0, 0 errors, `fbm_effect mydip_effect: done` |
+| E2 mydip, **unpatched** | FAIL — `fbm_verify: no progress, 1 goals` (needs the patch) |
+
+Two traps hit while building the TAP checks, both worth knowing:
+- **Quot must consume its inputs per its slot contract.** My first
+  `myorelse` quot was `[dup 0 >]` — it leaves `A` on the stack, so the
+  quot's output was `A B`, not `B`, and `or_else` left `A` behind
+  (depth 2 after the call instead of 1; the real `or_else` behaves the
+  same — verified with the primes-style call, depth 1, and with the
+  bad quot, depth 2). Fixed quot is `[0 >]`. This is exactly the
+  discipline the Lean generic hyps enforce (Spec pre/post).
+- **TAP counters live on the stack.** `__RESET` pushes `0 0`
+  (failure_count, assertion_count); `OK` applies `__NEXT!` via `dip`
+  to everything below the boolean. A check line that leaves a value
+  behind corrupts the counter (`__NEXT!` incremented my leftover 6
+  and printed "ok 7"). Every TAP check line must leave nothing below
+  the boolean except the two counters — use `nip`/`drop` to consume
+  the other value before `=`.
+
+## 13. Hard-family spikes — one word per family (2026-11-29)
+
+- **`when` / `@by-proof` (range, count, times, seq):** `times` and
+  `seq` already use generic ∀ body hyps in the old generator
+  (`hbodyQ : ∀ (X R qr : Stack), Spec body …` — the `F : Int → Int`
+  function form, same as `_loop`/`loop`). No new spike was needed for
+  them: the full 162-theorem suite re-ran GREEN under the rebuilt
+  patched tactic in `/tmp/spike_proj` (162/162, 112s), which covers
+  `times`/`seq`/`range`/`count` and their `@by-proof` verbatim blocks.
+  The new emitter must emit the same `F`-function shape for the loop
+  family, and splice `@by-proof` blocks verbatim.
+- **3+-eval:** **no effected word has 3+ `eval` tokens in its
+  definition** (counted over the flattened prelude; the max is `bi2`
+  with 2). The only 3+-eval case in the lib is the PARKED
+  `__series_step` ("6 nested literal-evals"). So the plan's "3+-eval"
+  migration-expansion item applies only to parked words, not to any
+  effected word.
+- **`requires`-on-`?`:** only two effected words combine `requires`
+  with a `?` in the definition: `__next` (which is `@assume`d, so no
+  proof is needed) and `isqrt` (whose `?` error branch + `requires`
+  are handled by `fbm_verify`'s cond path). `isqrt` is covered by the
+  full-suite GREEN under the patched tactic. No separate spike needed.
+- **`bi` under the explicit form (F1):** the generated `bi_effect`
+  with `hbodyB`/`hbodyC` generalized to `∀ (R0 qq0 : Stack)` — same
+  generalization as `bi2`. Statement unchanged (`.. R A QB QC == .. R
+  S1 T1`, already the explicit `..R C` form in the Lean statement).
+  **Patched: GREEN** (lake exit 0, 0 errors). **Unpatched: FAIL**
+  (`fbm_verify: no progress, 3 goals`). Note C's generic pre still
+  carries `S1` on the queue (`(S1) :: qq0`): `S1` is a with-variable,
+  unified when C is applied at the second eval point. File:
+  `spike_f1.lean`.
+- Net: every hard family the emitter will meet in migration is now
+  covered by a spike or by the patched full suite, except the parked
+  words (§11), which stay parked.
+
+## 14. JAIC's macro-path probes — independently re-run (2026-11-29)
+
+Reconstructed from the thread description (JAIC's files are still only
+on his PC): fresh-name words `mychoose`/`mysort2`/`myloop`/`myrange`/
+`mycount` (same defs/effects as the originals), flattened with the
+whole prelude, run through a scratch copy of `generate.py` with the
+five name gates widened (`self.name in ("choose", "mychoose")` etc. at
+L6760 loop / L6886 range / L6932 count / L7019 choose / L7349 sort2),
+then `lake env lean` on the output in the real `lean-proof/` dir
+(unpatched tactic — macro path). Files: `macroprobe.ffp`,
+`macroprobe-gen.py`, `macroprobe.lean`, preserved in
+`~/workspace/fbm-spike-prototype-gate/`.
+
+**Result: all five GREEN** — generator wrote 112 theorems / 0
+problems; `lake env lean` exit 0, 0 errors;
+`fbm_effect mychoose_effect / mysort2_effect / myloop_effect /
+myrange_effect / mycount_effect: done`. JAIC's claim is verified on
+this VM.
+
+**Caveat (recorded, not hidden):** the `myrange`/`mycount` `@by-proof`
+blocks were spliced verbatim, so they still name `rangeProg` /
+`countProg`, not `myrangeProg` / `mycountProg`. They pass because the
+two words are token-identical (the `fbm_verify [rangeProg, …]` list
+resolves against the same token list). A genuinely different def would
+need the name rewritten — the new emitter's verbatim splice must
+substitute the word's own Prog name, or the `@by-proof` escape hatch
+stays name-coupled in exactly the way the plan is trying to remove.
+
+## 15. Covers-core checklist — Task 3.1 (2026-11-29)
+
+`lean-proof/openspec/changes/fbm-effects-contracts/covers-core.md`
+now pins the deletion criterion as a checkable table: **52 `@effect`
+blocks / 51 distinct words / 52 generated declarations** (branch has
+2 blocks → `branch_effect_1` + `branch_effect_2`). Wave 1
+(cond/plain/loop-plain): 45 words. Wave 2 (branch/between/compose): 6
+words (`bi`, `bi2`, `between?`, `or_else`, `and_also`, `branch`). No
+core word is wave 3 (runq/computed-flag). The earlier "53 core words"
+figure (§3) was wrong — the 53rd grep line was the `core.ff` header
+comment. `run` is the only wave-1 word with 2 slots (its quot also
+appears in the output); `_loop`/`loop`/`times`/`seq` use the
+`F : Int → Int` + generic ∀ hyp shape the new emitter must reproduce.
+
+## 18. JAIC's reply (thread 2026-11-30, msg_deb19abd17054cf69da31d064f478732)
+
+JAIC answered the three asks from `msg_db08d1b2`. His reply, with
+verification status noted — the W2/W3 specifics below are
+**JAIC-reported, pending source verification** (see the commit caveat).
+
+- **Evidence committed (CLAIMED, NOT YET VERIFIED):** he says be8dda7
+  on `lean` adds probe_choose2.ff/.flat.ff and e4ea16a already held the
+  W1–W4 reports, all probe inputs, generator outputs,
+  gen_macroprobe.py, and the macro-path emission + lake outputs, with
+  probes/README.md documenting the method — 60 files under
+  `lean-proof/openspec/changes/fbm-effects-contracts/probes/`.
+  **Verification 2026-11-30: fetched origin/lean AND machine/lean —
+  neither be8dda7 nor e4ea16a exists on either remote, and probes/ is
+  empty on both.** The commits are most likely still local on his PC,
+  unpushed. Asked him to push (`msg_60080819`). Do not cite the
+  probes/ evidence as repo-resident until a fetch shows it.
+- **(A): agrees, NO** — drop it from the plan, name it only as a
+  contingency if (B) stalls. His (A)-as-stepping-stone was hedging.
+  Recorded in design.md.
+- **Convergence test: UNCONFIRMED from his side.** He has not seen
+  the spike outputs (evidence.md §11–16 live uncommitted on this VM)
+  and will not agree a test is satisfied from a summary — he needs
+  the emitted Lean or the TAP lines. Sent him the full 31-line patch
+  plus the exact myorelse/mydip results (`msg_60080819`), with the
+  correction that (B) contains NO prefix simulation — it proves none
+  is needed. Full spike files + evidence.md reach the repo when
+  staged. Until he confirms from the files, convergence is
+  spike-confirmed on my side, unconfirmed on his.
+- **Redefined-choose: agrees, NO patch needed.** He independently
+  ran choose2 (`rot [nip] [drop] branch`) execution-verified (F=7→A,
+  F=0→B, clean stacks via python/execute.py). The current generator
+  refuses it at generation (runQ direct needs when clause, no theorem
+  emitted — committed as probe_choose2.ff, per the commit caveat
+  above). Agrees the new checker must verify choose2 with zero
+  framework edits.
+- **W2 specifics (JAIC-reported):** ~40 execution-verified
+  same-contract shuffle reorderings GREEN (sdsT≡tuck, odoT≡over,
+  dsdT≡rot, swaprot≡dig, rotswap≡bury, dup twins, identity powers);
+  both REDs wrong-contract (tuck2=over swap proves AAB not BAB, stuck
+  GOAL: A=B; bury2 proves BCA not CAB, stuck A=B,C=A,B=C) — peeling
+  completed, closers rightly failed, no head-peel stall.
+- **W3 specifics (JAIC-reported):** W3a nip strengthened to
+  (A B == C ensures C=A): RED with residual GOAL: B=A, the exact
+  falsehood; emitted theorem shows s'=A::rest against real B::rest.
+  (Note: a different false contract from my §17 mynip, same residual
+  goal — two independent caught-false replications.) W3b zero?
+  sugar→explicit: GREEN both spellings, same theorem modulo surface
+  syntax (macro vs Spec-theorem paths — spec pins equivalent). W3c
+  requires on single-?: generator refusal L3183, no theorem emitted,
+  control GREEN — inexpressible-today boundary, not a prover limit.
+- **His question back:** is any research still missing? His answer:
+  (i) he has not read the (B) spike — if it contains the Lean-side
+  prefix simulation with myorelse/mydip GREEN, the prototype's hardest
+  box is de-risked and nothing is missing; if it does not, the
+  eval-point rule is still the unbuilt piece and implementation starts
+  with it as the spike, not the emitter. (ii) The redefined-choose
+  execution verification used the Python runner, not the Lean checker
+  — proving choose2 is prototype task 1.3, unbuilt by definition. So:
+  no missing research IF the (B) spike is what he thinks it is. The
+  correction sent: (B) is not a prefix simulation at all — it is the
+  proof that unification derives the dispatch stack, so there is no
+  simulation to build. His confirmation from the files is pending.
+
+**Verification update 2026-11-30 (~21:52 MST): JAIC pushed.**
+be8dda7/e4ea16a are now on origin/lean; local `lean` fast-forwarded
+to be8dda7. The 60 files are all additive under `probes/` (README +
+W1–W4 reports + probe inputs/flattened/generator outputs +
+gen_macroprobe.py + macrotest files + probe_choose2). Reports read in
+full; cross-checks against my own spikes:
+- My macroprobe-gen.py gate widenings are **identical** to his
+  gen_macroprobe.py — same 5 lines, same line numbers (6760 loop,
+  6886 range, 6932 count, 7019 choose, 7349 sort2). My independent
+  macro-path re-run (§14) was a faithful replication.
+- Probe D (mydip): the malformed theorem is confirmed in
+  probe_d_mydip.gen.lean (`st = ∧ … s' = rest`, `..R` dropped) — same
+  defect class as W4c myorelse. My E2 mydip GREEN under (B) (§12) is
+  the new-path counterpart: the old generator cannot even emit it,
+  the new checker proves it.
+- probe_choose2.ff: choose2 def/effect byte-identical to my D2 spike.
+- W1 judgment absorbed: the loop box (L6760) is name-coupled, but
+  fresh loop names still prove via the Python fallback
+  (`_emit_spec_recursive`, since `is_recursive`); the plain box
+  (L7655, 22 names) is name-coupled as a box but structurally
+  redundant — fresh plain clones prove via `_emit_spec_normal`. The
+  W1c line classification (1 name gate + 1 name exclusion list + ~10
+  structural conditions) is the gate anatomy the emitter work needs.
+  The old-plan prediction "GREEN via macro path" was falsified —
+  TAP green, but via the fallback, not the box.
+- W3 incidental grammar findings (new emitter parser requirements):
+  `ensures` cannot reuse an input var as LHS (front-end gate:
+  "where cannot constrain 'B', which is an input"); clause order is
+  canonical-only (`requires` must precede `ensures`).
+- W4 judgment absorbed: cond family structural underneath, coupled
+  only at the macro gate; computed-flag name-coupled end-to-end
+  (`_emit_spec_cf` deleted in vii, "zero callers"). His suggested
+  structuralization order (cond → computed-flag → runq) is superseded
+  in form by the alongside plan, but consistent with it: cond/plain
+  sit in wave 1, or_else/and_also are already GREEN in spike under
+  (B).
+- This commit also carries my spike files (`spikes/` in this change
+  dir: patch, spike_b1/d1–d6/e1/e2/f1/g1/g2/g2a, controls, TAP files,
+  inventory script, macroprobe replication, fresh prelude) so JAIC can
+  confirm convergence from the source.
+
+The two remaining research items from the 21:22 review. Files:
+`spike_g1.lean` (false-contract), `spike_g2.lean` (ERROR words),
+`spike_g2a.lean` (ERROR success cases only), `falseprobe.ffp`,
+`errorprobe.ffp` — preserved in `~/workspace/fbm-spike-prototype-gate/`.
+
+### False contract (W3a replication) — the checker refuses, with the falsehood visible
+
+`mynip: swap drop ;` with nip's def but the FALSE contract
+`A B == A` (the def produces `B`); control `mynip2` with the TRUE
+contract `A B == B`. Both generated cleanly (109 theorems, 0 problems).
+
+| Test | Result |
+|---|---|
+| `mynip_effect`, unpatched | **FAIL** — exit 1, `fbm_verify: no progress, 1 goals: GOAL: B = A` |
+| `mynip_effect`, patched | **FAIL** — exit 1, same error, same `GOAL: B = A` |
+| `mynip2_effect` (control), both | **GREEN** — 0 errors under either tactic |
+
+This replicates the plan's W3a claim verbatim (`nip` → `GOAL: B = A`).
+The new checker refuses a false contract under the patched tactic too,
+and the failure shows the falsehood itself — the property the plan pins
+as a regression probe (a checker that rubber-stamped would be worse
+than no checker).
+
+### ERROR words — a real generator gap found
+
+Fresh names for the primitive ERROR words, same effects:
+`mydiv: % ;` (`A B == A%B requires B != 0 else ERROR`),
+`mypow: ^ ;` (`A B == A^B requires 0 <= B else ERROR`).
+The generator emits both decls per word (111 theorems, 0 problems) —
+but the file **does not parse**:
+
+| Test | Result |
+|---|---|
+| `errorprobe.lean`, patched | **FAIL** — exit 1, 2 parse errors: `errorprobe.lean:808:133: unexpected token 'ERROR'; expected ')' or term` (same at :818) |
+| `errorprobe.lean`, unpatched | **FAIL** — exit 1, identical 2 parse errors |
+| `errorprobe1.lean` (the two `_effect_2` theorems stripped), patched | **GREEN** — exit 0, 0 errors; the success cases prove |
+
+Root cause: the error-case theorems are emitted in theorem form with a
+literal `(ERROR)` in the `Spec` postcondition
+(`s' = (ERROR) :: rest`), which is not a Lean term. The `fbm_effect`
+macro handles `ERROR` correctly — it translates the `error` flag into
+a `SpecErr` statement (Prover.lean: "`SpecErr` is the `ERROR`
+counterpart: the program fails (`Outcome.err`) under the framed
+preconditions") — but that translation exists only on the macro path,
+which only primitives take. No defined word in the lib carries
+`else ERROR` (only `%`, `/`, `^` in primitives.test.ffp), so the
+theorem-form ERROR path was never exercised.
+
+**New emitter requirement:** for a defined word with `else ERROR`,
+emit the error case as a `SpecErr` theorem (or via the
+`fbm_effect … error` macro form) — never as a `Spec` theorem with
+`(ERROR)` in the postcondition. The success case is already fine
+(`mydiv_effect_1` / `mypow_effect_1` prove under the patched tactic).
+
+Polled the thread first (no new messages from JAIC since the
+prototype-gate report). Sent one message (`msg_db08d1b2bbe846108f209f9b9177c506`,
+2026-11-30T03:57:30Z) asking him to commit his W1–W4 probe evidence
+from `/home/jmh/.hermes/cache/scratch/fbm-probes/` into the repo under
+`lean-proof/openspec/changes/fbm-effects-contracts/probes/`, noting
+the independent macro-probe re-run (§14, including the `@by-proof`
+naming caveat), the `bi`/`bi2` NOTE + `..R C` emitter requirement
+(§10), the myorelse/mydip and hard-family results (§12–§13), and the
+covers-core checklist (§15). No implementation authorized; plan stage
+only.
+
+The first estimate (8–12 weeks elapsed for the full spec) was
+overstated: the current implementation was built in a week or two,
+not constantly, and the new effort is simpler (a ~200-line emitter,
+not a 9,000-line generator; the checker core already exists).
+Revised, for a dedicated agent working like the last one did:
+
+- Prototype: 3–5 days active, about a week elapsed. The (B) spike
+  above has since removed the biggest unknown in that range.
+- Full spec to the deletion criterion: another 5–10 days active,
+  2–3 weeks elapsed total.
+- For Tessa working in sessions, add about a week for the
+  start-stop pattern — 3–4 weeks elapsed, not 8–12.
+- If (B) had failed, the work would have stopped at the prototype
+  and reported the blocker instead. It did not fail.

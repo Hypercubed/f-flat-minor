@@ -1,0 +1,24 @@
+.import /home/hatch/workspace/repos/f-flat-minor/ff/lib/core/core.ff
+.import /home/hatch/workspace/repos/f-flat-minor/ff/lib/seq/seq.ffp
+.import /home/hatch/workspace/repos/f-flat-minor/ff/lib/tap.ffp
+
+/* mydip: fresh-name dip (same def, same effect, new name) */
+mydip: swap slip ;
+
+/* myorelse: fresh-name or_else (same def, same effect, new name) */
+myorelse: [ sip swap ] dip swap [ drop2 true ] [eval] branch ;
+
+TAP-VERSION
+
+'\0mydip' SUBTEST
+  3 10 [ 2 * ] mydip nip 10 = OK
+  3 10 [ 2 * ] mydip drop 6 = OK
+  7 5 [ 1 + ] mydip nip 5 = OK
+  7 5 [ 1 + ] mydip drop 8 = OK
+  4 PLAN OK
+'\0myorelse' SUBTEST
+  5 [ 0 > ] [ drop 7 ] myorelse 1 = OK
+  0 [ 0 > ] [ drop 7 ] myorelse 7 = OK
+  9 5 [ 0 > ] [ drop 7 ] myorelse nip 1 = OK
+  9 5 [ 0 > ] [ drop 7 ] myorelse drop 9 = OK
+  4 PLAN OK
