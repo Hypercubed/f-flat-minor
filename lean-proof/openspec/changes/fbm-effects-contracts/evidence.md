@@ -223,6 +223,17 @@ the emitter would write them.
    — `_prepare_runq_compose` (generate.py:4271), `_runq_emit_inputs`
    (:3040), and the instantiated-hbody emission paths — per Task 3.1.
 
+**Ported (2026-11-30, branch `alongside-checker`):** the 31-line
+patch applied cleanly to the real `Fbm/Prover.lean` (no conflicts,
+no hand edits — `patch -p1` from `spikes/atomicAssumption-forall.patch`).
+Full-suite gate re-run by hand (`lake build` 76s + `prove` 114s):
+**162/162 PASS**, same as baseline. Task time: ~3.5 min wall-clock
+from branch creation to verified gate (mostly the two compute runs;
+~1 min of agent commands). Estimated ~1 hr — the spike had already
+done the diagnosis, so the port was mechanical. This is the
+calibration point for the §8 estimate: front-loaded spike work makes
+the port cheap; the emitter is the unmeasured piece.
+
 ## 7. Design rules restated from review (2026-11-29)
 
 These are the owner's words as reviewed into the plan; they are the

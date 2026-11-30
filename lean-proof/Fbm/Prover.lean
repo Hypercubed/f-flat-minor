@@ -1732,6 +1732,37 @@ def FbmVerify.atomicAssumption : TacticM Bool := do
           return true
         else return false
       if ok then return true
+      -- (B) SPIKE: a generic body contract `∀ (R0 qq0 : Stack), Spec body ...`
+      -- cannot close an eval-point goal by plain isDefEq (a Pi type is not
+      -- defeq to a Spec application). Instantiate its binders with fresh
+      -- metavariables and retry: unification then derives the frame R0
+      -- (the dispatch stack below the body's inputs) and the queue qq0
+      -- from the goal's pre — the dispatch stack is computed by the
+      -- unifier, not by Python.
+      -- Guards (learned from the first version breaking 4/162):
+      -- only data binders (no Prop binders) and only a Spec/SpecExact
+      -- body. A ∀ induction hypothesis like `ih` has Prop binders
+      -- (`0 ≤ N`, `N.toNat = k`); instantiating it here would assign the
+      -- goal while leaving those proof metavariables dangling
+      -- ("don't know how to synthesize placeholder"). `ih` stays on its
+      -- guarded tryIHDep path. Generic body contracts quantify only over
+      -- frame/queue/value variables, so the guards do not exclude them.
+      let okForall ← FbmVerify.atomic do
+        let hty ← instantiateMVars (← inferType ldecl.toExpr)
+        if !hty.isForall then return false
+        let (mvars, _, body) ← forallMetaTelescope hty
+        for mv in mvars do
+          let bty ← inferType mv
+          if ← isProp bty then return false
+        let bfn := body.getAppFn
+        if !(bfn.isConstOf `Spec || bfn.isConstOf `SpecExact) then return false
+        let mvar ← getMainGoal
+        let gty ← instantiateMVars (← mvar.getType)
+        if ← isDefEq body gty then
+          mvar.assign (mkAppN ldecl.toExpr mvars)
+          return true
+        else return false
+      if okForall then return true
     return false
   catch _ => return false
 
