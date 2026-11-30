@@ -1056,6 +1056,6 @@ tasks.md boxes left UNCHECKED throughout, per the standing rule
   `migration/` (§20). Archived per the repo playbook: task
   closeout bundle in `.agents/sessions/` (gitignored, local
   only) — see `.agents/skills/task-closeout/SKILL.md`.
-- **Task 4 time:** started 09:11 MST (runtime handoff); time to
-  be filled at commit. Remaining: Task 3 only, pending the
-  user's fork decision.
+- **Task 4 time:** ≈ 4 min wall-clock (09:11 → 09:15 MST) —
+  the pins and validate were quick once the files existed.
+  Remaining: Task 3 only, pending the user's fork decision.
