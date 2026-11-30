@@ -282,22 +282,30 @@ figures smuggled in an unstated cadence assumption (roughly daily
 sessions) that was never checked against the owner's calendar.
 
 - Prototype: patch port + 162/162 gate ~1 hr (the patch exists;
-  mechanical); emitter ~10–25 hrs (fresh ~200-line program, 4 known
-  edge cases — SpecErr, `..R C`, Prog-name substitution, @lean
-  passthrough — are the variance); gate words through the real checker
-  ~2–4 hrs. **Total ~15–30 active hours.**
-- Full spec: prototype + migration of 51 words at ~15–30 min each
-  (~13–26 hrs) + docs/deletion ~4–8 hrs. **Total ~30–60 active
-  hours.**
-- Elapsed = active ÷ weekly hours on the task: at 1 hr/week the
-  prototype is 15–30 weeks and the full spec 30–60; at 3 hrs/week
-  5–10 / 10–20 weeks; at 1 hr/day 2–4 / 4–9 weeks; at half-time
-  (20 hrs/week) ~1 / 2–3 weeks; at full-time 3–5 days / 1–1.5 weeks.
-  The "2 weeks" figure quoted earlier corresponds to roughly
-  half-time cadence. A local coding agent works in long uninterrupted
-  runs, so its elapsed is close to its active time; sessions carry a
-  re-read cost on every return, which is the real source of the +1
-  week for Tessa in sessions.
+  mechanical); emitter ~3–6 hrs (a single well-specified ~200-line
+  program — the design is fixed by the plan and the spikes, the 4
+  edge cases are enumerated, and each debug cycle is a ~2-min Lean
+  run); gate words through the real checker ~2–4 hrs.
+  **Total ~5–10 active hours.**
+- Full spec: prototype + migration of 51 words, batched — most words
+  should pass first try through the generic checker (they pass today
+  through the old generator), so per-word agent time is mostly the
+  failures plus batch verification and check-ins (~5–15 hrs) +
+  docs/deletion ~2–4 hrs. **Total ~15–30 active hours.**
+- The right unit is sessions, not days (corrected 2026-11-30 after
+  the owner challenged the figures again): this whole research
+  program took one evening of sessions — ~10 hours on the owner's
+  clock, ~2–3 hours of actual work, the rest gaps and relay delays.
+  The prototype is a few focused sessions; the full spec is a handful
+  of evenings like that one. Calendar time is dominated by gaps, not
+  by the work. Elapsed = active ÷ weekly hours on the task still
+  holds as a conversion, but the active totals above are the estimate
+  and they are much smaller than the first revision suggested — the
+  first revision padded the emitter with "parser fight" buffer the
+  evidence does not support (the grammar is inventoried, the edge
+  cases enumerated, the gate proven). The first implementation step
+  (port the patch, ~1 hr) is the calibration: once it is in, the
+  per-word migration pace is measured, not guessed.
 
 ## 9. Prototype-gate spike, part 2 — all four words GREEN (2026-11-29)
 
