@@ -19,6 +19,15 @@
 
 ## 3. Delete the old routing layer at the coverage criterion
 
+**ON HOLD (user decision, 2026-11-30 09:21 MST):** do not delete
+yet. The coverage criterion is met (§20: core + primitives
+GREEN via the new path, parsed-equal TAP modulo ilog), and the
+deletion is measured (old routing 4,671 lines + macro tails 936;
+wholesale delete nets −6,783), but deletion strands `ilog` and
+turns `test:lean` red until the macro handles tdiv countdowns.
+Hold until that macro extension lands (JAIC's territory), then
+revisit. Boxes left unchecked per the standing rule.
+
 - [ ] 3.1 Criterion: new checker covers core (all core.ff + primitives words GREEN via the new path, parsed-equal TAP). Then delete: per-word gates, `_fbm_effect_*` lib-word flags, `_prepare_*` machinery, `_sim_runq*` simulators, per-word macro tails, L7847 catch-all (becomes word-naming clean problem).
 - [ ] 3.2 Residual-emitter deletion (`_emit_spec_normal/_recursive/_cond` functions) owned here when their last users migrate — not a follow-up.
 - [ ] 3.3 Measure at deletion: two numbers (name-gated lines deleted — gate scope + file net; proof logic moved to Lean). No number pinned without a measured scratch-copy cut.

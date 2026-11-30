@@ -1059,3 +1059,16 @@ tasks.md boxes left UNCHECKED throughout, per the standing rule
 - **Task 4 time:** ≈ 4 min wall-clock (09:11 → 09:15 MST) —
   the pins and validate were quick once the files existed.
   Remaining: Task 3 only, pending the user's fork decision.
+
+## 23. Task 3 decision — HOLD (user, 2026-11-30 09:21 MST)
+
+"Hold delete for now." The wholesale deletion is deferred until
+the macro handles tdiv countdowns (the `ilog` unpark path, JAIC's
+territory). Until then `generate.py` stays as check.py's default
+and the only path that proves `ilog`, so `test:lean` stays green
+at 162/162. The deletion measurement (§20) and the Task 3.1
+criterion (met) stand; the work resumes when the macro extension
+lands. Also directed in the same message: commit and push the
+branch for review — the tree was already clean at 8b66d74
+(= origin/alongside-checker); this §23 + the tasks.md hold note
+are committed as the decision record.
