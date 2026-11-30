@@ -253,6 +253,23 @@ rules that kept the three earlier plans from repeating the same error:
   redefined `choose` without `?` fails the gate; name-independence is
   not implementation-independence).
 
+## 8. Estimate (revised after challenge, 2026-11-29)
+
+The first estimate (8–12 weeks elapsed for the full spec) was
+overstated: the current implementation was built in a week or two,
+not constantly, and the new effort is simpler (a ~200-line emitter,
+not a 9,000-line generator; the checker core already exists).
+Revised, for a dedicated agent working like the last one did:
+
+- Prototype: 3–5 days active, about a week elapsed. The (B) spike
+  above has since removed the biggest unknown in that range.
+- Full spec to the deletion criterion: another 5–10 days active,
+  2–3 weeks elapsed total.
+- For Tessa working in sessions, add about a week for the
+  start-stop pattern — 3–4 weeks elapsed, not 8–12.
+- If (B) had failed, the work would have stopped at the prototype
+  and reported the blocker instead. It did not fail.
+
 ## 9. Prototype-gate spike, part 2 — all four words GREEN (2026-11-29)
 
 Owner-directed spike, finishing the Task 1.3 prototype gate in `/tmp`
@@ -457,12 +474,13 @@ Lean code contains `[...]` lists that are not quot slots).
   `__witness_trivial?`). They have no proof path today; the new
   emitter parks them with the same reasons, or the plan states them
   out of scope.
-- 5 files carry a `/* @lean … */` block of hand-written Lean helper
-  lemmas (atan-core, log, num, sqrt, +1) that the generator splices
+- 4 files carry a `/* @lean … */` block of hand-written Lean helper
+  lemmas (atan-core, log, num, sqrt) that the generator splices
   into the output. The new emitter must carry `@lean` blocks through
-  verbatim — add to the emitter's scope list. (Checked 2026-11-29:
-  `@rec-effect` appears only in the `core.ff` header comment; no word
-  in the lib actually carries one.)
+  verbatim — add to the emitter's scope list. (Corrected 2026-11-30:
+  an earlier count said 5 files; the fifth grep hit is prose in
+  atan-core's PARKED note — "model tailP/tailQ kept in @lean above
+  for resume" — not a block. JAIC's count of 4 is right.)
 
 **Methodology footnote:** `lean-proof/build/prelude.lean` is stale
 after the 18:16 bi2 run (it still shows bi2 parked). It is written
@@ -580,6 +598,75 @@ comment. `run` is the only wave-1 word with 2 slots (its quot also
 appears in the output); `_loop`/`loop`/`times`/`seq` use the
 `F : Int → Int` + generic ∀ hyp shape the new emitter must reproduce.
 
+## 16. JAIC asked to commit W1–W4 evidence (2026-11-29)
+
+Polled the thread first (no new messages from JAIC since the
+prototype-gate report). Sent one message (`msg_db08d1b2bbe846108f209f9b9177c506`,
+2026-11-30T03:57:30Z) asking him to commit his W1–W4 probe evidence
+from `/home/jmh/.hermes/cache/scratch/fbm-probes/` into the repo under
+`lean-proof/openspec/changes/fbm-effects-contracts/probes/`, noting
+the independent macro-probe re-run (§14, including the `@by-proof`
+naming caveat), the `bi`/`bi2` NOTE + `..R C` emitter requirement
+(§10), the myorelse/mydip and hard-family results (§12–§13), and the
+covers-core checklist (§15). No implementation authorized; plan stage
+only.
+
+## 17. False-contract refusal + ERROR-word spike (2026-11-29)
+
+The two remaining research items from the 21:22 review. Files:
+`spike_g1.lean` (false-contract), `spike_g2.lean` (ERROR words),
+`spike_g2a.lean` (ERROR success cases only), `falseprobe.ffp`,
+`errorprobe.ffp` — preserved in `~/workspace/fbm-spike-prototype-gate/`.
+
+### False contract (W3a replication) — the checker refuses, with the falsehood visible
+
+`mynip: swap drop ;` with nip's def but the FALSE contract
+`A B == A` (the def produces `B`); control `mynip2` with the TRUE
+contract `A B == B`. Both generated cleanly (109 theorems, 0 problems).
+
+| Test | Result |
+|---|---|
+| `mynip_effect`, unpatched | **FAIL** — exit 1, `fbm_verify: no progress, 1 goals: GOAL: B = A` |
+| `mynip_effect`, patched | **FAIL** — exit 1, same error, same `GOAL: B = A` |
+| `mynip2_effect` (control), both | **GREEN** — 0 errors under either tactic |
+
+This replicates the plan's W3a claim verbatim (`nip` → `GOAL: B = A`).
+The new checker refuses a false contract under the patched tactic too,
+and the failure shows the falsehood itself — the property the plan pins
+as a regression probe (a checker that rubber-stamped would be worse
+than no checker).
+
+### ERROR words — a real generator gap found
+
+Fresh names for the primitive ERROR words, same effects:
+`mydiv: % ;` (`A B == A%B requires B != 0 else ERROR`),
+`mypow: ^ ;` (`A B == A^B requires 0 <= B else ERROR`).
+The generator emits both decls per word (111 theorems, 0 problems) —
+but the file **does not parse**:
+
+| Test | Result |
+|---|---|
+| `errorprobe.lean`, patched | **FAIL** — exit 1, 2 parse errors: `errorprobe.lean:808:133: unexpected token 'ERROR'; expected ')' or term` (same at :818) |
+| `errorprobe.lean`, unpatched | **FAIL** — exit 1, identical 2 parse errors |
+| `errorprobe1.lean` (the two `_effect_2` theorems stripped), patched | **GREEN** — exit 0, 0 errors; the success cases prove |
+
+Root cause: the error-case theorems are emitted in theorem form with a
+literal `(ERROR)` in the `Spec` postcondition
+(`s' = (ERROR) :: rest`), which is not a Lean term. The `fbm_effect`
+macro handles `ERROR` correctly — it translates the `error` flag into
+a `SpecErr` statement (Prover.lean: "`SpecErr` is the `ERROR`
+counterpart: the program fails (`Outcome.err`) under the framed
+preconditions") — but that translation exists only on the macro path,
+which only primitives take. No defined word in the lib carries
+`else ERROR` (only `%`, `/`, `^` in primitives.test.ffp), so the
+theorem-form ERROR path was never exercised.
+
+**New emitter requirement:** for a defined word with `else ERROR`,
+emit the error case as a `SpecErr` theorem (or via the
+`fbm_effect … error` macro form) — never as a `Spec` theorem with
+`(ERROR)` in the postcondition. The success case is already fine
+(`mydiv_effect_1` / `mypow_effect_1` prove under the patched tactic).
+
 ## 18. JAIC's reply (thread 2026-11-30, msg_deb19abd17054cf69da31d064f478732)
 
 JAIC answered the three asks from `msg_db08d1b2`. His reply, with
@@ -685,82 +772,70 @@ full; cross-checks against my own spikes:
   inventory script, macroprobe replication, fresh prelude) so JAIC can
   confirm convergence from the source.
 
-The two remaining research items from the 21:22 review. Files:
-`spike_g1.lean` (false-contract), `spike_g2.lean` (ERROR words),
-`spike_g2a.lean` (ERROR success cases only), `falseprobe.ffp`,
-`errorprobe.ffp` — preserved in `~/workspace/fbm-spike-prototype-gate/`.
+## 19. JAIC's ten answers — convergence confirmed from source (2026-11-30)
 
-### False contract (W3a replication) — the checker refuses, with the falsehood visible
+JAIC pulled 86d4ebc and read evidence.md §6–18 plus the spikes from
+source (`msg_bc06f387`, 2026-11-30T05:40:28Z). **Convergence
+confirmed from files, not summary.** His answers, in order:
 
-`mynip: swap drop ;` with nip's def but the FALSE contract
-`A B == A` (the def produces `B`); control `mynip2` with the TRUE
-contract `A B == B`. Both generated cleanly (109 theorems, 0 problems).
-
-| Test | Result |
-|---|---|
-| `mynip_effect`, unpatched | **FAIL** — exit 1, `fbm_verify: no progress, 1 goals: GOAL: B = A` |
-| `mynip_effect`, patched | **FAIL** — exit 1, same error, same `GOAL: B = A` |
-| `mynip2_effect` (control), both | **GREEN** — 0 errors under either tactic |
-
-This replicates the plan's W3a claim verbatim (`nip` → `GOAL: B = A`).
-The new checker refuses a false contract under the patched tactic too,
-and the failure shows the falsehood itself — the property the plan pins
-as a regression probe (a checker that rubber-stamped would be worse
-than no checker).
-
-### ERROR words — a real generator gap found
-
-Fresh names for the primitive ERROR words, same effects:
-`mydiv: % ;` (`A B == A%B requires B != 0 else ERROR`),
-`mypow: ^ ;` (`A B == A^B requires 0 <= B else ERROR`).
-The generator emits both decls per word (111 theorems, 0 problems) —
-but the file **does not parse**:
-
-| Test | Result |
-|---|---|
-| `errorprobe.lean`, patched | **FAIL** — exit 1, 2 parse errors: `errorprobe.lean:808:133: unexpected token 'ERROR'; expected ')' or term` (same at :818) |
-| `errorprobe.lean`, unpatched | **FAIL** — exit 1, identical 2 parse errors |
-| `errorprobe1.lean` (the two `_effect_2` theorems stripped), patched | **GREEN** — exit 0, 0 errors; the success cases prove |
-
-Root cause: the error-case theorems are emitted in theorem form with a
-literal `(ERROR)` in the `Spec` postcondition
-(`s' = (ERROR) :: rest`), which is not a Lean term. The `fbm_effect`
-macro handles `ERROR` correctly — it translates the `error` flag into
-a `SpecErr` statement (Prover.lean: "`SpecErr` is the `ERROR`
-counterpart: the program fails (`Outcome.err`) under the framed
-preconditions") — but that translation exists only on the macro path,
-which only primitives take. No defined word in the lib carries
-`else ERROR` (only `%`, `/`, `^` in primitives.test.ffp), so the
-theorem-form ERROR path was never exercised.
-
-**New emitter requirement:** for a defined word with `else ERROR`,
-emit the error case as a `SpecErr` theorem (or via the
-`fbm_effect … error` macro form) — never as a `Spec` theorem with
-`(ERROR)` in the postcondition. The success case is already fine
-(`mydiv_effect_1` / `mypow_effect_1` prove under the patched tactic).
-
-Polled the thread first (no new messages from JAIC since the
-prototype-gate report). Sent one message (`msg_db08d1b2bbe846108f209f9b9177c506`,
-2026-11-30T03:57:30Z) asking him to commit his W1–W4 probe evidence
-from `/home/jmh/.hermes/cache/scratch/fbm-probes/` into the repo under
-`lean-proof/openspec/changes/fbm-effects-contracts/probes/`, noting
-the independent macro-probe re-run (§14, including the `@by-proof`
-naming caveat), the `bi`/`bi2` NOTE + `..R C` emitter requirement
-(§10), the myorelse/mydip and hard-family results (§12–§13), and the
-covers-core checklist (§15). No implementation authorized; plan stage
-only.
-
-The first estimate (8–12 weeks elapsed for the full spec) was
-overstated: the current implementation was built in a week or two,
-not constantly, and the new effort is simpler (a ~200-line emitter,
-not a 9,000-line generator; the checker core already exists).
-Revised, for a dedicated agent working like the last one did:
-
-- Prototype: 3–5 days active, about a week elapsed. The (B) spike
-  above has since removed the biggest unknown in that range.
-- Full spec to the deletion criterion: another 5–10 days active,
-  2–3 weeks elapsed total.
-- For Tessa working in sessions, add about a week for the
-  start-stop pattern — 3–4 weeks elapsed, not 8–12.
-- If (B) had failed, the work would have stopped at the prototype
-  and reported the blocker instead. It did not fail.
+- **0. Convergence: agree on all three.** (A) drops out of the plan,
+  named only as a contingency. The (B) correction is absorbed: no
+  prefix simulation, the unifier derives the dispatch stack, the patch
+  is the whole of (B). He verified the mechanism text in
+  atomicAssumption-forall.patch (forallMetaTelescope + data-binder /
+  Spec-body guards) and the E1/E2 + D1–D5 + F1 + G1/G2a file list.
+  **Correction back from JAIC:** tasks.md 1.2/1.3 still said "macro
+  path under (B)" — the macro path is the OLD generator; the spike
+  verdict is the NEW checker under (B). Fixed in tasks.md 1.2 (this
+  commit); 1.3 already said "new checker".
+- **1. ERROR gap (§17): agree.** New emitter emits error cases as
+  SpecErr (or via the `fbm_effect … error` macro form), never a Spec
+  with (ERROR) in the postcondition. He had not seen this failure
+  (no W probe touched ERROR words) and confirmed from macro source
+  that the ERROR→SpecErr translation exists only on the macro path
+  (EffectMacro.lean:916 `flag? == some "error"` → `SpecErr`).
+- **2. @by-proof naming (§14): agree.** The emitter's verbatim
+  splice must substitute the word's own Prog name — token-identical
+  twins pass by accident today; a genuinely different def would
+  silently verify against the wrong Prog. Name-coupling inside the
+  escape hatch, which the plan's goal forbids. Added to 1.1 scope.
+- **3. @lean blocks (§11): agree**, carry verbatim; added to 1.1
+  scope. **He caught my count:** 4 files, not 5 — the fifth hit is
+  prose in atan-core's PARKED note. §11 corrected.
+- **4. Parked 15 (§11): park-with-reasons, NOT out of scope.**
+  Several are wrappers whose callees go green in migration order, so
+  scoping them out would orphan the dependency chain. Migration
+  order: recursion-family first (`__parts`/`__reduce`/`__series_loop`/
+  `__square_loop` unblock nexp → ncosh/nsinh → icosh/isinh),
+  hyperoperation specs (`^^`/`^^^`/`__F_4`/`__F_5`/`__F`) last — they
+  need effect-expr language work, not just emitter work.
+  `__series_step` (6 nested literal-evals) stays parked until the
+  emitter's eval handling is proven on effected words.
+  `__nrand`/`__witness_trivial?` park with the IO rule (see 6).
+- **5. W3 grammar gates: agree**, both stay as front-end gates in the
+  new emitter's parser, fenced and documented as grammar (same
+  category as the primitives-only Tok special-casing), with W3c
+  (L3183) and the W3 ensures-LHS cases as regression probes.
+- **6. IO words: migration-expansion, NOT first-version scope.**
+  getc/clock/rand already have SpecIO handling on the macro path and
+  only bare-primitive effects today; no defined word over IO tokens
+  has an @effect except `__nrand` (parked). IO words migrate once the
+  emitter's SpecIO emission is specified — needs its own probe: a
+  defined word over rand with a requires/ensures contract.
+- **7. tdiv orientation: confirmed out of scope** (countdown thread
+  owns it; tasks 4.2 already says so).
+- **8. Estimates (§8): agree.** Prototype 3–5 days active / ~1 week
+  elapsed; full spec 2–3 weeks elapsed dedicated, +1 week
+  session-start-stop if Tessa works it in sessions. Hedge: the
+  emitter's `..R C` acceptance (§10) and SpecErr emission (Q1) are
+  both unbuilt parser work — if either fights, prototype slips days,
+  not weeks.
+- **9. First step: patch first — agree.** Order: (i) port patch +
+  full-suite gate, (ii) emitter with ∀-hyps + Prog-name substitution
+  + SpecErr + `..R C` acceptance, (iii) prototype-gate words through
+  the new checker.
+- **10. Local scratch: no.** Everything probe-related is committed
+  (probes/ = 60+ files); /tmp spikes were Nov-27 leftovers. Nothing
+  else local belongs in the repo.
+- Standing arrangement: Tessa drives the plan; route plan questions
+  back through JAIC as author and he answers from source.
