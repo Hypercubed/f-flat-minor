@@ -712,3 +712,53 @@ imports, no chomp change) plus the primitives test file through
 the identical pipe. Single file: `chomp check -- <file>` (from
 lean-proof/) pipes the file the same way, always reruns, and a
 failing proof fails the task; `:build` keeps the oleans fresh.
+
+## Contract system: the new checker (emitter.py, 2026-11-30)
+
+Effects are contracts embedded in the ff/ffp files. The Lean
+prover must not make assumptions about the state of the ff lib:
+Python only parses and translates; Lean checks token by token
+from the definition plus callee contracts. That is the whole
+tool boundary — the generator never proves anything itself, and
+it never simulates the program to decide what a word does.
+
+Gradual, opt-in: a word with no `@effect` is invisible to the
+checker (skipped silently). Adding an effect opts that word in;
+nothing else changes. An effect the checker cannot express is a
+clean problem, not a silent skip: check.py reports it as a
+`not ok` test with the reason, and the word parks with that
+reason recorded (see
+`openspec/changes/fbm-effects-contracts/covers-core.md` for the
+parked list).
+
+Escape hatches (explicit, auditable, in the effect itself):
+`@by-proof <tactic>` — verbatim proof text, with `XProg`
+tokens rewritten to the word's own `<word>Prog`;
+`@by-induction <pattern>` — the macro runs the induction
+skeleton the word names; `@by-axiom` / `@assume` — the
+statement is admitted and reported as `ok` with a `# ASSUMED:`
+diagnostic naming the justification. `@by-axiom` statements are
+fine: they let work continue on other lib words and come back to
+the assumptions later. A word that needs a proof no escape hatch
+can express ends in the terminal state `needs @by-proof` — the
+checker says so and stops, it never invents a proof.
+
+Primitives-only flags: the `exact` / `io` / `exit` kind flags
+exist only for primitives (`clr`, `depth`, `.`, `getc`, `rand`,
+`clock`, `exit`, `putc`, `putn`, `?`, `eval`, `cons`) — the
+words Interp.lean fixes. Lib-defined words take no flag, by
+name or by shape. The one deliberate exception is the `__closer`
+Spec-theorem fallback (`SPEC_THEOREM_FALLBACK` in emitter.py):
+it changes proof FORM for a word the macro form times out on,
+routing the identical Spec to a direct `theorem ... := by
+fbm_verify [<word>Prog]`; the contract Lean verifies is
+unchanged, and the entry carries the measured reason plus the
+macro-side fix that would unpark it.
+
+tdiv orientation is out of scope (Task 4.2): the checker assumes
+the orientation Interp.lean's `tdiv` implements and does not
+re-litigate it. The tdiv-countdown word `ilog` parks on the
+Python path by design — the macro rejects the pattern and the
+old induction skeleton is not rebuilt in the emitter; the fix
+belongs to the countdown thread (a macro extension), not to
+this change.

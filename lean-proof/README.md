@@ -140,6 +140,49 @@ each result as a TAP
   `generate.py` emits the declarations; statement assembly lives
   here, not in Python string interpolation. Syntax reference in
   `HELP.md`.
+- `emitter.py` — the new checker-side generator (2026-11-30,
+  `fbm-effects-contracts` Task 1.1). Self-contained (imports
+  nothing from `generate.py`), CLI-compatible with it, so
+  `check.py --generator emitter.py` drives it unchanged. One
+  generic emission path: every effected word becomes an
+  `fbm_effect` declaration with generic ∀ body hypotheses for
+  its quot slots, proved by bare `fbm_verify`; no per-word
+  gates, no name/shape routing, no program simulation. The
+  single deliberate exception is the `__closer` Spec-theorem
+  fallback (proof form only). Words it cannot express are clean
+  problems (`ilog`, parked: tdiv-countdown induction stays on
+  the Python path). See `HELP.md` §Contract system.
+- `pins/` — permanent regression pins for the new checker
+  (Task 4.1): `sugar-explicit.ff` (W3b: coercion sugar and the
+  explicit ensures spelling of the same contract must both
+  prove) and `caught-false.ff` (W3a: a false contract must be
+  refused with the residual goal stating the falsehood,
+  `GOAL: B = A`). `pins/pins.py` asserts both files' expected
+  outcomes (the caught-false file intentionally fails) and is
+  wired as the `pins` chomp task, a dep of `test:lean`.
+
+## Pipeline (new checker, 2026-11-30)
+
+parse → emit → generic Lean check → clean problem / terminal
+`needs @by-proof`:
+
+1. Parse: the effect text and the word's definition, nothing
+   else. No simulation, no concrete testing, no assumptions
+   about lib state.
+2. Emit: one `fbm_effect` declaration per effected word, with
+   the word's `Prog` and generic ∀ hypotheses for each quot
+   slot; `@by-proof` / `@by-induction` / `@by-axiom` ride as
+   macro clauses.
+3. Check: `fbm_verify` discharges the declaration token by
+   token from the definition plus callee contracts, in Lean.
+4. Outcome: GREEN (proved), a clean problem (the emitter
+   names what it cannot express and parks the word with the
+   reason), or the terminal `needs @by-proof` (no escape hatch
+   expresses the proof — the checker says so and stops).
+
+Run it: `python3 check.py --generator emitter.py <file>` (the
+default generator is still `generate.py` until Task 3 decides
+the deletion shape).
 
 ## Emission (Phase B, 2026-11-22): compositional `Spec` theorems
 

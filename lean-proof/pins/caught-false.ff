@@ -1,0 +1,10 @@
+/* Task 4.1 pin (W3a): caught-false. `mynip` has nip's body
+   (`swap drop`, which keeps B) but a FALSE contract claiming the
+   result is A. The checker must REFUSE it, failing with the
+   residual goal stating precisely the falsehood (`GOAL: B = A`).
+   `mynip2` is the control: the same body with the TRUE contract,
+   which must prove. */
+
+mynip: swap drop ; /* @effect mynip: A B == C ensures C = A */
+
+mynip2: swap drop ; /* @effect mynip2: A B == B */

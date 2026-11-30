@@ -1007,3 +1007,55 @@ emitters. No cut made; measurement only.
 - Next: user decides the Task 3 fork (wholesale delete vs hold
   until the macro handles tdiv countdowns); then Task 3
   deletion, Task 4 pins/docs/validate, commit + push.
+
+## 22. Task 4.1–4.4 — pins, docs, validate (2026-11-30)
+
+tasks.md boxes left UNCHECKED throughout, per the standing rule
+(leave them unless the user directs marking).
+
+- **4.1 pins (NEW, verified through the new checker):**
+  `lean-proof/pins/sugar-explicit.ff` (W3b) — `myzero_sugar`
+  (`N == N=0`) and `myzero_explicit` (`N == F ensures F = if
+  N = 0 then 1 else 0`) both emit the IDENTICAL statement
+  (`N == (if (N = 0) then 1 else 0)`) and both prove, 2/2 ok.
+  `lean-proof/pins/caught-false.ff` (W3a) — `mynip` (false
+  contract for `swap drop`) is refused with exactly
+  `GOAL: B = A` through the macro form (same shape as the old
+  Spec-theorem W3a), `mynip2` control proves. `pins/pins.py`
+  asserts both files' expected outcomes (the caught-false file
+  intentionally exits 1) and prints `PINS OK` / `PINS FAILED`;
+  verified `PINS OK` end to end. Wired as the `pins` chomp
+  task (deps `:build`, check.py, emitter.py, the three pin
+  files) and a dep of `test:lean`, so the pins run with the
+  suite. Pins always pass `--generator emitter.py` explicitly,
+  independent of check.py's default.
+- **4.2 tdiv orientation out of scope:** named in HELP.md's new
+  contract-system section — the checker assumes the orientation
+  Interp.lean's `tdiv` implements; the `ilog` park (macro
+  rejects tdiv countdowns) is a countdown-thread / macro-extension
+  matter, not this change's.
+- **4.3 docs:** HELP.md gained §Contract system (gradual opt-in,
+  escape hatches, tool boundary, primitives-only-flags rule,
+  `__closer` fallback, tdiv out of scope). README.md gained an
+  `emitter.py` bullet + `pins/` bullet in Files and a §Pipeline
+  section (parse → emit → generic Lean check → clean problem /
+  terminal `needs @by-proof`). Both are additive: the
+  `generate.py` manual is untouched pending the Task 3 decision.
+- **4.4 validate:** `npx @fission-ai/openspec@2.2.0 validate
+  --all` (the `openspec` npm package is a 0.0.0 placeholder;
+  the real CLI is `@fission-ai/openspec`): **change
+  `fbm-effects-contracts` is valid** (confirmed scoped:
+  `validate fbm-effects-contracts --type change` → "is
+  valid"). The one `--all` failure is pre-existing and OUT of
+  scope: `change/split-check-pipeline` — its spec delta
+  "test:lean pipeline shape" lacks a scenario; that change is
+  untouched by this work (last commit f1e3269). Not fixed here.
+- **Evidence attached:** probe reports W1–W4 in `probes/`
+  (committed); prototype gate outputs in `spikes/` (`spike_d2/
+  d3/d4.lean`, `choose-tap2.ffp`); migration TAPs in
+  `migration/` (§20). Archived per the repo playbook: task
+  closeout bundle in `.agents/sessions/` (gitignored, local
+  only) — see `.agents/skills/task-closeout/SKILL.md`.
+- **Task 4 time:** started 09:11 MST (runtime handoff); time to
+  be filled at commit. Remaining: Task 3 only, pending the
+  user's fork decision.
