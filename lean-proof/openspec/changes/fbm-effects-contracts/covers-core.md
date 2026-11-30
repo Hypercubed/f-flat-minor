@@ -34,62 +34,62 @@ Slots = quotation slots in the effect; outs = slot-output forms
 
 | word | slots | outs | flags | effect (truncated) | new-path |
 |---|---|---|---|---|---|
-| true | 0 | | | `== 1` | [ ] |
-| false | 0 | | | `== 0` | [ ] |
-| -- | 0 | | | `N == N-1` | [ ] |
-| ++ | 0 | | | `N == N+1` | [ ] |
-| pred | 0 | | | `N == N N-1` | [ ] |
-| succ | 0 | | | `N == N N+1` | [ ] |
-| slip | 1 | bare-rest | | `..R [..R -- ..S] B == ..S B` | [ ] |
-| swapd | 0 | | | `A B C == B A C` | [ ] |
-| dupd | 0 | | | `A B == A A B` | [ ] |
-| drop2 | 0 | | | `A B ==` | [ ] |
-| dip | 1 | bare-rest | | `..R A [..R -- ..S] == ..S A` | [ ] |
-| dipd | 1 | bare-rest | | `..R A B [..R -- ..S] == ..S A B` | [ ] |
-| dig | 0 | | | `A B C == B C A` | [ ] |
-| bury | 0 | | | `A B C == C A B` | [ ] |
-| rot | 0 | | | `A B C == C B A` | [ ] |
-| over | 0 | | | `A B == A B A` | [ ] |
-| dup2 | 0 | | | `A B == A B A B` | [ ] |
-| run | 2 | bare-rest,bare-rest | | `..R [..R -- ..S] == ..S [..R -- ..S]` (quot also in output) | [ ] |
-| nip | 0 | | | `A B == B` | [ ] |
-| tuck | 0 | | | `A B == B A B` | [ ] |
-| sip | 1 | bare-rest | | `..R A [..R A -- ..S] == ..S A` | [ ] |
-| sipd | 1 | bare-rest | | `..R A [..R A -- ..S] C == ..S A C` | [ ] |
-| zero? | 0 | | | `N == N=0` | [ ] |
-| not | 0 | | | `F == F=0` | [ ] |
-| nz? | 0 | | | `N == N!=0` | [ ] |
-| truthy? | 0 | | | `N == N!=0` | [ ] |
-| falsey? | 0 | | | `N == N=0` | [ ] |
-| != | 0 | | | `A B == A!=B` | [ ] |
-| <= | 0 | | E | `A B == F ensures F = if A > B then 0 else 1` | [ ] |
-| >= | 0 | | E | `A B == F ensures F = if A < B then 0 else 1` | [ ] |
-| sort2 | 0 | | E | `A B == X Y ensures …` | [ ] |
-| bxor | 0 | | | `A B == A⊕B` | [ ] |
-| and | 0 | | | `A B == A*B!=0` | [ ] |
-| or | 0 | | | `A B == A+B!=0` | [ ] |
-| nand | 0 | | | `A B == A*B=0` | [ ] |
-| nor | 0 | | | `A B == A+B=0` | [ ] |
-| choose | 0 | | E | `F A B == X ensures X = if F != 0 then A else B` | [ ] spike GREEN |
-| empty? | 0 | | | `..R == ..R #R=0` | [ ] |
-| pushtop | 0 | | I | `..R A == A ..R @by-induction R.length` | [ ] |
-| _loop | 2 | value-app,value-app | W I | `A [X -- F X] N == iterates(F,N,A) [X -- F X] 0 when 0 <= N` | [ ] spike GREEN |
-| loop | 2 | value-app,value-app | W | `A [X -- F X] N == iterates(F,N,A) [X -- F X] when 0 <= N` | [ ] spike GREEN |
-| times | 1 | value-app | W | `A [X -- F X] N == iterates(F,N,A) when 0 <= N` | [ ] suite GREEN (patched) |
-| seq | 1 | value-app | W | `A N [X -- F X] == iterates(F,N,A) when 0 <= N` | [ ] suite GREEN (patched) |
-| range | 0 | | W P | `A B == intRange(A,B+1) when 0 <= B - A @by-proof …` | [ ] suite GREEN (patched) |
-| count | 0 | | W P | `N == intRange(0,N+1) when 0 <= N @by-proof …` | [ ] suite GREEN (patched) |
+| true | 0 | | | `== 1` | [x] |
+| false | 0 | | | `== 0` | [x] |
+| -- | 0 | | | `N == N-1` | [x] |
+| ++ | 0 | | | `N == N+1` | [x] |
+| pred | 0 | | | `N == N N-1` | [x] |
+| succ | 0 | | | `N == N N+1` | [x] |
+| slip | 1 | bare-rest | | `..R [..R -- ..S] B == ..S B` | [x] |
+| swapd | 0 | | | `A B C == B A C` | [x] |
+| dupd | 0 | | | `A B == A A B` | [x] |
+| drop2 | 0 | | | `A B ==` | [x] |
+| dip | 1 | bare-rest | | `..R A [..R -- ..S] == ..S A` | [x] |
+| dipd | 1 | bare-rest | | `..R A B [..R -- ..S] == ..S A B` | [x] |
+| dig | 0 | | | `A B C == B C A` | [x] |
+| bury | 0 | | | `A B C == C A B` | [x] |
+| rot | 0 | | | `A B C == C B A` | [x] |
+| over | 0 | | | `A B == A B A` | [x] |
+| dup2 | 0 | | | `A B == A B A B` | [x] |
+| run | 2 | bare-rest,bare-rest | | `..R [..R -- ..S] == ..S [..R -- ..S]` (quot also in output) | [x] |
+| nip | 0 | | | `A B == B` | [x] |
+| tuck | 0 | | | `A B == B A B` | [x] |
+| sip | 1 | bare-rest | | `..R A [..R A -- ..S] == ..S A` | [x] |
+| sipd | 1 | bare-rest | | `..R A [..R A -- ..S] C == ..S A C` | [x] |
+| zero? | 0 | | | `N == N=0` | [x] |
+| not | 0 | | | `F == F=0` | [x] |
+| nz? | 0 | | | `N == N!=0` | [x] |
+| truthy? | 0 | | | `N == N!=0` | [x] |
+| falsey? | 0 | | | `N == N=0` | [x] |
+| != | 0 | | | `A B == A!=B` | [x] |
+| <= | 0 | | E | `A B == F ensures F = if A > B then 0 else 1` | [x] |
+| >= | 0 | | E | `A B == F ensures F = if A < B then 0 else 1` | [x] |
+| sort2 | 0 | | E | `A B == X Y ensures …` | [x] |
+| bxor | 0 | | | `A B == A⊕B` | [x] |
+| and | 0 | | | `A B == A*B!=0` | [x] |
+| or | 0 | | | `A B == A+B!=0` | [x] |
+| nand | 0 | | | `A B == A*B=0` | [x] |
+| nor | 0 | | | `A B == A+B=0` | [x] |
+| choose | 0 | | E | `F A B == X ensures X = if F != 0 then A else B` | [x] spike GREEN |
+| empty? | 0 | | | `..R == ..R #R=0` | [x] |
+| pushtop | 0 | | I | `..R A == A ..R @by-induction R.length` | [x] |
+| _loop | 2 | value-app,value-app | W I | `A [X -- F X] N == iterates(F,N,A) [X -- F X] 0 when 0 <= N` | [x] spike GREEN |
+| loop | 2 | value-app,value-app | W | `A [X -- F X] N == iterates(F,N,A) [X -- F X] when 0 <= N` | [x] spike GREEN |
+| times | 1 | value-app | W | `A [X -- F X] N == iterates(F,N,A) when 0 <= N` | [x] suite GREEN (patched) |
+| seq | 1 | value-app | W | `A N [X -- F X] == iterates(F,N,A) when 0 <= N` | [x] suite GREEN (patched) |
+| range | 0 | | W P | `A B == intRange(A,B+1) when 0 <= B - A @by-proof …` | [x] suite GREEN (patched) |
+| count | 0 | | W P | `N == intRange(0,N+1) when 0 <= N @by-proof …` | [x] suite GREEN (patched) |
 
 ## Wave 2 — branch / between / compose (6 words)
 
 | word | slots | outs | flags | effect (truncated) | new-path |
 |---|---|---|---|---|---|
-| bi | 2 | bare-rest,bare-rest | | `..R A [..R A --..S] [..R A --..T] ==..S ..T` (+ NOTE: explicit `..R C` form) | [ ] spike GREEN |
-| bi2 | 2 | bare-rest,bare-rest | | `..R A B [..R A B --..S] [..R A B --..T] ==..S ..T` (+ NOTE: explicit `..R C` form) | [ ] spike GREEN |
-| between? | 0 | | E | `LO HI N == F ensures …` | [ ] |
-| or_else | 2 | bare-value,bare-value | E | `..R A [..R A -- B] [..R A -- C] ==..R F ensures …` | [ ] spike GREEN |
-| and_also | 2 | bare-value,bare-value | E | `..R A [..R A -- B] [..R A -- C] ==..R F ensures …` | [ ] spike GREEN |
-| branch | 2 | bare-rest,bare-rest | R | two blocks: `== ..S requires F != 0` / `== ..T requires F == 0` | [ ] |
+| bi | 2 | bare-rest,bare-rest | | `..R A [..R A --..S] [..R A --..T] ==..S ..T` (+ NOTE: explicit `..R C` form) | [x] spike GREEN |
+| bi2 | 2 | bare-rest,bare-rest | | `..R A B [..R A B --..S] [..R A B --..T] ==..S ..T` (+ NOTE: explicit `..R C` form) | [x] spike GREEN |
+| between? | 0 | | E | `LO HI N == F ensures …` | [x] |
+| or_else | 2 | bare-value,bare-value | E | `..R A [..R A -- B] [..R A -- C] ==..R F ensures …` | [x] spike GREEN |
+| and_also | 2 | bare-value,bare-value | E | `..R A [..R A -- B] [..R A -- C] ==..R F ensures …` | [x] spike GREEN |
+| branch | 2 | bare-rest,bare-rest | R | two blocks: `== ..S requires F != 0` / `== ..T requires F == 0` | [x] |
 
 ## Notes
 

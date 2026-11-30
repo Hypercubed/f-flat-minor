@@ -1,0 +1,36 @@
+TAP version 13
+1..34
+ok 1 - nop: ... == ...
+ok 2 - putc: N == { prints char(N) }
+ok 3 - getc: == N { reads char } ensures 0 <= N ∧ N < 256
+ok 4 - putn: N == { prints N }
+ok 5 - clock: == T { pushes the current time T }
+ok 6 - drop: ... A == ...
+ok 7 - <<: A B == A<<B
+ok 8 - >>: A B == A>>B
+ok 9 - clr: ... == ∅
+ok 10 - rand: M == N requires 0 < M ensures 0 <= N ∧ N < M
+ok 11 - exit: N == { exits with code N }
+ok 12 - dup: A == A A
+ok 13 - depth: ..R == ..R #R
+ok 14 - swap: A B == B A
+ok 15 - %: A B == A%B requires B != 0 else ERROR
+ok 16 - %: A B == A%B requires B != 0 else ERROR [else ERROR]
+ok 17 - &: A B == A&B
+ok 18 - *: A B == A*B
+ok 19 - +: A B == A+B
+ok 20 - -: A B == A-B
+ok 21 - .: == { prints stack }
+ok 22 - /: A B == A/B requires B != 0 else ERROR
+ok 23 - /: A B == A/B requires B != 0 else ERROR [else ERROR]
+ok 24 - <: A B == A<B
+ok 25 - =: A B == A=B
+ok 26 - >: A B == A>B
+ok 27 - ^: A B == A^B requires 0 <= B else ERROR
+ok 28 - ^: A B == A^B requires 0 <= B else ERROR [else ERROR]
+ok 29 - |: A B == A|B
+ok 30 - ~: A == ~A
+ok 31 - cons: ..R A [B] == ..R [A B]
+ok 32 - eval: ..R [..R -- ..S] == ..S
+ok 33 - ?: ..R F [..R -- ..S] == ..S requires F != 0
+ok 34 - ?: ..R F [..R -- ..S] == ..R requires F == 0

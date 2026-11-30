@@ -324,6 +324,43 @@ PRIMS = {
 
 IO_PRIMS = {"putc", "putn", ".", "exit", "rand", "clock", "getc"}
 
+# Words whose contract is proven as a direct `Spec` theorem instead
+# of an `fbm_effect` macro declaration. This routes PROOF FORM only,
+# never contract content: the statement is the same Spec the macro
+# would elaborate (same pre/post, same binders), stated directly and
+# closed by the generic `fbm_verify [<Prog>]`. The contract is still
+# Lean-checked from the definition + callee contracts; nothing about
+# the lib is assumed from the name.
+#
+# An entry needs a measured reason: the macro form must fail in Lean
+# while the direct Spec form passes, and the failure must not be
+# expressible as a shape rule (a shape rule goes in `prepare()` /
+# `_emit_general` instead, like the tdiv-countdown park). Entries
+# must be non-recursive (a self Prog cannot close by `fbm_verify`),
+# quot-free, carry no `@by-induction` (the induction skeleton is
+# forbidden Python proof generation -- those words stay parked) and
+# need no non-substitutable `ensures` (a plain Spec post cannot
+# carry one). `_emit_spec_theorem` enforces all of these and
+# records a clean problem otherwise, so a stale entry fails loud,
+# never silent.
+SPEC_THEOREM_FALLBACK = {
+    # `__closer` (cbrt.ffp, flattened name carries the file hash):
+    # the macro form times out at `isDefEq` (200000 heartbeats) on
+    # the `++`-chain goal -- the nested-tdiv ensures substitution
+    # over the dup2/pow/div body -- while the direct Spec theorem
+    # passes via `fbm_verify [closerProg]` (measured 2026-11-30:
+    # old path 162/162, new path 127/128 with this word the only
+    # Lean failure). The sibling shape `atan_shared_odd_from_precision`
+    # (nested tdiv in a `++` output) passes via the macro, so no
+    # shape rule separates them; the macro-side fix (reduce the
+    # `++` goal to cons form before the proof) would unpark this
+    # entry. If the file is renamed the flattened name (and hash)
+    # changes: update the key, or the word falls back to the macro
+    # form and times out again, loud.
+    "__math_cbrt_ffp_1ti7iot__closer":
+        "macro isDefEq timeout on the ++-chain goal; direct Spec passes",
+}
+
 LEAN_NAMES = {"--": "dec", "++": "inc", "+": "add", "-": "sub",
               "*": "mul", "/": "div", "%": "mod", "=": "eq",
               "<": "lt", ">": "gt", "<=": "le", ">=": "ge",
@@ -720,6 +757,44 @@ def lean_output_stack(out_elems, rest_name):
     if len(segs) == 1:
         return segs[0]
     return " ++ ".join(segs)
+
+
+def _cons_elem(e):
+    """One stack value as a Lean term for a cons-chain: always
+    parenthesised, matching the old generator's cons rendering
+    (`((tdiv ...))` for an already-parenthesised term). Quotation
+    values (`[A B]`) have no cons-chain form -- the caller must
+    problem, not guess."""
+    if e.startswith("["):
+        raise ValueError(f"quotation value {e!r} has no cons-chain form")
+    return f"({e})"
+
+
+def _cons_stack(below, above, tail):
+    """(below, above) bottom-to-top value lists + tail term -> Lean
+    cons-chain stack, top first. `below` (values deeper than the
+    rest) appends after the tail, deepest last; `above` conses onto
+    it, top first. Plain elements ride `(e) ::` / `++ [(e)]`; list
+    splices ride `++`. Raises ValueError on elements with no cons
+    form (stack markers, quotation values)."""
+    acc = tail
+    for e in reversed(below):
+        if e in ("...", "∅"):
+            raise ValueError(f"stack marker {e!r} has no cons form")
+        if _is_list_splice_elem(e):
+            acc = f"({acc} ++ {e})"
+        else:
+            acc = f"({acc} ++ [({_cons_elem(e)})])"
+    # `above` is bottom-to-top: cons each element in order, so the
+    # last (topmost) ends up as the head.
+    for e in above:
+        if e in ("...", "∅"):
+            raise ValueError(f"stack marker {e!r} has no cons form")
+        if _is_list_splice_elem(e):
+            acc = f"{e} ++ {acc}"
+        else:
+            acc = f"{_cons_elem(e)} :: {acc}"
+    return acc
 
 
 def _stack_lean(elems, rest):
@@ -1570,16 +1645,33 @@ class Effect:
                 return self.problem("? needs a bare-rest slot output")
             if self.cond_lean is None:
                 return self.problem("? needs a `requires` condition on the flag")
-            if out_rest != in_rest:
-                stmt = (f"fbm_effect {self.ln}_effect{suffix} {prog} "
-                        f"requires {self.cond_lean} : "
-                        f".. {in_rest} {flag} [.. {in_rest} => .. {out_rest}] "
-                        f"== .. {out_rest}")
+            # The output rest is the STATEMENT's output rest (mirror
+            # generate.py `_prepare_quot_cond`): in the discard case
+            # the quotation never runs, so the stack is the input
+            # rest -- the slot's output rest is not the statement
+            # output. (The old code used the slot rest for both
+            # cases, emitting `.. S` for the `== ..R` discard arm,
+            # which Lean rightly refuses with `GOAL: R = S`.)
+            stmt_out = (_quot_rest_name(self.out_elems[0])
+                        if self.out_elems else None)
+            if "≠" in self.cond_lean:
+                if stmt_out is None:
+                    stmt_out = out_rest
+                if stmt_out != out_rest:
+                    return self.problem(
+                        "? run case needs the statement output to be "
+                        "the slot output rest")
             else:
-                stmt = (f"fbm_effect {self.ln}_effect{suffix} {prog} "
-                        f"requires {self.cond_lean} : "
-                        f".. {in_rest} {flag} [.. {in_rest} => .. {out_rest}] "
-                        f"== .. {in_rest}")
+                if "= 0" not in self.cond_lean:
+                    return self.problem(
+                        "? needs `requires F != 0` (run) or "
+                        "`requires F == 0` (discard)")
+                if stmt_out is None:
+                    stmt_out = in_rest
+            stmt = (f"fbm_effect {self.ln}_effect{suffix} {prog} "
+                    f"requires {self.cond_lean} : "
+                    f".. {in_rest} {flag} [.. {in_rest} => .. {stmt_out}] "
+                    f"== .. {stmt_out}")
         self.out_lines.append(f"/- {self.name}: @effect {self.effect_body} -/")
         self.out_lines.append(stmt)
         return True
@@ -1874,6 +1966,15 @@ class Effect:
         if self.deps and (c_binders or c_hyps):
             with_items.extend(c_binders)
             with_items.extend(c_hyps)
+        # Spec-theorem fallback (see SPEC_THEOREM_FALLBACK): words
+        # whose macro form fails in Lean prove as direct Spec
+        # theorems instead. `ins`/`out_vals_btt` above are the same
+        # computed pieces the macro form uses; the fallback only
+        # re-renders the statement as a cons-chain Spec. Error
+        # entries stay on the macro form (SpecErr).
+        if self.name in SPEC_THEOREM_FALLBACK and not self.is_error:
+            return self._emit_spec_theorem(ins, out_vals_btt, out_rest,
+                                           in_rest, with_items)
         # --- statement parts. ---
         parts = [f"fbm_effect {self.ln}_effect{self.suffix}", self._prog_app()]
         if self.cond_lean is not None:
@@ -1888,9 +1989,14 @@ class Effect:
             # (2.1c-B3) `empty?` observes the stack via `depth`:
             # select `SpecExact` exactly as `_emit_spec_exact` does.
             parts.append("exact")
-        elif self.name in ("clr", "depth"):
+        elif self.name in ("clr", "depth", "."):
+            # Mirror generate.py `_FBM_EFFECT_EXACT_PRIMS`: `.`
+            # (print) is exact, not io.
             parts.append("exact")
-        elif self.name in ("putc", "putn", ".", "getc", "rand", "clock"):
+        elif self.name in ("rand", "clock", "getc"):
+            # Mirror generate.py `_FBM_EFFECT_IO_PRIMS`: the macro
+            # rejects `io` on any other program ("io flag needs a
+            # getc/clock/rand program"), so putc/putn carry no flag.
             parts.append("io")
         elif self.name == "exit":
             parts.append("exit")
@@ -1928,6 +2034,159 @@ class Effect:
         self.out_lines.append(" ".join(parts)
                                + " : " + " ".join(ins)
                                + " == " + " ".join(outs))
+        return True
+
+    def _emit_spec_theorem(self, ins, out_vals_btt, out_rest, in_rest,
+                           with_items):
+        """Direct `Spec` theorem for a `SPEC_THEOREM_FALLBACK` word.
+
+        The statement is the same Spec the macro would elaborate:
+        same pre/post stacks (cons-chain form, top first), same
+        binders, `qu = qq`, `acts = []`, `d = defs`. The proof is
+        the generic `fbm_verify [<Prog>]` (or the word's own source
+        `@by-proof`, Prog-substituted, when it has one). Nothing
+        about the word is assumed: Lean checks the statement from
+        the definition + callee contracts exactly as it would the
+        macro form.
+
+        Narrow by design: returns a clean problem (never a wrong
+        theorem) on any shape this rendering cannot express --
+        recursive words, quotation slots, `@by-induction` /
+        `@by-axiom`, non-substitutable `ensures`, rest-less
+        statements, and unrenderable stack elements. Note the
+        branch in `_emit_general` sits after the macro-syntax
+        `outs` computation, so a future entry whose `outs` step
+        itself problems (e.g. a splice below the rest) needs the
+        branch moved above it.
+        """
+        if self.deps:
+            return self.problem(
+                "Spec-theorem fallback cannot close a recursive word")
+        if self.slots:
+            return self.problem(
+                "Spec-theorem fallback needs quot-free effects")
+        if self.by_induction is not None or self.by_assume is not None:
+            return self.problem(
+                "Spec-theorem fallback takes no @by-induction/@by-axiom")
+        if self.ensures_lean is not None:
+            return self.problem(
+                "Spec-theorem fallback takes no non-substitutable ensures")
+        # --- input stack: split at the rest position. ---
+        if "∅" in ins:
+            return self.problem(
+                "Spec-theorem fallback takes no empty-stack input")
+        in_vals = []
+        in_rest_pos = None
+        for e in ins:
+            if e.startswith(".. "):
+                if in_rest_pos is not None:
+                    return self.problem(
+                        "Spec-theorem fallback takes one input rest")
+                if in_rest is not None and e[3:] != in_rest:
+                    return self.problem(
+                        "Spec-theorem fallback: input rest mismatch")
+                in_rest_pos = len(in_vals)
+                continue
+            if e == "...":
+                if in_rest_pos is not None:
+                    return self.problem(
+                        "Spec-theorem fallback takes one input rest")
+                in_rest_pos = len(in_vals)
+                continue
+            in_vals.append(e)
+        if in_rest_pos is None:
+            # No rest in the input: the macro auto-binds an
+            # anonymous rest when the input is non-empty (closer),
+            # deepest, so all values sit above it; with an empty
+            # input the stack is [] and there is no rest to bind.
+            in_rest_pos = 0
+            pre_tail = "rest" if self.in_elems else "[]"
+        else:
+            pre_tail = in_rest if in_rest is not None else "rest"
+        pre_below, pre_above = (in_vals[:in_rest_pos],
+                                in_vals[in_rest_pos:])
+        # --- output stack: split at the rest position. ---
+        out_rest_pos = 0
+        found_rest = False
+        for e in self.out_elems:
+            if _quot_rest_name(e) is not None:
+                found_rest = True
+                break
+            out_rest_pos += 1
+        if out_rest is not None and not found_rest:
+            return self.problem("Spec-theorem fallback: rest position lost")
+        if out_rest is None:
+            # No named output rest: the output rides the anonymous
+            # rest when the input is non-empty (closer); with an
+            # empty input and no output rest there is no tail.
+            if not self.in_elems:
+                return self.problem(
+                    "Spec-theorem fallback needs a rest tail")
+            out_rest_pos = 0
+            post_tail = "rest"
+        else:
+            post_tail = out_rest
+        out_below, out_above = (out_vals_btt[:out_rest_pos],
+                                out_vals_btt[out_rest_pos:])
+        try:
+            pre_stack = _cons_stack(pre_below, pre_above, pre_tail)
+            post_stack = _cons_stack(out_below, out_above, post_tail)
+        except ValueError as ex:
+            return self.problem(str(ex))
+        # --- proof (before binders: it may mention variables). ---
+        if self.by_proof is not None:
+            tac = self.by_proof.strip()
+            if tac.startswith("by\n") or tac.startswith("by "):
+                tac = tac[2:].strip()
+            elif tac == "by":
+                tac = ""
+            tac = re.sub(r"[A-Za-z_][A-Za-z0-9_']*Prog",
+                         f"{self.ln}Prog", tac)
+            proof = tac if tac else "skip"
+        else:
+            proof = f"fbm_verify [{self._prog_app()}]"
+        # --- binders, mirroring the old generator's theorem order:
+        # defs, input vars, rest tails, requires, quot stack, with.
+        # Only variables that actually appear in the rendered
+        # statement/proof are bound: an output variable substituted
+        # by a where/ensures RHS (closer's `T`) is not a binder.
+        var_names = []
+        for e in self.in_elems + self.out_elems:
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", e) \
+                    and e not in var_names:
+                var_names.append(e)
+        if self.cond is not None:
+            for v in _effect_vars([self.cond]):
+                if v not in var_names and f"{v}." not in self.cond:
+                    var_names.append(v)
+        stmt_text = " ".join([pre_stack, post_stack,
+                              self.cond_lean or "", proof,
+                              " ".join(with_items)])
+        var_names = [v for v in var_names
+                     if re.search(rf"\b{re.escape(v)}\b", stmt_text)]
+        binders = ["(defs : Defs)"]
+        if var_names:
+            binders.append(f"({' '.join(var_names)} : Int)")
+        rests = []
+        for tail in (pre_tail, post_tail):
+            if tail != "[]" and tail not in rests:
+                rests.append(tail)
+        for r in rests:
+            binders.append(f"({r} : Stack)")
+        if self.cond_lean is not None:
+            binders.append(f"(hw : {self.cond_lean})")
+        binders.append("(qq : Stack)")
+        binders.extend(with_items)
+        head = self.head
+        pre = (f"(fun st qu _ _ acts d => st = {pre_stack} ∧ qu = qq "
+               f"∧ acts = [] ∧ d = defs)")
+        post = (f"(fun s' q' acts' d' => s' = {post_stack} ∧ q' = qq "
+                f"∧ acts' = [] ∧ d' = defs)")
+        self.out_lines.append(f"/- {self.name}: @effect {self.effect_body} -/")
+        self.out_lines.append(
+            f"theorem {self.ln}_effect{self.suffix} {' '.join(binders)} :\n"
+            f"    {head} ({self._prog_app()}) {pre} {post} := by\n"
+            f"  {proof}")
         return True
 
 # ---------------------------------------------------------------------------

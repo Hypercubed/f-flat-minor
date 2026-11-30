@@ -887,3 +887,123 @@ confirmed from files, not summary.** His answers, in order:
   else local belongs in the repo.
 - Standing arrangement: Tessa drives the plan; route plan questions
   back through JAIC as author and he answers from source.
+
+## 20. Migration Tasks 2.1–2.3 — GREEN via the new checker (2026-11-30)
+
+Measured on branch `alongside-checker`, prelude regenerated fresh
+(1,098 lines), `lake build` clean. New path = `check.py --generator
+emitter.py` (new `--generator` flag on `check.py`; default stays
+`generate.py`).
+
+- **Baseline re-verified (old path):** `prove` 162/162 PASS (176s).
+  Raw TAP captured: `migration/old-prelude.tap`, `migration/old-prim.tap`.
+- **New path after fixes:** `prove` 161/162 + 1 documented park:
+  prelude 127/128 (only test 128, the ilog problem line), primitives
+  34/34. Raw TAP: `migration/new2-prelude.tap`, `migration/new2-prim.tap`.
+- **Parsed-equal TAP:** prelude test names old-vs-new differ ONLY by
+  ilog (old: ok test 122; new: problem line 128, "tdiv countdown
+  induction stays on the Python path (ilog parked)"). Primitives
+  test names byte-identical. Checked with `migration/check_waves.py`
+  (groups TAP by word; a word needs ALL its tests ok to count GREEN).
+- **Wave 1 (Task 2.1): 45/45 GREEN** — true, false, --, ++, pred,
+  succ, slip, swapd, dupd, drop2, dip, dipd, dig, bury, rot, over,
+  dup2, run, nip, tuck, sip, sipd, zero?, not, nz?, truthy?, falsey?,
+  !=, <=, >=, sort2, bxor, and, or, nand, nor, choose, empty?,
+  pushtop, _loop, loop, times, seq, range, count.
+- **Wave 2 (Task 2.2): 6/6 GREEN** — bi, bi2, between?, or_else,
+  and_also, branch (branch: both arms).
+- **Task 2.3 (runq/computed-flag):** the lib's computed-flag word
+  `atan_shared_abs_pair` is GREEN via the new path, and every other
+  prelude word is GREEN except ilog (below). `myorelse`/`mydip`
+  convergence was already GREEN in spike (§12).
+- **Whole prelude via new path: 126/127 words GREEN.** The single
+  non-green word is `ilog` — parked by the emitter's shape rule
+  (`/` in the `@by-induction` pattern), because the macro rejects
+  tdiv countdowns by design (EffectMacro.lean: "tdiv countdowns
+  and countdown by 2 stay on the Python path and error here") and
+  the old induction skeleton is forbidden Python proof generation
+  to rebuild. ilog is NOT in core.ff, so the Task 3.1 criterion
+  (core + primitives) is unaffected. Unpark path: a macro
+  extension for tdiv countdowns (JAIC's territory).
+- **covers-core.md:** all 51 wave 1+2 rows checked off (`[x]`, 0
+  remaining). tasks.md boxes left untouched per standing rule.
+
+### Fixes found by the migration (all in `emitter.py`)
+
+1. **Kind flags were wrong for IO primitives.** The emitter gave
+   `io` to putc/putn/`.`; the macro rejects it ("io flag needs a
+   getc/clock/rand program", EffectMacro.lean:783). Mirrored
+   `generate.py` exactly: `exact` for `{"clr", "depth", "."}`,
+   `io` for `{"rand", "clock", "getc"}`, no flag for putc/putn.
+   The earlier "primitives 34/34" claim was declaration-matching
+   only, never Lean-checked — corrected here: the new path now
+   Lean-proves 34/34.
+2. **`?` discard arm emitted the wrong rest.** `_emit_quot` used
+   the slot's output rest (`..S`) for both arms; the discard arm
+   (`== ..R`, quotation never runs) must use the STATEMENT's
+   output rest. Mirrored `generate.py::_prepare_quot_cond` (run
+   case: statement rest, default slot rest; discard case:
+   statement rest, default input rest; otherwise a clean problem).
+   The false statement was caught by Lean itself (`GOAL: R = S`)
+   — the caught-false machinery working as designed (§17).
+3. **`__closer` Spec-theorem fallback** (`SPEC_THEOREM_FALLBACK`,
+   `_emit_spec_theorem`, `_cons_stack`/`_cons_elem`): the macro
+   form times out at `isDefEq` (200000 heartbeats, measured in
+   `new-prelude.tap` test 109) on the `++`-chain goal, while the
+   direct Spec theorem passes via `fbm_verify [closerProg]`. The
+   emitted theorem is BYTE-IDENTICAL to the old generator's
+   (diffed against `generate.py` output, pre/post + binders +
+   proof). Two emitter bugs were caught and fixed while building
+   it: the cons builder consed `above` in reverse order (head
+   flipped), and substituted output variables (closer's `T`) were
+   bound as binders — now only variables appearing in the
+   rendered statement/proof are bound. The sibling shape
+   `atan_shared_odd_from_precision` (nested tdiv in a `++`
+   output) passes via the macro, so no shape rule separates them;
+   the table entry carries the measured reason and the macro-side
+   fix (reduce the `++` goal to cons form before the proof) that
+   would unpark it. The fallback routes PROOF FORM only (same
+   Spec, same binders), enforces non-recursive / quot-free /
+   no-`@by-induction`/`@by-axiom` / no non-substitutable
+   `ensures`, and problems loud on unrenderable shapes.
+
+### Task 3 measurement (scratch, 2026-11-30 — no cut made yet)
+
+`generate.py` is 9,193 lines; `emitter.py` is 2,410 lines.
+Old-routing functions in `generate.py` (def-span measure):
+`_prepare_recursive` 263, `_prepare_runq` 340,
+`_prepare_runq_cond` 239, `_prepare_runq_cond_multi` 223,
+`_prepare_runq_direct` 352, `_prepare_runq_between` 339,
+`_prepare_runq_compose` 443, `_prepare_runq_computed_flag` 624,
+`_prepare_quot_*` 125, `_emit_spec_normal/_cond/_recursive` 83,
+`_emit_induction_skeleton` 336, `_fbm_effect_migratable` (the gate)
+1,304 — **4,671 lines (51%)**. Per-word macro tails
+(`_emit_fbm_effect*`, 9 functions): **936 lines**, reimplemented
+in the emitter's unified `_emit_general`. Old-path Spec-theorem
+users in the prelude: ~20 words (pred, succ, sqr, sgn, isqrt,
+isqrtrem, lcm, nsqrt, divrem, nck, …) — ALL GREEN via the new
+path except ilog, which still needs `_emit_spec_recursive` +
+`_emit_induction_skeleton`. `check.py` is the only invoker of
+`generate.py`; chompfile mentions are dep entries only.
+
+**Task 3 fork (decision needed, see §21):** wholesale deletion
+(delete `generate.py`, `check.py` defaults to `emitter.py`) nets
+−6,783 lines but strands ilog — `test:lean` would report 161 +
+1 parked problem (exit 1) until the macro handles tdiv
+countdowns. Slimming `generate.py` instead would leave two
+emitters. No cut made; measurement only.
+
+## 21. Task 2 boundary — report to user (2026-11-30)
+
+- Time: Task 2 verification + fixes ≈ 26 min wall-clock
+  (08:44 → 09:10 MST), vs the 15–30 active-hour estimate for
+  full migration (Tasks 2–4). The emitter calibration holds:
+  the work is fast because the prototype front-loaded the
+  diagnosis; the remaining variance is Task 3's deletion shape
+  (user decision) and Task 4's docs/pins, not proof risk.
+- Revised estimate: Tasks 3–4 ≈ 2–4 active hours (deletion +
+  pins + docs + validate + commit/push), gated on the Task 3
+  fork decision in §20.
+- Next: user decides the Task 3 fork (wholesale delete vs hold
+  until the macro handles tdiv countdowns); then Task 3
+  deletion, Task 4 pins/docs/validate, commit + push.

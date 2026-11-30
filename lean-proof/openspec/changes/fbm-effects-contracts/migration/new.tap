@@ -1,0 +1,17 @@
+./build/prelude.flat.ff .............. 
+Dubious, test returned 1 (wstat 256, 0x100)
+Failed 2/128 subtests 
+../ff/__tests__/primitives.test.ffp .. 
+Dubious, test returned 1 (wstat 256, 0x100)
+Failed 4/34 subtests 
+
+Test Summary Report
+-------------------
+./build/prelude.flat.ff            (Wstat: 256 (exited 1) Tests: 128 Failed: 2)
+  Failed tests:  109, 128
+  Non-zero exit status: 1
+../ff/__tests__/primitives.test.ffp (Wstat: 256 (exited 1) Tests: 34 Failed: 4)
+  Failed tests:  2, 4, 21, 34
+  Non-zero exit status: 1
+Files=2, Tests=162, 125 wallclock secs ( 0.03 usr  0.02 sys + 119.50 cusr  3.45 csys = 123.00 CPU)
+Result: FAIL
