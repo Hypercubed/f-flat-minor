@@ -1060,6 +1060,65 @@ tasks.md boxes left UNCHECKED throughout, per the standing rule
   the pins and validate were quick once the files existed.
   Remaining: Task 3 only, pending the user's fork decision.
 
+## 24. JAIC's tdiv macro branch — builds, proof does not close (2026-11-30)
+
+Relayed via the user, 2026-11-30 ~17:58 MST. JAIC built the
+isTdiv branch in `EffectMacro.lean` (+27/−1, mirroring isShr:
+`Nat.strongRecOn` skeleton, `if h : 10 ≤ N` split,
+`tdiv10_toNat` / `tdiv10_nonneg` as scope-free `mkIdent`s,
+same three guards, divisor 10 only). It elaborates
+(`fbm_effect ilog_effect: done` prints). No ff/ffp files
+touched. Patch file is with the user (uncommitted).
+
+Why it does not close (JAIC, observed on scratch `.lean`
+files rebuilt from the committed emitter output):
+1. ilog's condition runs through composed `geProg` (`>=` is a
+   lib word, not a prim); ilb uses inline `Tok.gt`. Bisects:
+   single-gt variant terminates but stalls on
+   `0 = ilog10 (tdiv N 10) + 1`; geProg / unfolded-lt+eq
+   variants hit heartbeat timeouts.
+2. Decisive control: the old proof text verbatim (by_cases
+   version, same dep lists `fbm_verify [ilogProg,
+   branch_effect_1, ih_call, ih]`) fails identically in the
+   new-path file — same 2 stuck goals (`Spec [Tok.div,
+   Tok.call self_ilog, …]` with `s = 10 :: ?X`; `Spec
+   [Tok.drop, Tok.push 0]` fully unground). Not the skeleton,
+   not if-vs-by_cases.
+3. Adding `ge_effect` to the dep lists changes nothing. The
+   tactic peels raw tokens into the lit bodies and strands on
+   ungrounded stacks instead of applying the callee lemmas
+   (`branch_effect_1/2`, `ge_effect`). The new-path generic-∀
+   hbody form does not cover composed-cond + branch + eval +
+   recursion in one word.
+
+JAIC's read: the macro half is correct; the missing piece is
+checker-side (`fbm_verify` cannot yet close a word whose
+condition goes through a composed lib-word call). Per-family
+blocker case: report, don't route around. No further
+implementation from JAIC until Tessa rules on his Q1.
+
+Ruling (Tessa, plan driver, 2026-11-30): ilog STAYS parked
+and Task 3 STAYS on hold (the user's hold decision stands —
+proceeding with deletion while ilog is parked would override
+it). The checker gap is new scope with unknown size, so it
+gets a spike first, not implementation: (i) verify JAIC's
+macro branch from the patch file and reproduce the stuck
+goals; (ii) measure how many effected words share the
+composed-cond shape (ilog alone or a family); (iii) identify
+the minimal checker change and estimate it. Then report to
+the user before any checker implementation. JAIC: no further
+macro work needed now; the patch is accepted as the macro
+half, pending Tessa's verification.
+
+Open discrepancy: JAIC's new-path run shows test 109
+`__closer` red ("pre-existing"); the committed state has it
+GREEN (`new2-prelude.tap`, 127/128 with only 128 ilog red)
+via the Spec-theorem fallback. Possible cause: the fallback
+is keyed on the flattened name, so a differently-flattened
+prelude would miss it and time out loud. Asked JAIC (via
+relay) for his exact commit + command and whether test 109's
+emitted theorem in his file is the Spec-theorem form.
+
 ## 23. Task 3 decision — HOLD (user, 2026-11-30 09:21 MST)
 
 "Hold delete for now." The wholesale deletion is deferred until
