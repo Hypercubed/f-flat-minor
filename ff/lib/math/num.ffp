@@ -31,5 +31,5 @@ nck: dup2 - ! swap ! * [ ! ] dip / ; /* @effect nck: N K == C requires 0 <= K âˆ
 
 /* Knuth operators */
 
-^^: -- dup [ [ dup ] swap times [ ^ ] ] dip times ; /* -effect ^^: A B == T (tetration A^^B; PARKED: hyperoperation spec inexpressible in effect expr language; nested-times higher-order composition beyond composer) */
-^^^: -- dup [ [ dup ] swap times [ ^^ ] ] dip times ; /* -effect ^^^: A B == P (pentation A^^^B; PARKED: hyperoperation spec inexpressible in effect expr language; nested-times higher-order composition beyond composer) */
+^^: -- dup [ [ dup ] swap times [ ^ ] ] dip times ; /* @effect ^^: A B == T @by-shape "hyperoperation spec inexpressible; nested-times beyond composer" */
+^^^: -- dup [ [ dup ] swap times [ ^^ ] ] dip times ; /* @effect ^^^: A B == P @by-shape "hyperoperation spec inexpressible; nested-times beyond composer" */

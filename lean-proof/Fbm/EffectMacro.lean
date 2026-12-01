@@ -29,7 +29,7 @@ syntax (name := fbmEffect) "fbm_effect " ident term
   (" requires " term)? (" ensures " term)?
   (" error" <|> " exact" <|> " io" <|> " exit")?
   (" with " bracketedBinder*)?
-  ((" @by-proof " tacticSeq) <|> (" @by-induction " term) <|> (" @by-axiom " str) <|> (" @assume " str))?
+  ((" @by-proof " tacticSeq) <|> (" @by-induction " term) <|> (" @by-axiom " str) <|> (" @assume " str) <|> (" @by-shape " str))?
   " : " fbmStack " == " fbmStack : command
 
 -- 2.1a generic synthesis: straight-line + requires/ensures + IO.
@@ -77,7 +77,7 @@ def FbmEff.getFlag (opt : Syntax) : CommandElabM (Option String) := do
 
 /-- Proof-clause kind + payload (`stx.getArg 7`). The clause group is
     one optional alternative (`@by-proof` / `@by-induction` /
-    `@by-axiom` / `@assume`); the keyword atom sits at the top level
+    `@by-axiom` / `@assume` / `@by-shape`); the keyword atom sits at the top level
     of the alternative with the payload beside it. Only top-level
     children are inspected (tactic bodies contain their own atoms).
     Sorry/admit/axiom safety rides in `emitter.py` (`_check_lean_safe`
@@ -1298,6 +1298,11 @@ def elabFbmEffect : CommandElab := fun stx => do
     FbmEff.elabGeneric stx thmStx progStx (assume? := some just)
   | some ("@assume", just) =>
     FbmEff.elabGeneric stx thmStx progStx (assume? := some just)
+  | some ("@by-shape", just) =>
+    -- Shape-only axiom: same as @by-axiom (no proof, no ensures, no
+    -- flag). The emitter generates a bare declaration with no
+    -- callee hypotheses, so the statement is just the stack shape.
+    FbmEff.elabGeneric stx thmStx progStx (assume? := some just)
   | some (k, _) => throwError m!"fbm_effect: unknown proof clause {k}"
   logInfo m!"fbm_effect {thmName}: done"
 
@@ -1332,6 +1337,7 @@ fbm_effect unit_cons_test [Tok.cons] : .. R A [B] == .. R [A B]
 fbm_effect unit_byproof_test [Tok.dup] @by-proof (fbm_verify) : A == A A
 fbm_effect unit_byind_test [Tok.nop] @by-induction R.length : .. R == .. R
 fbm_effect unit_byaxiom_test [Tok.dup] @by-axiom "unit test assumption" : A == A A
+fbm_effect unit_byshape_test [Tok.dup] @by-shape "unit test shape" : A == A A
 fbm_effect unit_with_test [Tok.dup] with (_h : True) : A == A A
 fbm_effect unit_fun_test [Tok.nop] : .. R [X => F X] == .. R [X => F X]
 

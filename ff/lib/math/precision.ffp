@@ -9,6 +9,6 @@ p/q*S: n->S swap rot * swap / ; /* @effect p/q*S: P Q N == M requires Q != 0 ∧
 
 /* @effect ntrunc: X N == M requires 0 <= N ∧ 10^N != 0 ensures M = X/10^N
    @by-proof have h10 : (10 : Int) ^ N.toNat ≠ 0 := (by induction N.toNat with | zero => decide | succ k ih => rw [Int.pow_succ]; exact Int.mul_ne_zero ih (by decide));
-   fbm_verify [ntruncProg, n__S_effect] */
+   fbm_verify [ntruncProg, n_x2d_x3eS_effect] */
 ntrunc: n->S / ; /* x n ntrunc == ⌊x/10ⁿ⌋₀ */
 nfrac: swap abs swap n->S % ; /* -effect nfrac: X N == M requires 0 <= N ∧ 10^N != 0 ensures M = if X < 0 then (-1*X)%10^N else X%10^N (PARKED: single-? runQ-cond via inlined abs + when-clause refused by generator) */ /* x n nfrac == (x - ⌊x/10ⁿ⌋₀)*10ⁿ */

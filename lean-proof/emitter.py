@@ -324,13 +324,6 @@ PRIMS = {
 
 IO_PRIMS = {"putc", "putn", ".", "exit", "rand", "clock", "getc"}
 
-LEAN_NAMES = {"--": "dec", "++": "inc", "+": "add", "-": "sub",
-              "*": "mul", "/": "div", "%": "mod", "=": "eq",
-              "<": "lt", ">": "gt", "<=": "le", ">=": "ge",
-              "&": "land", "?": "cond", ".": "print",
-              "|": "lor", "~": "lnot", "^": "pow",
-              "<<": "shl", ">>": "shr"}
-
 LEAN_HEADER = "import Fbm.Prover\nimport Fbm.Arith\nimport Fbm.EffectMacro\nopen scoped Fbm"
 
 # Calls returning a Stack (list splice) in @effect outputs.
@@ -338,9 +331,40 @@ KNOWN_LIST_FUNCS = {"intRange", "SpecIter", "SpecHist2", "iterates"}
 
 
 def lean_name(word):
-    if word in LEAN_NAMES:
-        return LEAN_NAMES[word]
-    name = re.sub(r"[^A-Za-z0-9_']", "_", word)
+    # Name for a word's Lean definitions (Prog def, effect lemma, ...).
+    # A primitive (a key of PRIMS, the language's Tok vocabulary) is
+    # named after its Tok, because the macro identifies primitives by
+    # that name (e.g. `cond` for `?`, `print` for `.`). PRIMS is the
+    # language's core vocabulary, which the emitter needs anyway to
+    # generate Prog bodies — reusing it here adds no lib knowledge.
+    # Every other word (a defined lib word) goes through a generic,
+    # injective sanitiser, so no word list is consulted for the lib.
+    if word in PRIMS:
+        return PRIMS[word][len("Tok."):]
+    # Generic, injective sanitisation to a valid Lean identifier:
+    #   * ASCII alphanumerics and ' pass through unchanged
+    #   * _ is doubled (__) so the encoding stays reversible, EXCEPT a
+    #     leading _ is encoded as _x5f: the ff preprocessor mangles any
+    #     token starting with `__` (imported private token, prefix
+    #     `__<path>_<hash>__`), so a sanitised name must never start
+    #     with `__` — otherwise every @by-proof reference to that
+    #     word's effect is rewritten to a module-qualified name that
+    #     does not exist (range/count broke on exactly this).
+    #   * every other character is encoded byte-wise as _xHH per
+    #     UTF-8 byte (so _xHH is always exactly two hex digits)
+    # The encoding is reversible (scan for __ and _xHH, with a leading
+    # _x5f read as _), hence injective: distinct defined words always
+    # produce distinct Lean names.
+    out = []
+    for i, ch in enumerate(word):
+        if ch.isascii() and (ch.isalnum() or ch == "'"):
+            out.append(ch)
+        elif ch == "_":
+            out.append("_x5f" if i == 0 else "__")
+        else:
+            for b in ch.encode("utf-8"):
+                out.append("_x%02x" % b)
+    name = "".join(out)
     if not name or not (name[0].isalpha() or name[0] == "_"):
         name = "w_" + name
     return name
@@ -554,12 +578,14 @@ def _check_lean_safe(body, where):
 
 def _split_proof_clauses(body):
     """Split trailing `@by-proof` / `@by-induction` / `@by-axiom` /
-    `@assume` off an `@effect` body. Returns
-    `(core, by_proof, by_induction, assume)`. At most one clause."""
+    `@assume` / `@by-shape` off an `@effect` body. Returns
+    `(core, by_proof, by_induction, assume, by_shape)`. At most one clause.
+    `@by-shape` is a shape-only axiom: it is NOT folded into `assume`
+    (the emitter generates a bare declaration for it)."""
     marks = [(m.start(), m.end(), m.group(1))
-             for m in re.finditer(r"\s@(by-proof|by-induction|assume|by-axiom)\b", body)]
+             for m in re.finditer(r"\s@(by-proof|by-induction|assume|by-axiom|by-shape)\b", body)]
     if not marks:
-        return body, None, None, None
+        return body, None, None, None, None
     marks.sort()
     core = body[:marks[0][0]].strip()
     clauses = {}
@@ -572,11 +598,12 @@ def _split_proof_clauses(body):
             raise ValueError(f"duplicate @{kind} clause")
         clauses[kind] = text
     if len(clauses) > 1:
-        raise ValueError("at most one of @by-proof / @by-induction / @by-axiom / @assume per @effect")
+        raise ValueError("at most one of @by-proof / @by-induction / @by-axiom / @assume / @by-shape per @effect")
     by_proof = clauses.get("by-proof")
     by_ind = clauses.get("by-induction")
     assume = clauses.get("assume")
     by_axiom = clauses.get("by-axiom")
+    by_shape = clauses.get("by-shape")
     if assume is not None and by_axiom is not None:
         raise ValueError("at most one of @by-axiom / @assume per @effect")
     if by_axiom is not None:
@@ -587,15 +614,19 @@ def _split_proof_clauses(body):
         by_ind = re.sub(r"\s*\n\s*", " ", by_ind)
     if assume is not None:
         assume = re.sub(r"\s*\n\s*", " ", assume)
+    if by_shape is not None:
+        by_shape = re.sub(r"\s*\n\s*", " ", by_shape)
     if by_proof is not None:
         _check_lean_safe(by_proof, "@by-proof clause")
     if by_ind is not None:
         _check_lean_safe(by_ind, "@by-induction clause")
     if assume is not None:
         _check_lean_safe(assume, "@assume / @by-axiom clause")
+    if by_shape is not None:
+        _check_lean_safe(by_shape, "@by-shape clause")
     if not core:
-        raise ValueError("@effect has no effect before @by-proof / @by-induction / @by-axiom / @assume")
-    return core, by_proof, by_ind, assume
+        raise ValueError("@effect has no effect before @by-proof / @by-induction / @by-axiom / @assume / @by-shape")
+    return core, by_proof, by_ind, assume, by_shape
 
 
 def extract_effects(text):
@@ -621,9 +652,55 @@ def extract_effects(text):
     return effects_list, lean_blocks, text2
 
 
+def _char_literal_ints(tok):
+    """A single-quoted ff token ('.' / '\\t' / 'Hello') -> list of int
+    code points, mirroring the compiler (typescript/core/src/strings.ts
+    `unescapeString` + one push per character after unescaping).
+    Returns None when tok is not a complete single-quoted literal."""
+    if len(tok) < 2 or tok[0] != "'" or tok[-1] != "'":
+        return None
+    inner = tok[1:-1]
+    if not inner:
+        return None
+    out = []
+    i = 0
+    while i < len(inner):
+        c = inner[i]
+        if c == "\\" and i + 1 < len(inner):
+            nxt = inner[i + 1]
+            esc = {"0": 0, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12,
+                   "r": 13, "'": 39, '"': 34, "s": 32, "\\": 92}
+            if nxt in esc:
+                out.append(esc[nxt])
+                i += 2
+                continue
+            if nxt == "u" and i + 6 <= len(inner):
+                try:
+                    out.append(int(inner[i + 2:i + 6], 16))
+                    i += 6
+                    continue
+                except ValueError:
+                    pass
+            if nxt == "U" and i + 10 <= len(inner):
+                try:
+                    out.append(int(inner[i + 2:i + 10], 16))
+                    i += 10
+                    continue
+                except ValueError:
+                    pass
+            out.append(ord(nxt))
+            i += 2
+            continue
+        out.append(ord(c))
+        i += 1
+    return out
+
+
 def parse_definitions(text):
     """Parse `name: body ;` definitions. Returns {name: [tokens]}
-    where integers are int and everything else is a str."""
+    where integers are int and everything else is a str. Single-quoted
+    char/string literals decode to their integer code points (one int
+    per character, as the compiler pushes them)."""
     defs = {}
     for m in re.finditer(r"([^\s:;]+)\s*:\s*([^;]*);", text):
         name, body = m.group(1), m.group(2)
@@ -632,7 +709,11 @@ def parse_definitions(text):
             if re.fullmatch(r"-?\d+", tok):
                 toks.append(int(tok))
             else:
-                toks.append(tok)
+                ints = _char_literal_ints(tok)
+                if ints is not None:
+                    toks.extend(ints)
+                else:
+                    toks.append(tok)
         defs[name] = toks
     return defs
 
@@ -1143,7 +1224,7 @@ class Slot:
 class Effect:
     def __init__(self, gen, name, idx, n_effects, in_elems, out_elems,
                  cond, where_text, else_error, by_proof, by_ind, by_assume,
-                 effect_body, src_line, out_lines, problems):
+                 effect_body, src_line, out_lines, problems, by_shape=None):
         self.gen = gen
         self.name = name
         self.ln = lean_name(name)
@@ -1158,6 +1239,7 @@ class Effect:
         self.by_proof = by_proof
         self.by_induction = by_ind
         self.by_assume = by_assume
+        self.by_shape = by_shape
         self.effect_body = effect_body
         self.src_line = src_line
         self.out_lines = out_lines
@@ -1184,6 +1266,13 @@ class Effect:
         except ValueError as ex:
             return self.problem(str(ex))
         self.prog, self.lits, self.raw_lits = prog, lits, raw_lits
+        if self.by_shape is not None:
+            # Shape-only axiom: only the Prog is needed. Skip the
+            # head/IO/literal-body computation and the slot processing
+            # (no body processing, no callee hypotheses, no requires).
+            # The Prog must still typecheck (compute_prog already
+            # built it); if it failed, the word is a problem above.
+            return True
         flat = [t for t in prog if isinstance(t, str)]
         self.head = ("SpecExact" if any(
             t in ("clr", "depth", ".", "getc", "rand", "clock", "exit")
@@ -1203,9 +1292,13 @@ class Effect:
             and not any(t in ("clr", ".", "getc", "rand", "clock",
                               "exit", "putc", "putn", "?", "eval", "cons")
                         for t in flat))
-        # IO inside a defined word is refused (the trace is not computed).
+        # IO inside a defined word is refused (the trace is not computed)
+        # -- but only for words that are actually proved. An assumed
+        # word (@by-axiom / @assume) emits an axiom, so no trace is
+        # ever computed for it; the IO rule would only block the
+        # shape the callers need.
         io_used = [t for t in prog if isinstance(t, str) and t in IO_PRIMS]
-        if io_used and self.name not in IO_PRIMS:
+        if io_used and self.name not in IO_PRIMS and self.by_assume is None:
             return self.problem(
                 f"IO word {io_used[0]!r} cannot be used inside a defined "
                 f"word yet (only a bare @effect on the IO primitive itself)")
@@ -1524,9 +1617,65 @@ class Effect:
     def emit(self):
         """Write the doc comment and the `fbm_effect` declaration.
         Returns True when a declaration was emitted."""
+        if self.by_shape is not None:
+            return self._emit_shape()
         if self.name in ("eval", "cons", "?"):
             return self._emit_quot()
         return self._emit_general()
+
+    def _emit_shape(self):
+        """Bare `fbm_effect` for a @by-shape word: a shape-only axiom.
+        Emits the Prog (with a minimal `with` clause binding only the
+        Prog's own args) and the stack shape, with every quotation
+        rendered as an opaque variable (so the macro sees no slots and
+        takes the straight-line path). No requires, no ensures, and no
+        callee/`hself` hypotheses -- the statement is just the shape."""
+        name = self.name
+        prog = self._prog_app()
+        suffix = self.suffix
+        # Minimal `with` clause: only the Prog's own args (self/lit
+        # vars), already rendered as `(name : Int)` binders.
+        with_items = self.gen.prog_lit_params.get(name, "").strip()
+        # Render the shape: rests as `.. R`, quotations as opaque
+        # variables (the same quotation text reuses the same variable,
+        # preserving a pass-through), anything else via translate_expr.
+        used = set(_effect_vars(self.in_elems + self.out_elems))
+        opaque = {}
+        counter = [0]
+
+        def render(e):
+            if e.startswith(".."):
+                return f".. {e[2:]}"
+            if e.startswith("[") and e.endswith("]"):
+                if e not in opaque:
+                    while True:
+                        v = f"Qshape{counter[0]}"
+                        counter[0] += 1
+                        if v not in used:
+                            break
+                    opaque[e] = v
+                    used.add(v)
+                return opaque[e]
+            if e in ("...", "∅"):
+                return e
+            return translate_expr(e)
+
+        try:
+            ins = " ".join(render(e) for e in self.in_elems)
+            outs = " ".join(render(e) for e in self.out_elems)
+        except (ExprError, ValueError) as ex:
+            return self.problem(str(ex))
+        just = self.by_shape.replace("\\", "\\\\").replace('"', '\\"')
+        parts = [f"fbm_effect {self.ln}_effect{suffix}", prog]
+        if with_items:
+            parts.append("with " + with_items)
+        parts.append(f'@by-shape "{just}"')
+        self.out_lines.append(f"-- ASSUMED: {self.by_shape}")
+        self.out_lines.append(f"/- {name}: @effect {self.effect_body} -/")
+        self.out_lines.append(" ".join(parts)
+                               + " : " + ins
+                               + " == " + outs)
+        return True
 
     def _emit_quot(self):
         """`fbm_effect` for a quotation primitive: `eval`, `cons`, `?`.
@@ -2026,7 +2175,7 @@ def main():
                 raise ValueError(f"@effect has no inputs and no word: {e!r}")
             word = left[-1]
         try:
-            core_body, by_proof, by_ind, by_assume = _split_proof_clauses(body)
+            core_body, by_proof, by_ind, by_assume, by_shape = _split_proof_clauses(body)
         except ValueError as ex:
             problems.append(f"{word} (line {src_line}): {ex}")
             out_lines.append(
@@ -2043,8 +2192,8 @@ def main():
             continue
         in_elems, out_elems, cond, where_text, else_error = parsed
         if else_error and (by_proof is not None or by_ind is not None
-                           or by_assume is not None):
-            msg = "@by-proof / @by-induction / @assume cannot be combined with `else ERROR`"
+                           or by_assume is not None or by_shape is not None):
+            msg = "@by-proof / @by-induction / @assume / @by-shape cannot be combined with `else ERROR`"
             problems.append(f"{word} (line {src_line}): {msg}")
             out_lines.append(
                 f"-- {lean_name(word)}: no theorem emitted (src {src_path}:{src_line}): {msg}")
@@ -2052,16 +2201,16 @@ def main():
             continue
         effects.setdefault(word, []).append(
             (in_elems, out_elems, cond, where_text, else_error,
-             by_proof, by_ind, by_assume))
+             by_proof, by_ind, by_assume, by_shape))
         effect_text.setdefault(word, []).append(core_body)
         effect_line.setdefault(word, []).append(src_line)
         effect_full.setdefault(word, []).append(re.sub(r"\s*\n\s*", " ", e))
 
     for name in list(effects):
-        has_assume = any(t[7] is not None for t in effects[name])
-        has_proven = any(t[7] is None for t in effects[name])
+        has_assume = any(t[7] is not None or t[8] is not None for t in effects[name])
+        has_proven = any(t[7] is None and t[8] is None for t in effects[name])
         if has_assume and has_proven and len(effects[name]) > 1:
-            msg = f"{name}: cannot mix @assume and proven clauses on one word"
+            msg = f"{name}: cannot mix @assume / @by-shape and proven clauses on one word"
             problems.append(msg)
             out_lines.append(f"-- {lean_name(name)}: no theorem emitted: {msg}")
             out_lines.append("")
@@ -2071,39 +2220,40 @@ def main():
     for name in effects:
         expanded = []
         for idx, (in_elems, out_elems, cond, where_text, else_error,
-                  by_proof, by_ind, by_assume) in enumerate(effects[name]):
+                  by_proof, by_ind, by_assume, by_shape) in enumerate(effects[name]):
             body = effect_text[name][idx]
             src_line = effect_line[name][idx]
             full = effect_full[name][idx]
             if else_error:
                 expanded.append((in_elems, out_elems, cond, where_text,
-                                 body, src_line, full, by_proof, by_ind, by_assume))
+                                 body, src_line, full, by_proof, by_ind, by_assume, by_shape))
                 try:
                     neg = negate_cond(cond)
                 except ExprError:
                     neg = f"¬ ({cond})"
                 expanded.append((in_elems, ["ERROR"], neg, None,
                                  body + " [else ERROR]", src_line,
-                                 full + " [else ERROR]", None, None, None))
+                                 full + " [else ERROR]", None, None, None, None))
             else:
                 expanded.append((in_elems, out_elems, cond, where_text,
-                                 body, src_line, full, by_proof, by_ind, by_assume))
+                                 body, src_line, full, by_proof, by_ind, by_assume, by_shape))
         for idx, (in_elems, out_elems, cond, where_text, body, src_line,
-                  full, by_proof, by_ind, by_assume) in enumerate(expanded):
+                  full, by_proof, by_ind, by_assume, by_shape) in enumerate(expanded):
             entries.append((name, idx, len(expanded), in_elems, out_elems,
                             cond, where_text, body, src_line, full,
-                            by_proof, by_ind, by_assume))
+                            by_proof, by_ind, by_assume, by_shape))
 
     emitted = 0
     prog_emitted = set()
     ctxs = []
     for (name, idx, n_effects, in_elems, out_elems, cond, where_text,
-         effect_body, src_line, _full, by_proof, by_ind, by_assume) in entries:
+         effect_body, src_line, _full, by_proof, by_ind, by_assume, by_shape) in entries:
         ctx = Effect(gen, name, idx, n_effects, in_elems, out_elems, cond,
                      where_text, else_error=False, by_proof=by_proof,
                      by_ind=by_ind, by_assume=by_assume,
                      effect_body=effect_body, src_line=src_line,
-                     out_lines=out_lines, problems=problems)
+                     out_lines=out_lines, problems=problems,
+                     by_shape=by_shape)
         if not ctx.prepare():
             continue
         ctxs.append(ctx)
@@ -2137,6 +2287,10 @@ def main():
 
     for _ctx in ctxs:
         visit(_ctx.name)
+    # Reachable set: words the annotated theorems actually need.
+    # Problems are only reported for these; a failure to compute a
+    # Prog for any other word is silent (it simply gets no def).
+    reachable = set(order)
     if ctxs:
         for w in order:
             if w in gen.failed or w in gen.progs:
@@ -2145,6 +2299,24 @@ def main():
                 ctxs[0].gen.compute_prog(w)
             except ValueError as ex:
                 problems.append(f"{w}: {ex}")
+    # Emit Prog defs for every defined word, not just those reachable
+    # from an annotated word. An assumed-effect theorem may reference
+    # a callee's Prog (e.g. a recursive -effect callee) that the
+    # reachability walk misses -- it only follows direct tokens and
+    # single-word quotations, not multi-token quotations. `visit`
+    # keeps dependency order (callee before caller) across the whole
+    # set. Failures outside the reachable set are silent: such a word
+    # simply gets no Prog def, as before.
+    for w in defs:
+        visit(w)
+    if ctxs:
+        for w in order:
+            if w in gen.progs or w in gen.failed:
+                continue
+            try:
+                gen.compute_prog(w)
+            except ValueError:
+                gen.failed.add(w)
     for w in order:
         if w not in gen.progs or w in prog_emitted:
             continue

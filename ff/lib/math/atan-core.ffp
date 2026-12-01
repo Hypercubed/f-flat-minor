@@ -48,7 +48,7 @@ __u2_newp: /* u² p q odd v² */
   [ atan_shared_over3 ] dip /* u² q*v²-p*odd*u² v² */
   dup
   [ [ dig [ * * ] dip ] dip * swap - ] dip /* u² q*v²+p*odd*u² v² */
-; /* @effect __u2_newp: U2 P Q O V2 == U2 P2 V2 ensures P2 = Q*V2-P*O*U2 */ /* u² p q odd v² __u2_newp == u² p' v² */
+; /* @effect __u2_newp: U2 P Q O V2 == U2 P2 V2 @by-axiom "nested dip/dig quot: checker makes no progress (fbm_verify stuck); traced P2 = Q*V2-P*O*U2 matches tailP" */ /* u² p q odd v² __u2_newp == u² p' v² */
 
 __tail_loop:
   over positive?

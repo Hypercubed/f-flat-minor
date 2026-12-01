@@ -64,7 +64,7 @@ isqrtrem: dup isqrt tuck 2 ^ - ;
 /* n x -- ⌊10ⁿ*sqrt(x)⌋₀ | errors on negative x (division by zero) */
 /* @effect nsqrt: N X == M requires 0 <= X ∧ 0 <= N ensures M = ⌊sqrt(X*10^(2*N))⌋₀
    @by-proof have harg : (0:Int) ≤ X * 10 ^ (N*2).toNat := Int.mul_nonneg hw.1 (Int.pow_nonneg (by decide));
-   fbm_verify [nsqrtProg, n__S2_effect, n__S_effect, isqrt_effect, __next_effect] */
+   fbm_verify [nsqrtProg, n_x2d_x3eS2_effect, n_x2d_x3eS_effect, isqrt_effect, __next_effect] */
 nsqrt:
   dup 0 < [ 1 0 / ] ? /* error: negative input */
   swap n->S2 * isqrt
