@@ -43,8 +43,8 @@ tuck: swap over ; .inline /* @effect tuck: A B == B A B */
 
 sip: over slip ; .inline /* @effect sip: ..R A [..R A -- ..S] == ..S A */
 sipd: [sip] dip ; .inline /* @effect sipd: ..R A [..R A -- ..S] C == ..S A C */
-bi: sipd dig slip swap ; .inline /* @effect bi: ..R A [..R A --..S] [..R A --..T] ==..S ..T */ /* NOTE: should be ..R A [..R A -- ..R C] [..R A -- ..R D] == ..R C D once the emitter accepts ..R C as a quot output; loose ..S/..T form until then */
-bi2: [ [dup2] dip eval bury ] dip eval ; .inline /* @effect bi2: ..R A B [..R A B --..S] [..R A B --..T] ==..S ..T */ /* NOTE: should be ..R A B [..R A B -- ..R C] [..R A B -- ..R D] == ..R C D once the emitter accepts ..R C as a quot output; loose ..S/..T form until then */
+bi: sipd dig slip swap ; .inline /* @effect bi: ..R A [..R A -- ..R C] [..R A -- ..R D] == ..R C D */
+bi2: [ [dup2] dip eval bury ] dip eval ; .inline /* @effect bi2: ..R A B [..R A B -- ..R C] [..R A B -- ..R D] == ..R C D */
 
 /* inquisitive */
 zero?: 0 = ; /* @effect zero?: N == N=0 */
