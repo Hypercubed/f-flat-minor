@@ -3,11 +3,11 @@
 
 Parses `@effect` annotations + definitions from flat ff text and emits
 Lean `fbm_effect` declarations plus compositional `Prog` definitions --
-the same CLI and output contract as generate.py (file arg / --stdin,
+the same CLI and output contract as the old generator (file arg / --stdin,
 Lean on stdout, `N theorem(s) emitted, M problem(s)` on stderr) so
 check.py can drive it unchanged.
 
-The difference from generate.py is the division of labour. This file
+The difference from the old generator is the division of labour. This file
 only parses and translates: it never simulates a program, never routes
 by word name, shape, or flag, and never searches for a proof. Every
 quotation slot becomes a GENERIC body hypothesis -- `forall` over the
@@ -1267,14 +1267,6 @@ class Effect:
             and not any(t in ("clr", ".", "getc", "rand", "clock",
                               "exit", "putc", "putn", "?", "eval", "cons")
                         for t in flat))
-        # (vii) A tdiv-countdown `@by-induction` (`N / 10`) stays on
-        # the Python path -- the macro parks it (ilog). List
-        # (`R.length`), Nat (`N - 1`) and shr (`N >> 1`) patterns
-        # migrate.
-        if self.by_induction is not None and "/" in self.by_induction:
-            return self.problem(
-                "tdiv countdown induction stays on the Python path "
-                "(ilog parked)")
         # IO inside a defined word is refused (the trace is not computed).
         io_used = [t for t in prog if isinstance(t, str) and t in IO_PRIMS]
         if io_used and self.name not in IO_PRIMS:
@@ -1646,7 +1638,7 @@ class Effect:
             if self.cond_lean is None:
                 return self.problem("? needs a `requires` condition on the flag")
             # The output rest is the STATEMENT's output rest (mirror
-            # generate.py `_prepare_quot_cond`): in the discard case
+            # the old generator's `_prepare_quot_cond`): in the discard case
             # the quotation never runs, so the stack is the input
             # rest -- the slot's output rest is not the statement
             # output. (The old code used the slot rest for both
@@ -1990,11 +1982,11 @@ class Effect:
             # select `SpecExact` exactly as `_emit_spec_exact` does.
             parts.append("exact")
         elif self.name in ("clr", "depth", "."):
-            # Mirror generate.py `_FBM_EFFECT_EXACT_PRIMS`: `.`
+            # Mirror the old generator's `_FBM_EFFECT_EXACT_PRIMS`: `.`
             # (print) is exact, not io.
             parts.append("exact")
         elif self.name in ("rand", "clock", "getc"):
-            # Mirror generate.py `_FBM_EFFECT_IO_PRIMS`: the macro
+            # Mirror the old generator's `_FBM_EFFECT_IO_PRIMS`: the macro
             # rejects `io` on any other program ("io flag needs a
             # getc/clock/rand program"), so putc/putn carry no flag.
             parts.append("io")
@@ -2190,7 +2182,7 @@ class Effect:
         return True
 
 # ---------------------------------------------------------------------------
-# Driver: same CLI and output contract as generate.py. `else ERROR`
+# Driver: same CLI and output contract as the old generator. `else ERROR`
 # expands into two entries (success + error with the negated condition);
 # @lean blocks paste verbatim after the header; Prog defs emit up front
 # in dependency order; declarations follow in file order.

@@ -5,7 +5,7 @@
    `@effect` proofs need,    plus the opaque spec-side helper shared across files (`Fbm.gcd`). It imports only `Fbm.Interp` (for `shl`
    etc.) and core Lean -- NEVER `Fbm.Prover`, never Mathlib.
    Generated files carry `import Fbm.Arith` (see `LEAN_HEADER` in
-   `generate.py`). When Mathlib arrives, that import line switches
+   `emitter.py`). When Mathlib arrives, that import line switches
    to the Mathlib import, `ring` replaces these lemmas, and this
    file is deleted.
 
@@ -34,7 +34,7 @@
 import Fbm.Interp
 
 /- `Fbm`-scoped spec helper(s). The namespace exists so generated
-   files can `open scoped Fbm` (see `LEAN_HEADER` in `generate.py`);
+   files can `open scoped Fbm` (see `LEAN_HEADER` in `emitter.py`);
    the `⌊e⌋₀` truncation notation itself lives with its `Fbm.floor`
    target in `sqrt.ffp`'s `@lean` block, where it resolves at
    definition site. Bare `⌊e⌋` (floor toward -inf) is reserved. -/

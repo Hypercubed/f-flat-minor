@@ -35,7 +35,7 @@ syntax (name := fbmEffect) "fbm_effect " ident term
 -- 2.1a generic synthesis: straight-line + requires/ensures + IO.
 -- Statement assembly (binders, pre/post lambdas, Spec-family dispatch,
 -- trace selection) moves from Python string interpolation into Lean;
--- `generate.py` keeps F♭m parsing + expression translation and emits
+-- `emitter.py` keeps F♭m parsing + expression translation and emits
 -- concise `fbm_effect` declarations. Proof is always bare `fbm_verify`
 -- (no dep list: the tactic resolves callees itself via whnf + auto-apply).
 
@@ -80,7 +80,7 @@ def FbmEff.getFlag (opt : Syntax) : CommandElabM (Option String) := do
     `@by-axiom` / `@assume`); the keyword atom sits at the top level
     of the alternative with the payload beside it. Only top-level
     children are inspected (tactic bodies contain their own atoms).
-    Sorry/admit/axiom safety rides in `generate.py` (`_check_lean_safe`
+    Sorry/admit/axiom safety rides in `emitter.py` (`_check_lean_safe`
     rejects them at parse, before emission). -/
 def FbmEff.getClause (stx : Syntax) : CommandElabM (Option (String × Syntax)) := do
   let cl := stx.getArg 7

@@ -1169,3 +1169,51 @@ critical path; the `@by-axiom` justification names the revisit
 if the proof is wanted back. The `__closer` discrepancy from
 §24 is still open (JAIC's run showed test 109 red; committed
 state has it green) — untouched by the punt.
+
+## 26. Task 3 DONE — old routing deleted (2026-11-30)
+
+User approved proceed 2026-11-30 18:17 MST. Executed 18:17–
+18:22 MST, ~8 min wall-clock (vs the 2–4 active-hour
+estimate). Wholesale delete, not slim: `generate.py` (9,193
+lines) is gone in full. Zero callers remained after the
+default switch, so §3.1's list (per-word gates,
+`_fbm_effect_*` lib-word flags, `_prepare_*` machinery,
+`_sim_runq*` simulators, per-word macro tails, L7847 catch-all)
+and §3.2's residual emitters (`_emit_spec_normal/_cond/
+_recursive`, `_emit_induction_skeleton`,
+`_fbm_effect_migratable`) all go with the file — 3.2's
+condition (last users migrated) is met by the default switch
+itself. Measured (§3.3): file net −9,193 lines from the tree
+(the earlier −6,783 was generate.py minus emitter.py against
+the single-emitter baseline). Proof logic moved to Lean: the
+Python proof emitters (Spec builders, induction skeleton,
+simulators) are gone; proof is now the Lean macro +
+`fbm_verify` only.
+
+What changed: `git rm lean-proof/generate.py`; `check.py`
+(`GENERATOR` default → `emitter.py`, docstring, `--generator`
+help — the flag itself is kept, `pins.py` passes it
+explicitly); `chompfile.toml` (`check` + `test:lean` deps →
+`emitter.py`); `emitter.py` (tdiv park rule removed — dead
+after the §25 punt; the macro still throws cleanly at
+`EffectMacro.lean:1281-1282` for tdiv shapes); `README.md`
+(Files: `generate.py` bullet deleted, emitter bullet rewritten
+as the only generator, usage + Run-it lines);
+`HELP.md` (retitled to `emitter.py` + Task 3 note + 5 passage
+fixes); comment references → `emitter.py` in
+`Fbm/Arith.lean`, `Fbm/EffectMacro.lean`,
+`ff/lib/math/sqrt.ffp`, `lean-proof/.gitignore`. Left alone:
+`PLAN.md` (historical design doc), the shell
+doc-comment-passthrough proposal (another change's doc), the
+`.agents` session bundle (history), `migration/` + this file
+(audit trail).
+
+Verification after the cut (fresh prelude, default generator):
+emitter 107 theorems, 0 problems; prelude 128/128 rc=0;
+TAP byte-identical to the punt verification
+(`/tmp/punt-real-new.tap`); primitives 34/34 rc=0; pins
+`PINS OK`. `chomp` itself is not runnable on this VM
+(mise/chomp not installed) — the direct `check.py` runs
+replicate the chomp tasks. §3.1 criterion was met before the
+cut and re-verified after. tasks.md boxes left unchecked per
+the standing rule (user has not directed marking).

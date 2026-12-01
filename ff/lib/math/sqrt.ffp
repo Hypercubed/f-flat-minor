@@ -42,7 +42,7 @@ namespace Fbm
     toward -inf, which core Lean cannot represent — so bare `⌊...⌋`
     is reserved). `scoped` so a future Mathlib import can't
     collide; generated files enable it via `open scoped Fbm` (see
-    `LEAN_HEADER` in `generate.py`). Closed-bracket form, so no
+    `LEAN_HEADER` in `emitter.py`). Closed-bracket form, so no
     precedence interaction with the generated expression grammar.
     (Lean 4.36.0 `scoped notation` form: bare `e` binder, `=>`
     target resolved at definition site.) -/

@@ -1,4 +1,8 @@
-# generate.py — help
+# emitter.py — help
+
+Task 3 (2026-11-30) deleted `generate.py`; this manual now
+describes `emitter.py`, the only generator. Historical notes
+that name the old generator describe deleted code.
 
 This is the generator manual (the module docstring, moved here).
 For the user-facing guide, see README.md. For the design and
@@ -6,8 +10,8 @@ phases, see PLAN.md.
 
 Generate Lean proofs from an .ff file with @effect comments.
 
-Usage:  python3 generate.py in.ff [out.lean]
-        python3 generate.py in.ff | lean --stdin
+Usage:  python3 emitter.py in.ff [out.lean]
+        python3 emitter.py in.ff | lean --stdin
 
 If out.lean is omitted (or `-`), the Lean goes to stdout, so it
 can be piped straight to the `lean` CLI or saved independently.
@@ -166,7 +170,7 @@ Scope (prototype, deliberately small):
     bridge, and every generated file carries `open scoped Fbm`).
     `fact(N)` / `min(a,b)` keep emitting generic application.
     Arity is argument count vs the target's binder count
-    (`_FBM_SPECS` in generate.py); a mismatch is a clean
+    (`_FBM_SPECS` in emitter.py); a mismatch is a clean
     problem. Legacy spellings are clean problems naming the
     canonical form:
 
@@ -478,8 +482,8 @@ piece (`simp_all` derives `N < 10`, hence the flag, from
 `openspec/changes/tdiv-countdown/design.md`. A truly dep-free base
 arm needs a one-shot / fixed-program discipline in
 `tryAutoCallee`, a `Fbm/Prover.lean` restructuring.
-The by-2 arm (`generate.py`, before the generic countdown
-fallback) has motive `∀ (m) (<measure> <accumulators>...) (qq),
+The by-2 arm (deleted Python skeleton; the macro's `isShr`
+branch is the live equivalent) has motive `∀ (m) (<measure> <accumulators>...) (qq),
 <measure>.toNat = m → Spec ...` — measure FIRST, NO nonneg
 premise (a by-2 step goes negative: `ODD = 1` recurses at
 `-1`), and `ih_call := ih ((M - 2).toNat) h_lt (M - 2)`
@@ -583,7 +587,7 @@ or they go with the Python path under thin-generator. If an
 equation or keep the word on the Python path.
 
 `fbm_effect` syntax (lean-effect-macro 2.3): one declaration per
-`@effect`, emitted by `generate.py`, proved by bare `fbm_verify`
+`@effect`, emitted by `emitter.py`, proved by bare `fbm_verify`
 (no dep list -- the tactic resolves callees itself; since
 thin-generator 1.2 this holds for the Python-path emitters too,
 whose `fbm_verify` lists carry the word's own `<word>Prog` only,
@@ -662,7 +666,7 @@ in file order (same `sorry`/`admit`/`axiom` rejection).
 
 ## Checking: check.py (v21)
 
-`generate.py` is a pure translator — it never runs Lean. `check.py`
+`emitter.py` is a pure translator — it never runs Lean. `check.py`
 is the driver that does: it runs the generator, passes the output
 to `lean --json`, and reports each failure against the `.ff`
 statement it came from:
@@ -699,7 +703,7 @@ go|deno|bun|node — every file, `.ff` and `.ffp` alike, since the
 preprocessor walks directive-free files as a no-op), the pipe
 carries the flat text, and check.py verifies (`... | python3
 check.py --stdin`, which reads the program from stdin and forwards
-it via `generate.py --stdin`; provenance comments use the
+it via `emitter.py --stdin`; provenance comments use the
 `<stdin>` marker). TAP names the effect text from the `/-- word:
 @effect ... -/` doc comments and nothing names a file. check.py
 has NO `--pp` flag and spawns no preprocessor — an old check.py

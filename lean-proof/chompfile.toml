@@ -68,7 +68,7 @@ args = ['FILE']
 deps = [
   ':build',
   './check.py',
-  './generate.py',
+  './emitter.py',
   '../shell/ff-preprocess.sh',
   '../shell/_ff-common.sh',
 ]
@@ -119,7 +119,7 @@ deps = [
   ':prelude',
   ':pins',
   './check.py',
-  './generate.py',
+  './emitter.py',
   '../ff/__tests__/primitives.test.ffp',
 ]
 serial = true

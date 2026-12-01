@@ -8,10 +8,9 @@ Two input modes: a real file on disk (read directly -- the flat
 prelude cache and standalone files like the primitives test), or
 the already-flattened program on stdin (the shell helper inlines
 all definitions; the chomp layer runs it, never this file).
-check.py pipes the text via `generate.py` (file arg or `--stdin`
+check.py pipes the text via `emitter.py` (file arg or `--stdin`
 to match) and uses `<stdin>` as the provenance marker for piped
-input. Pass `--generator emitter.py` to check the new emitter
-path instead; the default stays `generate.py`.
+input. Pass `--generator <script>` to use a different generator.
 
 Runs the generator on the file, passes the generated Lean to
 `lake env lean --json`, and reports each result as a TAP version
@@ -40,7 +39,7 @@ anything fails) so the reported statement can be opened at the
 failing theorem.
 
 This file is the checker; the generator stays a pure translator
-(no Lean invocation, no JSON parsing in generate.py).
+(no Lean invocation, no JSON parsing in emitter.py).
 """
 
 import argparse
@@ -53,7 +52,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-GENERATOR = HERE / "generate.py"
+GENERATOR = HERE / "emitter.py"
 
 THEOREM_RE = re.compile(r"^(?:theorem|axiom|fbm_effect) (\S+)")
 DOC_RE = re.compile(r"^/--? (.*) -/$")
@@ -92,7 +91,7 @@ def resolve_lake(explicit):
 
 
 def run_generator(src_path, generator=GENERATOR):
-    """Run the generator (generate.py by default, or --generator)
+    """Run the generator (emitter.py by default, or --generator)
     on src_path. Returns (lean_text, stderr, returncode)."""
     proc = subprocess.run(
         [sys.executable, str(generator), str(src_path)],
@@ -252,8 +251,7 @@ def main():
     parser.add_argument("--lake", default=None,
                         help="Lake binary (default: lake on PATH, else ~/.elan/bin/lake)")
     parser.add_argument("--generator", default=None,
-                        help="generator script (default: generate.py; "
-                             "pass emitter.py to check the new path)")
+                        help="generator script (default: emitter.py)")
     args = parser.parse_args()
 
     generator = HERE / args.generator if args.generator else GENERATOR
