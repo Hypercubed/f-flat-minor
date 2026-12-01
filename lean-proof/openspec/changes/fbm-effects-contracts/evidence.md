@@ -1217,3 +1217,15 @@ TAP byte-identical to the punt verification
 replicate the chomp tasks. §3.1 criterion was met before the
 cut and re-verified after. tasks.md boxes left unchecked per
 the standing rule (user has not directed marking).
+
+## 27. Boxes marked done (2026-11-30)
+
+User directed marking 2026-11-30 ~18:24 MST. All tasks.md
+boxes checked except 0.2: the W1–W4 reports live on the
+user's PC (`/home/jmh/.hermes/...`) and are unreachable from
+this VM, so the re-verification could not be run here — left
+unchecked with a dated note in tasks.md. Everything else was
+verified in the course of the work (Task 1: emitter + patch
+port + gate GREEN; Task 2: waves 1+2 GREEN, parsed-equal TAP;
+Task 3: wholesale delete verified green; Task 4: pins + docs
++ validate clean). The §3 HOLD note is annotated LIFTED.
