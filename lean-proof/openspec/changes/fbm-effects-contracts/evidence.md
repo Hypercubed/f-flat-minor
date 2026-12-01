@@ -1229,3 +1229,16 @@ verified in the course of the work (Task 1: emitter + patch
 port + gate GREEN; Task 2: waves 1+2 GREEN, parsed-equal TAP;
 Task 3: wholesale delete verified green; Task 4: pins + docs
 + validate clean). The §3 HOLD note is annotated LIFTED.
+
+## 28. 0.2 closed as moot (2026-11-30)
+
+User direction 2026-11-30 ~18:28 MST. The 0.2 gate (re-verify
+W1–W4 reports + macro-probe outputs on disk) guarded building
+on missing probe evidence; the build is done and the migration
+TAPs are the regression data now, so the gate is moot.
+Correction recorded here and in tasks.md: the W1–W4 reports
+ARE in the repo (`probes/W{1..4}-REPORT.md`) — the earlier
+"unreachable from this VM" note was wrong about the reports;
+only the raw macro-probe `.out` outputs were never
+regenerated, and nobody is re-running them. All 15 tasks.md
+boxes are now checked; the change is closed.
