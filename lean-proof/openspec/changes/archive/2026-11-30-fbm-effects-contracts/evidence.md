@@ -1242,3 +1242,23 @@ ARE in the repo (`probes/W{1..4}-REPORT.md`) — the earlier
 only the raw macro-probe `.out` outputs were never
 regenerated, and nobody is re-running them. All 15 tasks.md
 boxes are now checked; the change is closed.
+
+## 29. Archived (2026-11-30)
+
+User direction 2026-11-30 ~18:31 MST. Archived via
+`openspec archive fbm-effects-contracts` (CLI 2.2.0): the
+change now lives at
+`lean-proof/openspec/changes/archive/2026-11-30-fbm-effects-contracts/`,
+and its 5 spec requirements were merged into
+`openspec/specs/lean-effect-prover/spec.md` (+39 lines).
+One pre-archive correction: the spec delta's "new file
+alongside `generate.py`" now reads "the only generator —
+`generate.py` was deleted in Task 3".
+Exploration code stripped from the archived folder per the
+same direction: `probes/`, `spikes/`, and `migration/` were
+removed from the tree. They remain recoverable from git
+history at commit 90e742e (the last commit before the
+archive); §20's migration-TAP citations and §19's probe
+references point at that commit now, not at live files.
+Kept in the archive: proposal, design, tasks, evidence,
+covers-core, the JAIC handoff doc, and the specs delta.

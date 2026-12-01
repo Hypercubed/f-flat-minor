@@ -1,5 +1,0 @@
-./build/prelude.flat.ff .............. ok
-../ff/__tests__/primitives.test.ffp .. ok
-All tests successful.
-Files=2, Tests=162, 176 wallclock secs ( 0.04 usr  0.02 sys + 112.28 cusr  9.67 csys = 122.01 CPU)
-Result: PASS

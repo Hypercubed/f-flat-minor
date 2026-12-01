@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Flag-free emission from effect plus definition
-The system SHALL provide a minimal emitter (new file alongside `generate.py`) that takes an `@effect` plus word definitions and emits a `Prog` def plus one `fbm_effect` declaration — with no flags, no routing, no shape predicates, no proof search. It SHALL special-case primitives only (fixed `Tok` semantics from `Interp.lean`); it SHALL NOT special-case any lib defined word by name, shape, or family.
+The system SHALL provide a minimal emitter (the only generator — `generate.py` was deleted in Task 3) that takes an `@effect` plus word definitions and emits a `Prog` def plus one `fbm_effect` declaration — with no flags, no routing, no shape predicates, no proof search. It SHALL special-case primitives only (fixed `Tok` semantics from `Interp.lean`); it SHALL NOT special-case any lib defined word by name, shape, or family.
 
 #### Scenario: Fresh word with known shape emits without any gate edit
 - **WHEN** a word `mychoose` with body `rot [ swap ] ? drop` and effect `F A B == X ensures X = if F != 0 then A else B` is added
