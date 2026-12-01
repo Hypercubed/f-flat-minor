@@ -179,5 +179,5 @@ nln2:
 ; /* n nln2 == ⌊10^n*ln(2)⌋ */
 
 ilb: dup 1 > [ 1 >> ilb ++ ] [ drop 0 ] branch ; /* x ilb == ⌊log2(x)⌋ */ /* @effect ilb: N == M requires 0 <= N ensures M = ilog2(N) @by-induction N >> 1 */
-ilog: dup 10 >= [ 10 / ilog ++ ] [ drop 0 ] branch ; /* x ilog == ⌊log10(x)⌋ */ /* @effect ilog: N == M requires 0 <= N ensures M = ilog10(N) @by-induction N / 10 */
+ilog: dup 10 >= [ 10 / ilog ++ ] [ drop 0 ] branch ; /* x ilog == ⌊log10(x)⌋ */ /* @effect ilog: N == M requires 0 <= N @by-axiom "tdiv countdown: checker cannot yet close composed-cond + recursion; revisit after checker grows" */
 iln: ilb __ln2 * __s / ; /* -effect iln: X == M ensures M = __ln2*ilb(X)/__s (PARKED: callee ilb is directly self-recursive with no @effect; wrapper-lifting blocked until ilb proves) */ /* x iln == ⌊ln(x)⌋ */

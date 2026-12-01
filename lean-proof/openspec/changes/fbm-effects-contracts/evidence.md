@@ -1131,3 +1131,41 @@ lands. Also directed in the same message: commit and push the
 branch for review — the tree was already clean at 8b66d74
 (= origin/alongside-checker); this §23 + the tasks.md hold note
 are committed as the decision record.
+
+## 25. Punt: ilog to @by-axiom (2026-11-30)
+
+User decision, 2026-11-30 ~18:11 MST, via options widget: punt
+`ilog` ONLY, not all log.ffp words (the recommendation — `ilb`
+and the constants prove, so axiomatizing them would throw away
+real proofs).
+
+What changed (`ff/lib/math/log.ffp:182`): `ilog`'s effect went
+from `N == M requires 0 <= N ensures M = ilog10(N)
+@by-induction N / 10` to `N == M requires 0 <= N @by-axiom
+"tdiv countdown: checker cannot yet close composed-cond +
+recursion; revisit after checker grows"`. Two mechanics forced
+the shape: (a) at most one clause per effect, so `@by-axiom`
+REPLACES `@by-induction`; (b) the macro rejects `@by-axiom`
+with `ensures` (EffectMacro.lean:770), so the ensures had to
+go — the contract is weakened to "N goes to some M", and the
+`M = ilog10(N)` fact is no longer available to downstream
+words. Revert path: restore the ensures + `@by-induction`
+line (the dropped text is quoted above).
+
+Verification: scratch test first (`/tmp/prelude-punt.ff`, both
+paths green), then applied for real and re-verified on the real
+files (2026-11-30 18:12–18:16 MST, ~5 min wall-clock): emitter
+107 theorems, 0 problems; prelude NEW 128/128 rc=0; prelude
+OLD 128/128 rc=0; primitives NEW 34/34 rc=0; primitives OLD
+34/34 rc=0; pins `PINS OK`. `ilog` is ok 122 in both prelude
+runs as the weakened axiom contract. Nothing downstream broke.
+
+Consequences: Task 3's hold condition is gone — `ilog` no
+longer strands, so the deletion is unblocked and awaits the
+user's call. JAIC's macro branch (patch still with the user,
+unverified) and the composed-cond spike are no longer on the
+critical path; the `@by-axiom` justification names the revisit
+("after checker grows"), so the checker work can resume later
+if the proof is wanted back. The `__closer` discrepancy from
+§24 is still open (JAIC's run showed test 109 red; committed
+state has it green) — untouched by the punt.
