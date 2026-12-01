@@ -176,8 +176,8 @@ nln2:
   3 atanh-inv
   2 *
   10 /
-; /* n nln2 == ⌊10^n*ln(2)⌋ */
+; /* @effect nln2: N == M @by-axiom "ln has no Lean spec; atanh-series value unproven (callee atanh-inv also unproven)" */ /* n nln2 == ⌊10^n*ln(2)⌋ */
 
 ilb: dup 1 > [ 1 >> ilb ++ ] [ drop 0 ] branch ; /* x ilb == ⌊log2(x)⌋ */ /* @effect ilb: N == M requires 0 <= N ensures M = ilog2(N) @by-induction N >> 1 */
 ilog: dup 10 >= [ 10 / ilog ++ ] [ drop 0 ] branch ; /* x ilog == ⌊log10(x)⌋ */ /* @effect ilog: N == M requires 0 <= N @by-axiom "tdiv countdown: checker cannot yet close composed-cond + recursion; revisit after checker grows" */
-iln: ilb __ln2 * __s / ; /* -effect iln: X == M ensures M = __ln2*ilb(X)/__s (PARKED: callee ilb is directly self-recursive with no @effect; wrapper-lifting blocked until ilb proves) */ /* x iln == ⌊ln(x)⌋ */
+iln: ilb __ln2 * __s / ; /* @effect iln: X == M requires 0 <= X ensures M = 69314718055994530941*ilog2(X)/100000000000000000000 */ /* x iln == ⌊ln(x)⌋ */

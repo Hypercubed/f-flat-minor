@@ -19,7 +19,7 @@ __F:
 /* Recursive function for m > 5 */
 __ackn: over [ dup
   [ [ pred swap ] dip -- ack ack ]
-  [ drop -- 1 ack ] branch ] [ nip ++ ] branch ;
+  [ drop -- 1 ack ] branch ] [ nip ++ ] branch ; /* @effect __ackn: M N == F @by-axiom "Ackermann has no Lean spec; m > 5 recursion unproven" */
 
 /* Ackermann function */
-ack: over 6 < [ 3 + __F 3 - ] [ __ackn ] branch ;
+ack: over 6 < [ 3 + __F 3 - ] [ __ackn ] branch ; /* @effect ack: M N == F @by-axiom "Ackermann has no Lean spec; m > 5 recursion via __ackn unproven" */
