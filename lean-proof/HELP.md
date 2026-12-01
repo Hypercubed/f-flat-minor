@@ -751,13 +751,11 @@ Primitives-only flags: the `exact` / `io` / `exit` kind flags
 exist only for primitives (`clr`, `depth`, `.`, `getc`, `rand`,
 `clock`, `exit`, `putc`, `putn`, `?`, `eval`, `cons`) — the
 words Interp.lean fixes. Lib-defined words take no flag, by
-name or by shape. The one deliberate exception is the `__closer`
-Spec-theorem fallback (`SPEC_THEOREM_FALLBACK` in emitter.py):
-it changes proof FORM for a word the macro form times out on,
-routing the identical Spec to a direct `theorem ... := by
-fbm_verify [<word>Prog]`; the contract Lean verifies is
-unchanged, and the entry carries the measured reason plus the
-macro-side fix that would unpark it.
+name or by shape, and no per-word exception: the `__closer`
+Spec-theorem fallback that once routed one word around a macro
+timeout was removed 2026-11-30 (it named a lib word, which is
+exactly what this checker must not do), and `__closer` is
+parked at source until the generic path closes it.
 
 tdiv orientation is out of scope (Task 4.2): the checker assumes
 the orientation Interp.lean's `tdiv` implements and does not

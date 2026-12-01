@@ -121,8 +121,8 @@ each result as a TAP
   program simulation. Every emitted theorem carries a `/--
   word: @effect <effect> -/` doc comment above it, so a Lean
   error can be traced back to the statement (effect text only,
-  no file:line markers). The single deliberate exception is
-  the `__closer` Spec-theorem fallback (proof form only).
+  no file:line markers). `__closer` (cbrt.ffp) is parked at
+  source: its macro form times out at `isDefEq`.
   Words it cannot express are clean problems naming what is
   missing. Since v22 `⊕` is a bitwise-xor operator in effects
   (translated to `xor`, defined in `Fbm/Interp.lean`), and the
