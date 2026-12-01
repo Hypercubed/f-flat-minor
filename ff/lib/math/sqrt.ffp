@@ -2,6 +2,8 @@
 .import ./precision.ffp
 
 /* @lean
+/- `Fbm.floor` + the `⌊e⌋₀` notation live in `Fbm.Arith` (generic
+   math); this block keeps the sqrt-specific defs. -/
 /-- Integer square root on Int: the computed integer root named by
     `floor_sqrt` below (effects write `⌊sqrt(N)⌋₀` for it).
     Defined from `Nat.sqrt` on `toNat`; callers require `0 ≤ n` so
@@ -20,34 +22,6 @@ def isqrt (a : Int) : Int := (Nat.sqrt a.toNat : Int)
     notation. Same pattern as `Fbm.gcd`/`isqrt`: opaque spec
     function, never computed by `step`, hence not `@[simp]`. -/
 def Fbm.sqrt (a : Int) : Int := isqrt a
-
-/-- Truncation at spec level: takes the toward-zero truncation of
-    an exact-root spec function. On `Int` this is the identity —
-    it exists so the `⌊...⌋₀` notation has a target and the
-    exact-vs-truncated distinction is explicit in effect text.
-    Named `Fbm.floor` for uniformity with `Fbm.sqrt`/`Fbm.gcd`
-    (the Lean-side name is unchanged, so the `floor_sqrt` bridge
-    below is untouched); effects never write the `floor(`
-    spelling (it is a clean problem). Bare `⌊...⌋` (floor toward
-    -inf) is reserved and rejected — always write `⌊...⌋₀`.
-    Not `@[simp]`; rewrite via `floor_sqrt`. -/
-def Fbm.floor (a : Int) : Int := a
-
-namespace Fbm
-/-- `⌊e⌋₀`: toward-zero truncation of an exact-root spec
-    expression (F♭m effects write `⌊sqrt(X)⌋₀` for the integer
-    root). Elaborates to the `Fbm.floor` application above (same
-    target as before, surface change only: F♭m integer arithmetic
-    truncates toward zero, while bare `⌊⌋` universally means floor
-    toward -inf, which core Lean cannot represent — so bare `⌊...⌋`
-    is reserved). `scoped` so a future Mathlib import can't
-    collide; generated files enable it via `open scoped Fbm` (see
-    `LEAN_HEADER` in `emitter.py`). Closed-bracket form, so no
-    precedence interaction with the generated expression grammar.
-    (Lean 4.36.0 `scoped notation` form: bare `e` binder, `=>`
-    target resolved at definition site.) -/
-scoped notation "⌊" e "⌋₀" => Fbm.floor e
-end Fbm
 
 /-- Connecting lemma: truncating the exact root is the integer root.
     Marked `@[simp]` so the `fbm_verify` closer rewrites stated
