@@ -68,6 +68,13 @@ a failure. `check.py`/`emitter.py` never spawn a preprocessor:
 cd lean-proof && chomp test:lean
 ```
 
+Receipt cache (2026-12-01): passing words replay their recorded dep list
+(`fbm_verify [cached]`, keyed by an obligation hash in the gitignored
+`.proof-cache.json`) instead of re-paying the full callee search; Lean
+still verifies every theorem. `check.py` reports `receipt-cache: replayed
+X, searched Y` per file and supports `--replay-only` strict mode. See
+`HELP.md` ("Receipt cache") for hash inputs, update rules, and gaps.
+
 For readable failures, use the pipe instead of the raw generator
 — check.py reports each failure against the effect text it came
 from, not a line in generated Lean:
