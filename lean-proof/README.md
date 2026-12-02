@@ -16,7 +16,7 @@ for the ladder. See `PLAN.md` §4.)
 ## Usage
 
 ```sh
-python3 generate.py examples/shuffles.ff out.lean
+python3 emitter.py examples/shuffles.ff out.lean
 lake env lean out.lean
 ```
 
@@ -25,7 +25,7 @@ file is given; the summary goes to stderr, so stdout stays pure
 Lean — Lean reads stdin with `--stdin`):
 
 ```sh
-python3 generate.py examples/shuffles.ff | lake env lean --stdin
+python3 emitter.py examples/shuffles.ff | lake env lean --stdin
 ```
 
 `lean` exiting 0 with no output means every emitted theorem is
@@ -39,7 +39,7 @@ reads the effects and ignores the rest — the `.import`, the
 
 ```sh
 cd lean-proof && lake build
-python3 lean-proof/generate.py ff/__tests__/primitives.test.ffp | (cd lean-proof && lake env lean --stdin)
+python3 lean-proof/emitter.py ff/__tests__/primitives.test.ffp | (cd lean-proof && lake env lean --stdin)
 ```
 
 Expected: exit 0, 34 theorems, no output. Note `lake`/`lean` are not
@@ -62,7 +62,7 @@ names the effect text, nothing names a file. Two roots: the
 `:prelude`-cached flat file via stdin (the whole library — core,
 pred, arith — in one run) plus the primitives test file through
 the identical pipe; run the pipe by hand for the detail behind
-a failure. `check.py`/`generate.py` never spawn a preprocessor:
+a failure. `check.py`/`emitter.py` never spawn a preprocessor:
 
 ```sh
 cd lean-proof && chomp test:lean
@@ -78,35 +78,6 @@ from, not a line in generated Lean:
 
 ## Files
 
-- `generate.py` — the generator. A pure translator: `parse_args`
-  / `extract_effects` / `parse_definitions` / `inline_word` do the
-  input side; `Prog` defs are emitted up front in dependency order;
-  per-effect emission is an `EmitCtx` (a dataclass) whose
-  `prepare()` validates and computes the derived Lean fragments and
-  whose `emit()` writes one declaration. Migrated shapes emit
-  `fbm_effect <word>_effect <word>Prog ...`, proved by bare
-  `fbm_verify`: no dependency list is built or passed and the
-  tactic resolves callees itself (thin-generator 1.3 deleted the
-  transitive-callee walk). Words the `fbm_effect` gate declines
-  keep the Python `Spec` builders (`where`-plain, lib recursion,
-  the one `?`-on-literal word). A word no path covers parks: on
-  the macro path a Lean error naming the word (`needs
-  @by-proof`-style, tactic-raised), on the Python path a `-- no
-  theorem emitted` comment for an invalid effect. The deletion
-  order for retiring the remaining Python shapes is in `HELP.md`.
-  `generate.py --help` prints the short usage. Every emitted
-  theorem carries a `/-- word: @effect <effect> -/` doc comment
-  above it, so a Lean error can be traced back to the statement
-  (effect text only, no file:line markers). Since
-  v22 `⊕` is a bitwise-xor operator in effects (translated to
-  `xor`, defined in `Fbm/Interp.lean`), and the prefix operators
-  (`tmod`/`tdiv`/`land`/`lor`/`xor`/`shl`/`shr`) emit their
-  operands parenthesised, so nested `&`/`|` expressions parse.
-  Since v23 each bitwise/shift/power operation has three
-  spellings in effects — the F♭m symbol (`&`), Lean's operator
-  (`&&&`), and the f() form (`land(a,b)`) — all three emitting
-  the same helper (see the synonyms paragraph in the notation
-  section below).
 - `check.py` — the checker (v21). Runs the generator, passes the
   output to `lake env lean --json` (from `lean-proof/`), and reports
 each result as a TAP
@@ -118,7 +89,7 @@ each result as a TAP
   output (no flag, no friendly report) — that is what the
   `test:lean` chomp task consumes. Single input path: the
   already-flattened program on stdin (`check.py --stdin`,
-  forwarded via `generate.py --stdin`); no `--pp` flag
+  forwarded via `emitter.py --stdin`); no `--pp` flag
   and no preprocessor invocation — flattening lives in the chomp
   layer.
 - `Fbm/Interp.lean` — the Lean interpreter (`Tok`, `step`, `exec`,
@@ -137,9 +108,63 @@ each result as a TAP
   `error` / `exact` / `io` / `exit` kind flag, `with` binders, and
   an `@by-proof` / `@by-induction` / `@by-axiom` clause) into a
   full `Spec`-family theorem proved by bare `fbm_verify`.
-  `generate.py` emits the declarations; statement assembly lives
+  `emitter.py` emits the declarations; statement assembly lives
   here, not in Python string interpolation. Syntax reference in
   `HELP.md`.
+- `emitter.py` — the generator (2026-11-30,
+  `fbm-effects-contracts` Task 1.1; the only generator since
+  Task 3 deleted `generate.py`). A pure translator: it parses
+  the effect text and the word's definition, emits one
+  `fbm_effect` declaration per effected word with generic ∀
+  body hypotheses for its quot slots, proved by bare
+  `fbm_verify`; no per-word gates, no name/shape routing, no
+  program simulation. Every emitted theorem carries a `/--
+  word: @effect <effect> -/` doc comment above it, so a Lean
+  error can be traced back to the statement (effect text only,
+  no file:line markers). `__closer` (cbrt.ffp) is parked at
+  source: its macro form times out at `isDefEq`.
+  Words it cannot express are clean problems naming what is
+  missing. Since v22 `⊕` is a bitwise-xor operator in effects
+  (translated to `xor`, defined in `Fbm/Interp.lean`), and the
+  prefix operators (`tmod`/`tdiv`/`land`/`lor`/`xor`/`shl`/`shr`)
+  emit their operands parenthesised, so nested `&`/`|`
+  expressions parse. Since v23 each bitwise/shift/power
+  operation has three spellings in effects — the F♭m symbol
+  (`&`), Lean's operator (`&&&`), and the f() form
+  (`land(a,b)`) — all three emitting the same helper (see the
+  synonyms paragraph in the notation section below).
+  `emitter.py --help` prints the short usage. See `HELP.md`
+  §Contract system.
+- `pins/` — permanent regression pins for the new checker
+  (Task 4.1): `sugar-explicit.ff` (W3b: coercion sugar and the
+  explicit ensures spelling of the same contract must both
+  prove) and `caught-false.ff` (W3a: a false contract must be
+  refused with the residual goal stating the falsehood,
+  `GOAL: B = A`). `pins/pins.py` asserts both files' expected
+  outcomes (the caught-false file intentionally fails) and is
+  wired as the `pins` chomp task, a dep of `test:lean`.
+
+## Pipeline (new checker, 2026-11-30)
+
+parse → emit → generic Lean check → clean problem / terminal
+`needs @by-proof`:
+
+1. Parse: the effect text and the word's definition, nothing
+   else. No simulation, no concrete testing, no assumptions
+   about lib state.
+2. Emit: one `fbm_effect` declaration per effected word, with
+   the word's `Prog` and generic ∀ hypotheses for each quot
+   slot; `@by-proof` / `@by-induction` / `@by-axiom` ride as
+   macro clauses.
+3. Check: `fbm_verify` discharges the declaration token by
+   token from the definition plus callee contracts, in Lean.
+4. Outcome: GREEN (proved), a clean problem (the emitter
+   names what it cannot express and parks the word with the
+   reason), or the terminal `needs @by-proof` (no escape hatch
+   expresses the proof — the checker says so and stops).
+
+Run it: `python3 check.py <file>` (`emitter.py` is the default
+and only generator since Task 3, 2026-11-30).
 
 ## Emission (Phase B, 2026-11-22): compositional `Spec` theorems
 
@@ -170,7 +195,7 @@ out of scope: they need human induction (`@rec-effect` /
 - `queue-syntax-decision.md` — the queue-syntax decision
   note (2026-11-19/20).
 - `examples/` — `.ff` inputs; `outputs/generated-*.lean` are
-  the outputs (regenerate with `generate.py` into `outputs/`).
+  the outputs (regenerate with `emitter.py` into `outputs/`).
 
 ## Notation decisions — 2026-11-19/20 (decided; partly in the generator since v20)
 

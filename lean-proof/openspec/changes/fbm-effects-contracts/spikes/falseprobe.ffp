@@ -1,9 +1,0 @@
-.import /home/hatch/workspace/repos/f-flat-minor/ff/lib/prelude.ffp
-
-/* W3a replication: mynip has nip's def (swap drop -> B) but a FALSE
-   contract claiming the result is A. The checker must REFUSE it,
-   failing with the falsehood (GOAL: B = A). */
-mynip: swap drop ; .inline /* @effect mynip: A B == A */
-
-/* Control: same def, TRUE contract. Must be GREEN. */
-mynip2: swap drop ; .inline /* @effect mynip2: A B == B */

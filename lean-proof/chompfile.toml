@@ -68,7 +68,7 @@ args = ['FILE']
 deps = [
   ':build',
   './check.py',
-  './generate.py',
+  './emitter.py',
   '../shell/ff-preprocess.sh',
   '../shell/_ff-common.sh',
 ]
@@ -78,6 +78,28 @@ run = '''
   if [ -z "$FILE" ]; then echo "usage: chomp check -- <file.ff|file.ffp>"; exit 1; fi
   set -o pipefail
   ../shell/ff-preprocess.sh --pp node "$FILE" | python3 check.py --stdin
+'''
+
+# Permanent regression pins for the new checker (Task 4.1):
+# sugar↔explicit equivalence (W3b) and caught-false (W3a).
+# pins.py asserts both files' expected outcomes — including the
+# intentionally-failing mynip — and exits non-zero if any pin
+# fails. Always runs through the new checker explicitly
+# (--generator emitter.py), independent of check.py's default.
+[[task]]
+name = 'pins'
+deps = [
+  ':build',
+  './check.py',
+  './emitter.py',
+  './pins/pins.py',
+  './pins/sugar-explicit.ff',
+  './pins/caught-false.ff',
+]
+invalidation = 'always'
+validation = 'ok-only'
+run = '''
+  python3 pins/pins.py
 '''
 
 # Two roots: the whole library via the chomp-flattened prelude
@@ -95,8 +117,9 @@ name = 'test:lean'
 deps = [
   ':build',
   ':prelude',
+  ':pins',
   './check.py',
-  './generate.py',
+  './emitter.py',
   '../ff/__tests__/primitives.test.ffp',
 ]
 serial = true

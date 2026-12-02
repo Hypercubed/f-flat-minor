@@ -1,51 +1,51 @@
 .import ../core/core.ff
 
-unit: 0 cons ;
-stack: depth 0 swap [cons] swap times ;
-in: [stack] dip dip [stack] dip dip ;
-pair: unit cons ;
-compose: [ [eval] dip eval ] cons cons ;
+unit: 0 cons ; /* @effect unit: ..F A == ..F [ A ] @by-shape "output is a newly-created quotation; the macro rejects the cons_out form" */
+stack: depth 0 swap [cons] swap times ; /* @effect stack: ..R == [..X -- ..X ..R] @by-shape "output is a newly-created quotation built by repeated cons" */
+in: [stack] dip dip [stack] dip dip ; /* @effect in: ..F [..F -- ..F ..O] == ..F [..X -- ..X ..O] @by-shape "output is a newly-created quotation (collected sequence)" */
+pair: unit cons ; /* @effect pair: ..F A B == ..F [..F -- ..F A B] @by-shape "output is a nested cons; the emitter cons_out form does not nest" */
+compose: [ [eval] dip eval ] cons cons ; /* @effect compose: ..F [..F -- ..S] [..S -- ..T] == ..F [..F -- ..T] @by-shape "output is a nested cons; the emitter cons_out form does not nest" */
 
-__map: depth 2 > [ swap q< __map dup slip q> swap ] ? ;
-map!: depth 1 > [ __map eval ] [drop] branch ;
+__map: depth 2 > [ swap q< __map dup slip q> swap ] ? ; /* -effect __map: ..F ..E [..F A -- ..F B] == ..F ..M (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
+map!: depth 1 > [ __map eval ] [drop] branch ; /* @effect map!: ..F [..F -- ..F ..E] [..F A -- ..F B] == ..F [..F -- ..F ..M] @by-shape "output is a newly-created quotation (mapped sequence)" */
 
-reduce!: depth 2 - times ; /* a+ [B] reduce! == r */
-head!: [drop] reduce! ; /* a+ head! == a */
-tail!: reverse! drop reverse! ; /* a+ tail! == a* */
-last!: [clr] dip ; /* .. a last! == a */
+reduce!: depth 2 - times ; /* a+ [B] reduce! == r */ /* -effect reduce!: ..F ..E [..F A B -- ..F C] == ..F C (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
+head!: [drop] reduce! ; /* a+ head! == a */ /* -effect head!: ..F H ..T == ..F H (PARKED: tail elements cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
+tail!: reverse! drop reverse! ; /* a+ tail! == a* */ /* -effect tail!: ..F H ..T == ..F ..T (PARKED: tail elements cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
+last!: [clr] dip ; /* .. a last! == a */ /* -effect last!: ..F ..E L == ..F L (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
 
-__reduce_r: depth 3 > [ dup slip __reduce_r ] ? ;
-reduce_r!: __reduce_r eval ; /* a+ [B] reduce_r! == r */
-foldr!: depth 2 > [ pushtop reduce_r! ] [nip] branch ;  /* a* [B] z foldr! == r */
+__reduce_r: depth 3 > [ dup slip __reduce_r ] ? ; /* -effect __reduce_r: ..F ..E [..F A B -- ..F C] == ..F C (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
+reduce_r!: __reduce_r eval ; /* a+ [B] reduce_r! == r */ /* -effect reduce_r!: ..F ..E [..F A B -- ..F C] == ..F C (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
+foldr!: depth 2 > [ pushtop reduce_r! ] [nip] branch ;  /* a* [B] z foldr! == r */ /* -effect foldr!: ..F ..E [..F A B -- ..F C] Z == ..F C (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
  
-__reduce_l: depth 3 > [ swap q< __reduce_l dup slip q> swap ] ? ;
-reduce_l!: __reduce_l eval ; /* a+ [B] reduce_l! == r */
-foldl!: depth 2 > [ pushtop reduce_l! ] [nip] branch ; /* a* [B] z foldl! == r */
+__reduce_l: depth 3 > [ swap q< __reduce_l dup slip q> swap ] ? ; /* -effect __reduce_l: ..F ..E [..F A B -- ..F C] == ..F C (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
+reduce_l!: __reduce_l eval ; /* a+ [B] reduce_l! == r */ /* -effect reduce_l!: ..F ..E [..F A B -- ..F C] == ..F C (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
+foldl!: depth 2 > [ pushtop reduce_l! ] [nip] branch ; /* a* [B] z foldl! == r */ /* -effect foldl!: ..F ..E [..F A B -- ..F C] Z == ..F C (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
 
-reverse!: depth 1 > [ [reverse!] dip pushtop ] ? ;
+reverse!: depth 1 > [ [reverse!] dip pushtop ] ? ; /* -effect reverse!: ..F ..E == ..F ..V (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
 
-__filter: depth 2 > [ swap q< __filter over over eval not [nip] ? q> swap ] ? ;
-filter!: depth 1 > [ __filter dupd eval not [drop] ? ] [drop] branch ; /* a* [B] filter! == a* */
+__filter: depth 2 > [ swap q< __filter over over eval not [nip] ? q> swap ] ? ; /* -effect __filter: ..F ..E [..F A -- ..F B] == ..F ..K (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
+filter!: depth 1 > [ __filter dupd eval not [drop] ? ] [drop] branch ; /* a* [B] filter! == a* */ /* @effect filter!: ..F [..F -- ..F ..E] [..F A -- ..F B] == ..F [..F -- ..F ..K] @by-shape "output is a newly-created quotation (filtered sequence)" */
 
 __seq=: over emptyq? [ drop2 true ] [
   over first over first = [ swap tail swap tail __seq= ] [ drop2 false ] branch
-] branch ; /* [A] [B] __seq= == flag (assumes same length) */
+] branch ; /* [A] [B] __seq= == flag (assumes same length) */ /* @effect __seq=: ..F [..F -- ..F ..E] [..F -- ..F ..D] == ..F B @by-axiom "emitter mis-generates callee hypothesis; revisit after emitter fix" */
 
-map: [map!] cons compose in ;
-first: [head!] compose in eval ;
-tail: [tail!] compose in ;
-last: [last!] compose in eval ;
-foldr: [ swap foldr! ] cons cons compose in eval ;
-foldl: [ swap foldl! ] cons cons compose in eval ;
-reverse: [reverse!] compose in ;
-filter: [filter!] cons compose in ;
+map: [map!] cons compose in ; /* @effect map: ..F [..F -- ..F ..E] [..F A -- ..F B] == ..F [..F -- ..F ..M] @by-shape "output is a newly-created quotation (mapped sequence)" */
+first: [head!] compose in eval ; /* @effect first: ..F [..F -- ..F H ..T] == ..F H @by-axiom "head! callee is unproven; in/compose allocate at runtime" */
+tail: [tail!] compose in ; /* @effect tail: ..F [..F -- ..F H ..T] == ..F [..F -- ..F ..T] @by-shape "output is a newly-created quotation (tail sequence)" */
+last: [last!] compose in eval ; /* @effect last: ..F [..F -- ..F ..E L] == ..F L @by-axiom "last! callee is unproven; in/compose allocate at runtime" */
+foldr: [ swap foldr! ] cons cons compose in eval ; /* @effect foldr: ..F [..F -- ..F ..E] Z [..F A B -- ..F C] == ..F C @by-axiom "__reduce_r callee is unproven" */
+foldl: [ swap foldl! ] cons cons compose in eval ; /* @effect foldl: ..F [..F -- ..F ..E] Z [..F A B -- ..F C] == ..F C @by-axiom "__reduce_l callee is unproven" */
+reverse: [reverse!] compose in ; /* @effect reverse: ..F [..F -- ..F ..E] == ..F [..F -- ..F ..V] @by-shape "output is a newly-created quotation (reversed sequence)" */
+filter: [filter!] cons compose in ; /* @effect filter: ..F [..F -- ..F ..E] [..F A -- ..F B] == ..F [..F -- ..F ..K] @by-shape "output is a newly-created quotation (filtered sequence)" */
 
-sum!: [+] reduce! ; /* .. sum! == n */
-product!: [*] 1 reduce! ; /* .. product! == n */
+sum!: [+] reduce! ; /* .. sum! == n */ /* -effect sum!: ..F ..E == ..F N (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
+product!: [*] 1 reduce! ; /* .. product! == n */ /* -effect product!: ..F ..E == ..F N (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
 
-sum: 0 [+] foldr ; /* [A] sum == n */
-product: 1 [*] foldr ; /* [A] product == n */
-length: [ depth q< clr q> ] compose in eval ; /* [A] length == n */
-emptyq?: length zero? ; /* [A] emptyq? == flag */
+sum: 0 [+] foldr ; /* [A] sum == n */ /* @effect sum: ..F [..F -- ..F ..E] == ..F N @by-axiom "__reduce_r callee is unproven" */
+product: 1 [*] foldr ; /* [A] product == n */ /* @effect product: ..F [..F -- ..F ..E] == ..F N @by-axiom "__reduce_r callee is unproven" */
+length: [ depth q< clr q> ] compose in eval ; /* [A] length == n */ /* @effect length: ..F [..F -- ..F ..E] == ..F N @by-axiom "in/compose allocate at runtime; element count not provable" */
+emptyq?: length zero? ; /* [A] emptyq? == flag */ /* @effect emptyq?: ..F [..F -- ..F ..E] == ..F B @by-axiom "length callee is unproven; emptiness flag not provable" */
 
-seq=: over length over length = [__seq=] [ drop2 false ] branch ; /* [A] [B] seq= == flag */
+seq=: over length over length = [__seq=] [ drop2 false ] branch ; /* [A] [B] seq= == flag */ /* @effect seq=: ..F [..F -- ..F ..E] [..F -- ..F ..D] == ..F B @by-axiom "reverse callee is unproven" */

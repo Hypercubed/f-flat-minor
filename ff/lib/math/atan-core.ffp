@@ -48,7 +48,7 @@ __u2_newp: /* u² p q odd v² */
   [ atan_shared_over3 ] dip /* u² q*v²-p*odd*u² v² */
   dup
   [ [ dig [ * * ] dip ] dip * swap - ] dip /* u² q*v²+p*odd*u² v² */
-; /* u² p q odd v² __u2_newp == u² p' v² */
+; /* @effect __u2_newp: U2 P Q O V2 == U2 P2 V2 @by-axiom "nested dip/dig quot: checker makes no progress (fbm_verify stuck); traced P2 = Q*V2-P*O*U2 matches tailP" */ /* u² p q odd v² __u2_newp == u² p' v² */
 
 __tail_loop:
   over positive?
@@ -66,21 +66,21 @@ __tail_loop:
     [nip] dip
   ]
   branch
-; /* u v u2 p q odd v2 __tail_loop == u v p q */ /* PARKED(@by-induction countdown by 2 on ODD): recursive-arm composer doom-loop, see tasks 2.1; model tailP/tailQ kept in @lean above for resume */
+; /* @effect __tail_loop: U V U2 P Q ODD V2 == U V P Q @by-axiom "recursive-arm composer doom-loop (see tasks 2.1); tailP/tailQ models kept in @lean for resume" */ /* u v u2 p q odd v2 __tail_loop == u v p q */
 
 __parts:
   atan_shared_odd_from_precision
   atan_shared_seed_taylor_state
   __tail_loop
   atan_shared_scale_tail_result
-; /* n u v __parts == p q */
+; /* @effect __parts: N U V == P Q @by-axiom "Taylor-series value unproven; no atan spec in Lean" */
 
 _atan__core_scaled:
   rot
   dup
   [ rot __parts ] dip
   p/q*S
-; /* n u v _atan__core_scaled == ⌊10^n*atan(u/v)⌋ for reduced positive ratios */
+; /* @effect _atan__core_scaled: N U V == M @by-axiom "value ⌊10^n*atan(u/v)⌋; no atan spec in Lean; depends on __parts" */ /* n u v _atan__core_scaled == ⌊10^n*atan(u/v)⌋ for reduced positive ratios */
 
 _atan__needs_pi4:
   dup2 + sqr bury sqr 2 * bury drop swap >

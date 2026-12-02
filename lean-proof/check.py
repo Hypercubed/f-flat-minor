@@ -8,9 +8,9 @@ Two input modes: a real file on disk (read directly -- the flat
 prelude cache and standalone files like the primitives test), or
 the already-flattened program on stdin (the shell helper inlines
 all definitions; the chomp layer runs it, never this file).
-check.py pipes the text via `generate.py` (file arg or `--stdin`
+check.py pipes the text via `emitter.py` (file arg or `--stdin`
 to match) and uses `<stdin>` as the provenance marker for piped
-input.
+input. Pass `--generator <script>` to use a different generator.
 
 Runs the generator on the file, passes the generated Lean to
 `lake env lean --json`, and reports each result as a TAP version
@@ -39,7 +39,7 @@ anything fails) so the reported statement can be opened at the
 failing theorem.
 
 This file is the checker; the generator stays a pure translator
-(no Lean invocation, no JSON parsing in generate.py).
+(no Lean invocation, no JSON parsing in emitter.py).
 """
 
 import argparse
@@ -52,7 +52,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-GENERATOR = HERE / "generate.py"
+GENERATOR = HERE / "emitter.py"
 
 THEOREM_RE = re.compile(r"^(?:theorem|axiom|fbm_effect) (\S+)")
 DOC_RE = re.compile(r"^/--? (.*) -/$")
@@ -90,21 +90,22 @@ def resolve_lake(explicit):
     return None
 
 
-def run_generator(src_path):
-    """Run generate.py on src_path. Returns (lean_text, stderr, returncode)."""
+def run_generator(src_path, generator=GENERATOR):
+    """Run the generator (emitter.py by default, or --generator)
+    on src_path. Returns (lean_text, stderr, returncode)."""
     proc = subprocess.run(
-        [sys.executable, str(GENERATOR), str(src_path)],
+        [sys.executable, str(generator), str(src_path)],
         capture_output=True, text=True)
     return proc.stdout, proc.stderr, proc.returncode
 
 
-def run_generator_stdin(flat_text):
-    """Run generate.py --stdin on flattened text (read from stdin).
+def run_generator_stdin(flat_text, generator=GENERATOR):
+    """Run the generator --stdin on flattened text (read from stdin).
     The theorems are named by effect text; provenance comments
-    use generate.py's `<stdin>` marker. Returns (lean_text,
+    use the generator's `<stdin>` marker. Returns (lean_text,
     stderr, returncode)."""
     proc = subprocess.run(
-        [sys.executable, str(GENERATOR), "--stdin"],
+        [sys.executable, str(generator), "--stdin"],
         input=flat_text, capture_output=True, text=True)
     return proc.stdout, proc.stderr, proc.returncode
 
@@ -249,11 +250,15 @@ def main():
                         help="Lean binary (default: lean on PATH, else ~/.elan/bin/lean)")
     parser.add_argument("--lake", default=None,
                         help="Lake binary (default: lake on PATH, else ~/.elan/bin/lake)")
+    parser.add_argument("--generator", default=None,
+                        help="generator script (default: emitter.py)")
     args = parser.parse_args()
+
+    generator = HERE / args.generator if args.generator else GENERATOR
 
     if args.stdin:
         flat_text = sys.stdin.read()
-        lean_text, gen_stderr, gen_rc = run_generator_stdin(flat_text)
+        lean_text, gen_stderr, gen_rc = run_generator_stdin(flat_text, generator)
     else:
         if not args.input:
             print("usage: python3 check.py in.ff | "
@@ -264,7 +269,7 @@ def main():
         if not src_path.exists():
             print(f"check: no such file: {src_path}", file=sys.stderr)
             return 1
-        lean_text, gen_stderr, gen_rc = run_generator(src_path)
+        lean_text, gen_stderr, gen_rc = run_generator(src_path, generator)
 
     lean_bin = resolve_lean(args.lean)
     if lean_bin is None:

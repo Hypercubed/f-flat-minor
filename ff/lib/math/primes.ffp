@@ -12,11 +12,11 @@ __(factor_by_2):
   over 1 & zero?
   [ [ 1 >> ] dip ++ __(factor_by_2) ]
   ? ;
-__factor_by_2: 0 __(factor_by_2) ; /* n -> d s */
+__factor_by_2: 0 __(factor_by_2) ; /* n -> d s */ /* @effect __factor_by_2: N == D S @by-axiom "recursive factor-out loop; __(factor_by_2) is a parenthesized internal word with no effect" */
 
-__nrand: over - rand + ; /* -effect __nrand: LO HI == R (PARKED: inlines rand oracle primitive; defined words over IO/nondeterministic tokens refused — only bare effects on the primitives) */
+__nrand: over - rand + ; /* @effect __nrand: LO HI == R @by-shape "inlines rand oracle primitive; IO word inside a defined word" */
 
-__(powmod_loop): /* acc a d -> acc, with n on queue */
+__(powmod_loop): /* acc a d -> acc, with n on queue */ /* @effect __(powmod_loop): ACC A D == ACC2 @by-axiom "modular exponentiation loop step; n lives on the queue (unmodeled); result not provable" */
   dup zero?
   [drop2]
   [
@@ -28,7 +28,7 @@ __(powmod_loop): /* acc a d -> acc, with n on queue */
 
 __powmod:
   rot [ swap 1 rot __(powmod_loop) ] dip swap
-;  /* n d a -> n a^d%n */
+;  /* n d a -> n a^d%n */ /* @effect __powmod: N D A == N R @by-axiom "modular exponentiation loop; __(powmod_loop) is a parenthesized internal word with no effect" */
 
 __(inner_witness_loop): /* s n x -> */
   dup2 swap %  /* s n x x%n */
@@ -47,7 +47,7 @@ __inner_witness: /* s n x -> */
   [true]
   [ rot __(inner_witness_loop) ]
   branch
-;
+; /* @effect __inner_witness: S N X == B @by-axiom "recursive witness loop; __(inner_witness_loop) is a parenthesized internal word with no effect" */
 
 /* returns true if composite, false if maybe prime */
 __witness_seed: /* n __witness_seed == s n a^d%n */
@@ -55,44 +55,44 @@ __witness_seed: /* n __witness_seed == s n a^d%n */
   dig 2 swap __nrand /* n d s a */
   [bury] dip /* s n d a */
   __powmod
-;
+; /* @effect __witness_seed: N == S N R @by-shape "inlines rand oracle via __nrand; IO word inside a defined word" */
 
 __witness_trivial?: /* s n x __witness_trivial? == s n x b */
   dup 1 = swap over -- = or
-; /* -effect __witness_trivial?: S N X == S N B ensures B = if X = 1 then 1 else if X = N-1 then 1 else 0 (PARKED: quot-free or-of-prim-=-flags rewrite verified on interpreter, but fbm_verify stalls with confused split goals (N-1=-1); or+prim-= composition beyond closer) */
+; /* @effect __witness_trivial?: S N X == S N B @by-shape "or-of-prim-=-flags rewrite; fbm_verify stalls on split goals" */
 
 __witness_composite: /* s n x __witness_composite == b */
   __(inner_witness_loop) nip nip nip
-;
+; /* @effect __witness_composite: S N X == B @by-axiom "__(inner_witness_loop) is a parenthesized internal word; composite flag not provable" */
 
 __witness_probable: /* s n x __witness_probable == false */
   drop2 drop false
-; /* @effect __witness_probable: S N X == B ensures B = 0 */
+; /* @effect __witness_probable: S N X == 0 */
 
 __witness_loop: /* n -> n */
   __witness_seed
   __witness_trivial?
   [ __witness_probable ]
   [ __witness_composite ]
-  branch ;
+  branch ; /* @effect __witness_loop: N == B @by-axiom "__witness_seed/__witness_composite callees are unproven; probabilistic Miller-Rabin round" */
 
-__witness_loop2: [__witness_loop] dup or_else ;
+__witness_loop2: [__witness_loop] dup or_else ; /* @effect __witness_loop2: N == B @by-axiom "probabilistic second Miller-Rabin round; __witness_loop callee is unproven" */
 
 /* Exact odd-divisor trial loop.
    Keep this independent from public next-prime/prime? to avoid recursive
    Miller-Rabin work while confirming a probable prime. */
 __(trial): dup2 [ dup * > ] [ % 0 > ] bi2 and [ 2 + __(trial) ] ? ;
-__trial: 5 __(trial) dup * < ;
+__trial: 5 __(trial) dup * < ; /* @effect __trial: N == B @by-axiom "trial division loop; __(trial) is a parenthesized internal word with no effect" */
 
-__(next): dup prime? not [ 2 + __(next) ] ? ;
-__next: dup 2 < [ drop 2 ] [ 1 + dup even? + __(next) ] branch ;
+__(next): dup prime? not [ 2 + __(next) ] ? ; /* @effect __(next): N == M @by-axiom "recursive next-prime search; prime? callee is unproven" */
+__next: dup 2 < [ drop 2 ] [ 1 + dup even? + __(next) ] branch ; /* @effect __next: N == M @by-axiom "recursive next-prime search; __(next) is a parenthesized internal word with no effect" */
 
 /* Probabilistic Miller-Rabin screen.
    false means definitely composite; true means probably prime. */
 maybe_prime?: dup 4 <
   [ 1 > ]
   [ [__simple-composite?] [__witness_loop2] or_else not ]
-  branch ;
+  branch ; /* @effect maybe_prime?: N == B @by-axiom "probabilistic Miller-Rabin screen; no primality spec in Lean" */
 
 /* Exact primality test: use maybe_prime? as a fast screen, then confirm. */
 prime?: 
@@ -100,11 +100,11 @@ prime?:
   [__trial]
   [ drop false ]
   branch
-;
+; /* @effect prime?: N == B @by-axiom "exact primality via probabilistic screen plus trial division; no primality spec in Lean" */
 
 next-prime: 
   dup 2 < [ drop 2 ]
   [__next]
-  branch ;
+  branch ; /* @effect next-prime: N == M @by-axiom "next prime; __next callee is unproven" */
 
-th-prime: 0 swap [next-prime] swap times ;
+th-prime: 0 swap [next-prime] swap times ; /* @effect th-prime: N == M @by-axiom "Nth prime; next-prime callee is unproven; no primality spec in Lean" */
