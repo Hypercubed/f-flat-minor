@@ -90,89 +90,36 @@ def resolve_lake(explicit):
     return None
 
 
-def run_generator(src_path, generator=GENERATOR, cache=None):
+def run_generator(src_path, generator=GENERATOR):
     """Run the generator (emitter.py by default, or --generator)
     on src_path. Returns (lean_text, stderr, returncode)."""
-    cmd = [sys.executable, str(generator)]
-    if cache is not None:
-        cmd += ["--cache", str(cache)]
-    cmd += [str(src_path)]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(
+        [sys.executable, str(generator), str(src_path)],
+        capture_output=True, text=True)
     return proc.stdout, proc.stderr, proc.returncode
 
 
-def run_generator_stdin(flat_text, generator=GENERATOR, cache=None):
+def run_generator_stdin(flat_text, generator=GENERATOR):
     """Run the generator --stdin on flattened text (read from stdin).
     The theorems are named by effect text; provenance comments
     use the generator's `<stdin>` marker. Returns (lean_text,
     stderr, returncode)."""
-    cmd = [sys.executable, str(generator)]
-    if cache is not None:
-        cmd += ["--cache", str(cache)]
-    cmd += ["--stdin"]
-    proc = subprocess.run(cmd, input=flat_text, capture_output=True, text=True)
+    proc = subprocess.run(
+        [sys.executable, str(generator), "--stdin"],
+        input=flat_text, capture_output=True, text=True)
     return proc.stdout, proc.stderr, proc.returncode
 
 
-CACHE_PATH = HERE / ".proof-cache.json"
-CACHE_VERSION = 1
-# Words whose recorded dep list misapplies when replayed through the
-# explicit-dep path (bare `apply`, no same-shape/strict-backtracking
-# guards that tryAutoCallee has), so replay regresses vs bare search.
-# They keep bare search (correct, just not faster) per the receipt-cache
-# design gap rule; the gap is reported, not papered over. Future work:
-# use the guarded apply (`apply <dep> <;> (first | ...)`) in the explicit
-# loop so replay matches auto-apply discipline, then drop this list.
-# - dipd: recorded [dip_effect] (legit callee) but explicit replay strands
-#   midpoint metas (`Spec dipProg ... = _fvar ...` stuck); bare passes.
-REPLAY_DENYLIST = frozenset({"dipd_effect"})
-
-RECEIPT_RE = re.compile(r"^RECEIPT\s+(?:auto\s+|explicit\s+)?(\S+)\s*$")
-RECEIPT_HASH_RE = re.compile(r"^receipt-hash\s+(\S+)\s+([0-9a-f]+)\s*$")
-RECEIPT_STATUS_RE = re.compile(r"^receipt-status\s+(\S+)\s+(replayed|searched)\s*$")
-RECEIPT_COUNTS_RE = re.compile(r"receipt-cache:\s+replayed\s+(\d+),\s+searched\s+(\d+)")
-
-
-def load_receipt_cache(path=None):
-    p = Path(path) if path is not None else CACHE_PATH
-    try:
-        raw = p.read_text()
-    except OSError:
-        return {"version": CACHE_VERSION, "entries": {}}
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        return {"version": CACHE_VERSION, "entries": {}}
-    if not isinstance(data, dict) or data.get("version") != CACHE_VERSION:
-        return {"version": CACHE_VERSION, "entries": {}}
-    entries = data.get("entries")
-    if not isinstance(entries, dict):
-        return {"version": CACHE_VERSION, "entries": {}}
-    return {"version": CACHE_VERSION, "entries": entries}
-
-
-def save_receipt_cache_atomic(entries, path=None):
-    p = Path(path) if path is not None else CACHE_PATH
-    data = {"version": CACHE_VERSION, "entries": entries}
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
-    tmp.rename(p)
-
-
 def run_lean(lake_bin, lean_bin, lean_path):
-    """Run `lake env lean --json` on lean_path from lean-proof/. Returns (errors, infos, raw_stdout, returncode).
+    """Run `lake env lean --json` on lean_path from lean-proof/. Returns (errors, raw_stdout, returncode).
 
     errors is a list of (line, column, message) for severity == "error".
-    infos is a list of (line, column, message) for severity == "information"
-    whose data starts with "RECEIPT" (the tactic's recorded dep list,
-    receipt-cache 1.1/5.1). A line that is not JSON is kept as a raw
-    message (defensive: Lean should only emit one JSON object per line
-    with --json)."""
+    A line that is not JSON is kept as a raw message (defensive: Lean
+    should only emit one JSON object per line with --json)."""
     proc = subprocess.run(
         [lake_bin, "env", lean_bin, "--json", str(lean_path)],
         capture_output=True, text=True, cwd=str(HERE))
     errors = []
-    infos = []
     for line in proc.stdout.splitlines():
         line = line.strip()
         if not line:
@@ -186,12 +133,7 @@ def run_lean(lake_bin, lean_bin, lean_path):
             pos = obj.get("pos") or {}
             errors.append((pos.get("line", 0), pos.get("column", 0),
                            obj.get("data", "")))
-        elif obj.get("severity") == "information":
-            data = obj.get("data", "")
-            if isinstance(data, str) and data.startswith("RECEIPT"):
-                pos = obj.get("pos") or {}
-                infos.append((pos.get("line", 0), pos.get("column", 0), data))
-    return errors, infos, proc.stdout, proc.returncode
+    return errors, proc.stdout, proc.returncode
 
 
 def parse_theorems(lean_text):
@@ -310,21 +252,13 @@ def main():
                         help="Lake binary (default: lake on PATH, else ~/.elan/bin/lake)")
     parser.add_argument("--generator", default=None,
                         help="generator script (default: emitter.py)")
-    parser.add_argument("--replay-only", action="store_true",
-                        help="strict receipt-cache mode: a word with no "
-                             "replaying cached entry fails with no fallback "
-                             "search (v1: check.py-level; tactic-side "
-                             "no-search is parked, see receipt-cache 4.3)")
-    parser.add_argument("--cache", default=None,
-                        help="receipt cache path (default: .proof-cache.json)")
     args = parser.parse_args()
 
     generator = HERE / args.generator if args.generator else GENERATOR
 
     if args.stdin:
         flat_text = sys.stdin.read()
-        lean_text, gen_stderr, gen_rc = run_generator_stdin(
-            flat_text, generator, args.cache)
+        lean_text, gen_stderr, gen_rc = run_generator_stdin(flat_text, generator)
     else:
         if not args.input:
             print("usage: python3 check.py in.ff | "
@@ -335,8 +269,7 @@ def main():
         if not src_path.exists():
             print(f"check: no such file: {src_path}", file=sys.stderr)
             return 1
-        lean_text, gen_stderr, gen_rc = run_generator(
-            src_path, generator, args.cache)
+        lean_text, gen_stderr, gen_rc = run_generator(src_path, generator)
 
     lean_bin = resolve_lean(args.lean)
     if lean_bin is None:
@@ -370,59 +303,8 @@ def main():
         f.write(lean_text)
         lean_path = Path(f.name)
 
-    # Receipt-cache metadata from the generator (4.1/4.2): theorem->hash,
-    # per-theorem replayed/searched status, and totals. Missing lines
-    # (old generator) mean all searched.
-    hash_by_theorem = {}
-    status_by_theorem = {}
-    replayed = searched = None
-    for line in gen_stderr.splitlines():
-        s = line.strip()
-        m = RECEIPT_HASH_RE.match(s)
-        if m:
-            hash_by_theorem[m.group(1)] = m.group(2)
-            continue
-        m = RECEIPT_STATUS_RE.match(s)
-        if m:
-            status_by_theorem[m.group(1)] = m.group(2)
-            continue
-        m = RECEIPT_COUNTS_RE.search(s)
-        if m:
-            replayed, searched = int(m.group(1)), int(m.group(2))
+    errors, _raw, _lean_rc = run_lean(lake_bin, lean_bin, lean_path)
     theorems = parse_theorems(lean_text)
-    if replayed is None or searched is None:
-        # Old generator without receipt lines: everything was searched.
-        replayed, searched = 0, len(theorems)
-        for _gen, thm, _name, _ass in theorems:
-            status_by_theorem.setdefault(thm, "searched")
-    print(f"receipt-cache: replayed {replayed}, searched {searched}",
-          file=sys.stderr)
-
-    # Strict mode v1 (4.3, check.py-level): a word with no replaying
-    # entry fails without accepting a fallback search result. The
-    # tactic-side switch to disable auto-apply is parked (needs JAIC
-    # review); here searched theorems are forced to fail even if the
-    # Lean run below would pass via search. Cold cache (all searched)
-    # skips the Lean run entirely, so no search is attempted, per spec.
-    # Partial-miss still runs Lean (limitation -- full no-search for
-    # partial needs the parked tactic switch).
-    if args.replay_only and searched and replayed == 0 and theorems:
-        print("TAP version 13")
-        print(f"1..{len(theorems)}")
-        for i, (_gen, thm, name, _ass) in enumerate(theorems, 1):
-            print(f"not ok {i} - {name}")
-            print(f"# {thm}: missing receipt cache entry "
-                  f"(--replay-only, no search attempted)")
-        print(f"receipt-cache: replayed {replayed}, searched {searched}",
-              file=sys.stderr)
-        return 1
-    strict_fail = set()
-    if args.replay_only:
-        for _gen, thm, name, _ass in theorems:
-            if status_by_theorem.get(thm, "searched") != "replayed":
-                strict_fail.add(thm)
-
-    errors, infos, _raw, _lean_rc = run_lean(lake_bin, lean_bin, lean_path)
 
     # Group errors by theorem (several Lean errors can come from
     # one theorem, e.g. bxor's two type mismatches plus the
@@ -436,64 +318,6 @@ def main():
             continue
         _gen, theorem = hit[0], hit[1]
         grouped.setdefault(theorem, []).append(message)
-    if strict_fail:
-        for thm in strict_fail:
-            grouped.setdefault(thm, []).append(
-                f"{thm}: missing receipt cache entry "
-                f"(--replay-only, no fallback search)")
-
-    # Recorded dep lists per theorem, in application order, deduplicated
-    # (4.1). Attribution uses the info position's nearest theorem above,
-    # exactly like errors, so per-theorem lists stay ordered.
-    recorded = {}  # theorem -> [dep, ...]
-    for gen_line, _col, data in infos:
-        m = RECEIPT_RE.match(data.strip())
-        if not m:
-            continue
-        dep = m.group(1)
-        hit = theorem_for(theorems, gen_line)
-        if hit is None:
-            continue
-        thm = hit[1]
-        if dep == thm:
-            # Self-dep can never replay (circular reference breaks the
-            # macro elaboration, e.g. termination check). It arises from
-            # same-shape auto-apply attribution noise; drop it -- the
-            # word keeps bare search (correct, just not faster).
-            continue
-        lst = recorded.setdefault(thm, [])
-        if dep not in lst:
-            lst.append(dep)
-
-    # Cache update after successful verification only (4.1): atomic
-    # temp+rename, only re-searched entries change, orphans pruned.
-    # A failed run never writes. Strict failures also never write.
-    tap_failed_preview = bool(grouped) or bool(problem_lines) or bool(unmapped)
-    if (not tap_failed_preview) and (not strict_fail):
-        try:
-            cache = load_receipt_cache(args.cache)
-            entries = dict(cache.get("entries", {}))
-            # No cross-file orphan pruning in v1: check.py runs per file
-            # (prelude, primitives separately) and only knows that file's
-            # theorems, so deleting other files' entries would wipe the
-            # cache on every run. Stale entries (deleted words, old
-            # versions) linger harmlessly -- they never hit (hash mismatch)
-            # except renames, which share the hash and correctly reuse the
-            # same deps. A manual cache delete resets if ever needed.
-            # Only re-searched entries change; replayed hits stay untouched.
-            # Empty lists are stored for primitive-only words (no callee
-            # deps) so --replay-only passes them after seeding; assumed/
-            # shape words never reach here as replayable and get no entry.
-            for thm, h in hash_by_theorem.items():
-                if status_by_theorem.get(thm) == "replayed":
-                    continue
-                if thm in REPLAY_DENYLIST:
-                    continue
-                deps = recorded.get(thm, [])
-                entries[h] = {"word": thm, "deps": list(deps)}
-            save_receipt_cache_atomic(entries, args.cache)
-        except Exception as ex:
-            print(f"check: receipt cache update skipped ({ex})", file=sys.stderr)
 
     # Pure TAP on stdout (the plan, then one test per theorem
     # in file order, problems and unmapped errors after them).

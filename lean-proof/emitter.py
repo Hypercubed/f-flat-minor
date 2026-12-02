@@ -23,125 +23,9 @@ loop-plain `requires` + verbatim `@by-proof`, branch/between/compose
 """
 
 import argparse
-import hashlib
-import json
 import re
 import sys
 from pathlib import Path
-
-# ---------------------------------------------------------------------------
-# Obligation hash (receipt-cache 2.1): canonical per-word digest.
-# Inputs (spec delta, exact): effect text (shape, requires, ensures,
-# tier / clause text, word name excluded); the word's Prog (body tokens
-# with callee Prog refs); the effect statements of its direct callees;
-# versions of emitter, Fbm/Prover.lean, Fbm/EffectMacro.lean,
-# Fbm/Arith.lean, and the Lean toolchain. A callee's body never enters
-# a caller's hash -- only the callee's effect statement.
-# ---------------------------------------------------------------------------
-
-HERE = Path(__file__).resolve().parent
-
-
-def normalize_effect_text(effect_full, word=None):
-    """Canonical effect text with the word name excluded (label only).
-    Strips a leading `word:` prefix when present, collapses all
-    whitespace runs to single spaces, and strips ends. Proof-clause
-    text (@by-proof / @by-induction / @by-axiom / @assume / @by-shape)
-    is part of the tier / clause text and is preserved."""
-    e = effect_full.strip()
-    if word is not None:
-        prefix = f"{word}:"
-        if e.startswith(prefix):
-            e = e[len(prefix):].strip()
-    e = re.sub(r"\s+", " ", e)
-    return e
-
-
-def _file_sha(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
-def obligation_versions():
-    """Version inputs for the obligation hash (file content digests +
-    toolchain string). Any checker change invalidates every entry
-    (v1 simplification per design)."""
-    files = {
-        "emitter": HERE / "emitter.py",
-        "prover": HERE / "Fbm" / "Prover.lean",
-        "effect_macro": HERE / "Fbm" / "EffectMacro.lean",
-        "arith": HERE / "Fbm" / "Arith.lean",
-    }
-    out = {k: _file_sha(p) for k, p in files.items()}
-    try:
-        out["toolchain"] = (HERE / "lean-toolchain").read_text().strip()
-    except OSError:
-        out["toolchain"] = "unknown"
-    return out
-
-
-def compute_obligation_hash(effect_text, prog_lean, callee_effects, versions):
-    """Canonical obligation digest (hex sha256 over sorted-key JSON).
-    All inputs must already be normalized; `callee_effects` is a list
-    of normalized effect strings (order-insensitive: sorted)."""
-    payload = {
-        "callee_effects": sorted(callee_effects),
-        "effect": effect_text,
-        "prog": re.sub(r"\s+", " ", prog_lean.strip()),
-        "versions": versions,
-    }
-    blob = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-    return hashlib.sha256(blob).hexdigest()
-
-
-def word_obligation_hash(word, effect_full, prog_lean, callee_full_effects,
-                         versions=None):
-    """Per-word obligation hash with the word's own name excluded."""
-    if versions is None:
-        versions = obligation_versions()
-    effect = normalize_effect_text(effect_full, word)
-    callees = [normalize_effect_text(e) for e in callee_full_effects]
-    return compute_obligation_hash(effect, prog_lean, callees, versions)
-
-
-CACHE_VERSION = 1
-CACHE_PATH = HERE / ".proof-cache.json"
-# Mirror of check.py REPLAY_DENYLIST (words that keep bare search because
-# recorded replay misapplies; see check.py for the reason and future work).
-# Emitter never replays these even if a stale cache file carries an entry.
-REPLAY_DENYLIST = frozenset({"dipd_effect"})
-
-
-def load_receipt_cache(path=None):
-    """Load the receipt cache (missing file = empty cache, no error).
-    Returns a dict hash -> {word, deps}. Corrupt or version-mismatched
-    files are treated as empty (stale entries fall back to search)."""
-    p = Path(path) if path is not None else CACHE_PATH
-    try:
-        raw = p.read_text()
-    except OSError:
-        return {}
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    if data.get("version") != CACHE_VERSION:
-        return {}
-    entries = data.get("entries")
-    if not isinstance(entries, dict):
-        return {}
-    out = {}
-    for h, e in entries.items():
-        if not isinstance(e, dict):
-            continue
-        deps = e.get("deps")
-        if not isinstance(deps, list):
-            continue
-        if not all(isinstance(d, str) for d in deps):
-            continue
-        out[h] = {"word": e.get("word", "?"), "deps": list(deps)}
-    return out
 
 # ---------------------------------------------------------------------------
 # Expression translator (effect expressions -> Lean). Pure translation:
@@ -1387,8 +1271,6 @@ class Effect:
         self.by_induction = by_ind
         self.by_assume = by_assume
         self.by_shape = by_shape
-        self.cached_deps = None
-        self.cached_prefix = None
         self.effect_body = effect_body
         self.src_line = src_line
         self.out_lines = out_lines
@@ -2219,18 +2101,7 @@ class Effect:
             parts.append("exit")
         if with_items:
             parts.append("with " + " ".join(with_items))
-        if self.cached_deps is not None and self.cached_prefix is not None:
-            # Bridge-preserving replay (6.2): source bridges + cached deps.
-            prefix = self.cached_prefix.strip()
-            prefix = re.sub(r"[A-Za-z_][A-Za-z0-9_']*Prog",
-                            f"{self.ln}Prog", prefix)
-            deps = ", ".join(self.cached_deps)
-            if prefix:
-                tac = f"{prefix}; fbm_verify [{deps}]" if not prefix.endswith(";") else f"{prefix} fbm_verify [{deps}]"
-            else:
-                tac = f"fbm_verify [{deps}]"
-            parts.append(f"@by-proof ({tac})")
-        elif self.by_proof is not None:
+        if self.by_proof is not None:
             tac = self.by_proof.strip()
             if tac.startswith("by\n") or tac.startswith("by "):
                 tac = tac[2:].strip()
@@ -2242,14 +2113,6 @@ class Effect:
             tac = re.sub(r"[A-Za-z_][A-Za-z0-9_']*Prog",
                          f"{self.ln}Prog", tac)
             parts.append(f"@by-proof ({tac})" if tac else "@by-proof (skip)")
-        elif self.cached_deps is not None:
-            # Receipt-cache replay (3.1): no source clause, hash hit.
-            # Emits the recorded dep list verbatim (no XProg substitution:
-            # names were recorded for this word). Statement identical,
-            # only the tactic argument changes; fallback to full search
-            # on replay failure happens in the tactic (3.2).
-            deps = ", ".join(self.cached_deps)
-            parts.append(f"@by-proof (fbm_verify [{deps}])")
         elif self.by_assume is not None:
             just = self.by_assume.replace("\\", "\\\\").replace('"', '\\"')
             parts.append(f'@by-axiom "{just}"')
@@ -2285,15 +2148,6 @@ def _parse_args(argv):
     if "--stdin" in args[1:]:
         from_stdin = True
         args = [args[0]] + [a for a in args[1:] if a != "--stdin"]
-    cache_path = None
-    if "--cache" in args[1:]:
-        ci = args.index("--cache")
-        if ci + 1 >= len(args):
-            print("usage: emitter.py [--cache PATH] in.ff [out.lean|-]",
-                  file=sys.stderr)
-            sys.exit(2)
-        cache_path = Path(args[ci + 1])
-        args = args[:ci] + args[ci + 2:]
     if len(args) == 2 and args[1] in ("-h", "--help"):
         print("usage: emitter.py in.ff [out.lean|-]")
         print("       emitter.py --stdin [out.lean|-] < flattened.ff")
@@ -2313,11 +2167,11 @@ def _parse_args(argv):
         out_arg = args[2] if len(args) > 3 else None
         out_arg = args[2] if len(args) == 3 else None
     out_path = None if out_arg in (None, "-") else Path(out_arg)
-    return src_path, out_path, from_stdin, cache_path
+    return src_path, out_path, from_stdin
 
 
 def main():
-    src_path, out_path, from_stdin, cache_override = _parse_args(sys.argv)
+    src_path, out_path, from_stdin = _parse_args(sys.argv)
     text = sys.stdin.read() if from_stdin else src_path.read_text()
     effects_list, lean_blocks, text2 = extract_effects(text)
     defs = parse_definitions(text2)
@@ -2501,95 +2355,6 @@ def main():
             f"def {lean_name(w)}Prog{gen.prog_lit_params.get(w, '')} : "
             f"List Tok := {gen.progs[w]}")
         prog_emitted.add(w)
-
-    # Receipt-cache replay (3.1): hash per emitted effect, lookup once.
-    # Words with source clauses (@by-proof/@by-induction/@by-axiom/@assume/
-    # @by-shape) or error shapes never replay; assumed/shape words get no
-    # entry per spec. Theorem statements stay byte-identical -- only the
-    # tactic argument changes via @by-proof (fbm_verify [cached]).
-    try:
-        receipt_cache = load_receipt_cache(cache_override)
-    except Exception:
-        receipt_cache = {}
-    try:
-        receipt_versions = obligation_versions()
-    except Exception:
-        receipt_versions = {}
-    replayed = 0
-    searched = 0
-    for ctx in ctxs:
-        # Induction/assume/shape/error never hash (no entry per spec).
-        if (ctx.by_induction is not None or ctx.by_assume is not None
-                or ctx.by_shape is not None or ctx.is_error):
-            continue
-        try:
-            prog_lean = gen.progs.get(ctx.name, "")
-            callees = _direct_callees_of_tokens(
-                defs.get(ctx.name, []), defs)
-            callee_bodies = []
-            for c in sorted(callees):
-                callee_bodies.extend(effect_text.get(c, []))
-            # Bridge-preserving hash (6.2): for @by-proof words whose
-            # body ends with fbm_verify (bare or listed), the hash covers
-            # the core effect plus the bridge prefix (dep list excluded:
-            # the list is the cached VALUE, keying by it would never hit).
-            # Plain words hash the core effect only.
-            bridge_prefix = None
-            if ctx.by_proof is not None:
-                m = re.match(r"^(.*)fbm_verify\s*(\[[^\]]*\])?\s*$",
-                             ctx.by_proof.strip(), re.DOTALL)
-                if m:
-                    bridge_prefix = m.group(1).strip()
-            if bridge_prefix:
-                hash_effect = (f"{ctx.name}: {ctx.effect_body} "
-                               f"@by-proof {bridge_prefix}")
-            else:
-                hash_effect = f"{ctx.name}: {ctx.effect_body}"
-            h = word_obligation_hash(
-                ctx.name, hash_effect,
-                prog_lean, callee_bodies, receipt_versions)
-            thm = f"{ctx.ln}_effect{ctx.suffix}"
-            # Machine-readable mapping for check.py cache update
-            # (4.1): theorem -> obligation hash. Printed for both
-            # hits and misses; misses get recorded after a passing run.
-            print(f"receipt-hash {thm} {h}", file=sys.stderr)
-            if ctx.by_proof is not None and bridge_prefix is None:
-                # @by-proof without an fbm_verify tail (e.g. skip):
-                # never replayable, hash not seeded (no fbm_verify run
-                # to record). Count as searched (hand proof stands).
-                searched += 1
-                print(f"receipt-status {thm} searched", file=sys.stderr)
-                continue
-            hit = None if thm in REPLAY_DENYLIST else receipt_cache.get(h)
-            if hit is not None and isinstance(hit.get("deps"), list):
-                # Defensive: never replay a self-dep (circular; breaks
-                # elaboration). Drop it here even if an old cache file
-                # still carries one (check.py no longer records them).
-                # Also drop deps naming unknown theorems (corrupt entry):
-                # unresolvable names fail elaboration before the tactic
-                # runs, defeating in-tactic fallback -- dropping them
-                # restores fallback-to-search (spec 7.4 corrupt case).
-                known = {f"{c.ln}_effect{c.suffix}" for c in ctxs}
-                deps = [d for d in hit["deps"]
-                        if d != thm and d in known]
-                if ctx.by_proof is not None:
-                    # Bridge-preserving replay (6.2): keep source bridges,
-                    # substitute only the dep list with the cached deps.
-                    ctx.cached_deps = deps
-                    ctx.cached_prefix = bridge_prefix or ""
-                    replayed += 1
-                    print(f"receipt-status {thm} replayed", file=sys.stderr)
-                else:
-                    ctx.cached_deps = deps
-                    replayed += 1
-                    print(f"receipt-status {thm} replayed", file=sys.stderr)
-            else:
-                searched += 1
-                print(f"receipt-status {thm} searched", file=sys.stderr)
-        except Exception:
-            searched += 1
-    print(f"receipt-cache: replayed {replayed}, searched {searched}",
-          file=sys.stderr)
 
     for ctx in ctxs:
         if ctx.emit():

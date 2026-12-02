@@ -93,9 +93,6 @@ loop: _loop drop ; /* @effect loop: A [X -- F X] N == iterates(F,N,A) [X -- F X]
 times: loop drop ; /* @effect times: A [X -- F X] N == iterates(F,N,A) when 0 <= N */
 seq: swap times ; /* @effect seq: A N [X -- F X] == iterates(F,N,A) when 0 <= N */
 
-/* receipt-cache 6.2 cold-start fallback (2026-12-01): the dep lists below
-   are the recorded minimal lists; the cache serves warm runs, these stand
-   when no cache exists. Do not expand without re-recording. */
 /* @effect range: A B == intRange(A,B+1) when 0 <= B - A
    @by-proof have hBA : ((B - A).toNat : Int) = B - A := Int.toNat_of_nonneg hw; have hAdd : A + (B - A) = B := (by omega);
    fbm_verify [seq_effect, succ_effect] */

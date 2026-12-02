@@ -2722,9 +2722,7 @@ def FbmVerify.tryAutoCallee (auto : Array Name) : TacticM Bool := do
           evalTactic (← `(tactic| apply $t <;> (first | rfl | assumption | contradiction | omega | decide)))
           return true
         catch _ => return false
-      if ok then do
-        logInfo m!"RECEIPT auto {d}"
-        return true
+      if ok then return true
     return false
   catch _ => return false
 
@@ -2935,10 +2933,7 @@ def FbmVerify.run (_deps : Array Term) : TacticM Unit := do
             evalTactic (← `(tactic| apply $dep))
             return true
           catch _ => return false
-        if applied then do
-          let sdep ← try pure (← Lean.PrettyPrinter.ppTerm dep).pretty catch _ => pure "?"
-          logInfo m!"RECEIPT explicit {sdep}"
-          return true
+        if applied then return true
     -- No-dep callee resolution (lean-effect-macro): `fbm_effect` emits plain
     -- `fbm_verify` (no dep list); the tactic finds callee `*_effect` lemmas
     -- in the current file itself (they precede callers topologically) and
