@@ -67,7 +67,7 @@ __witness_composite: /* s n x __witness_composite == b */
 
 __witness_probable: /* s n x __witness_probable == false */
   drop2 drop false
-; /* @effect __witness_probable: S N X == B ensures B = 0 */
+; /* @effect __witness_probable: S N X == 0 */
 
 __witness_loop: /* n -> n */
   __witness_seed
