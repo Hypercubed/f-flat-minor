@@ -442,6 +442,8 @@ def _parse_quot_slot(elem):
     """Parse a bracketed quotation element. Returns:
     ("ptr", in_side, out_side) for `[..r vals -- ..s]` / `[..r vals -- ..r outs]`;
     ("ptr_val", in_side, value) for `[..r vals -- B]`;
+    ("ptr_short", left, right) for `[A -- C]` (shorthand for
+    `[..R A -- ..R C]`, expanded by parse_effect using the effect's rest);
     ("var", name) for `[B]`;
     ("cons_out", a, b) for `[a B]`;
     ("fun", x, f) for `[X -- F X]`;
@@ -453,6 +455,12 @@ def _parse_quot_slot(elem):
         left, right = inner.split("--", 1)
         left, right = left.strip(), right.strip()
         if re.fullmatch(r"[A-Z][A-Za-z0-9_]*", right):
+            # A single-value right side with a rest on the left
+            # (`[..R A -- B]`) is ptr_val. With no rest on the left
+            # (`[A -- C]`) it is the shorthand for `[..R A -- ..R C]`.
+            left_first = left.split()[0] if left.split() else ""
+            if not re.fullmatch(r"\.\.[A-Za-z_][A-Za-z0-9_']*", left_first):
+                return ("ptr_short", left, right)
             return ("ptr_val", left, right)
         mfun = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_']*)\s+([A-Za-z_][A-Za-z0-9_']*)", right)
         if mfun and mfun.group(2) == left.strip() and re.fullmatch(
@@ -465,6 +473,16 @@ def _parse_quot_slot(elem):
     if len(parts) == 2:
         return ("cons_out", parts[0], parts[1])
     return ("bad", inner)
+
+
+def _expand_quot_shorthand(elem, rest_name):
+    """Expand a quotation shorthand `[A -- C]` to `[..R A -- ..R C]`
+    using the effect's rest name. Returns the element unchanged when
+    it is not a shorthand."""
+    s = _parse_quot_slot(elem)
+    if s is None or s[0] != "ptr_short":
+        return elem
+    return f"[..{rest_name} {s[1]} -- ..{rest_name} {s[2]}]"
 
 
 def parse_effect(text, word=None):
@@ -509,6 +527,19 @@ def parse_effect(text, word=None):
         ins = ins[:-1]
     elif ins and ins[-1] in ("--", "++"):
         ins = ins[:-1]
+    # Quotation shorthand: `[A -- C]` == `[..R A -- ..R C]`. Expand
+    # using the effect's rest name (first named rest in the inputs,
+    # else in the outputs, else the anonymous `rest`).
+    rest_name = None
+    for e in ins + outs:
+        r = _quot_rest_name(e)
+        if r is not None:
+            rest_name = r
+            break
+    if rest_name is None:
+        rest_name = "rest"
+    ins = [_expand_quot_shorthand(e, rest_name) for e in ins]
+    outs = [_expand_quot_shorthand(e, rest_name) for e in outs]
     return ins, outs, cond, where_text, else_error
 
 

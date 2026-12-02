@@ -7,7 +7,7 @@ __dot: '.' putc ; /* @effect __dot: == @by-axiom "prints only; IO not modeled" *
 __zero: '0' putc ; /* @effect __zero: == @by-axiom "prints only; IO not modeled" */
 /* @effect __needs-zero: X N == F ensures F = if N <= 1 then 0 else if X < 10^(N-1) then 1 else 0
    @by-proof have hE : ∀ N : Int, 0 ≤ (if 1 < N then (1:Int) else 0) * (N - 1) := (by intro N; split; omega; omega);
-   fbm_verify [__needs_zeroProg, rot_effect, bury_effect, swapd_effect, _x2d_x2d_effect, dig_effect, n_x2d_x3eS_effect, and_effect, truthy_x3f_effect, nz_x3f_effect, zero_x3f_effect, not_effect] */
+   fbm_verify */
 __needs-zero: dup dup 1 > rot -- swap drop swap dup rot * dig swap n->S < and ; /* x n __needs-zero == x n needs-zero? */
 __putn0: dup2 __needs-zero [ __zero -- __putn0 ] [ drop putn ] branch ; /* x n __putn0 == {prints x zero-padded to n digits} */ /* @effect __putn0: X N == @by-axiom "prints only; IO not modeled" */
 nputn: dup2 ntrunc putn __dot tuck nfrac swap __putn0 ; /* @effect nputn: X N == @by-axiom "prints only; IO not modeled" */

@@ -1,6 +1,6 @@
 .import ../core/core.ff
 
-unit: 0 cons ; /* @effect unit: ..F A == ..F [A 0] @by-shape "output is a newly-created quotation; the macro rejects the cons_out form" */
+unit: 0 cons ; /* @effect unit: ..F A == ..F [ A ] @by-shape "output is a newly-created quotation; the macro rejects the cons_out form" */
 stack: depth 0 swap [cons] swap times ; /* @effect stack: ..R == [..X -- ..X ..R] @by-shape "output is a newly-created quotation built by repeated cons" */
 in: [stack] dip dip [stack] dip dip ; /* @effect in: ..F [..F -- ..F ..O] == ..F [..X -- ..X ..O] @by-shape "output is a newly-created quotation (collected sequence)" */
 pair: unit cons ; /* @effect pair: ..F A B == ..F [..F -- ..F A B] @by-shape "output is a nested cons; the emitter cons_out form does not nest" */
