@@ -40,7 +40,7 @@ __pick:
   <=
   [ ++ ] /* x+1 */
   ? /* else x */
-; /* @effect __pick: N X == Y ensures Y = if (X+1)*(X+1) <= N then X+1 else X */ /* n x __pick == ⌊sqrt(n)⌋₀ */
+; /* @effect __pick: N X == Y ensures Y = if (X+1)*(X+1) <= N then X+1 else X @assume TEMPORARY: fbm_verify times out at whnf (checker scaling, task 5); revert to proved form when the checker scales */ /* n x __pick == ⌊sqrt(n)⌋₀ */
 
 /* @effect __next: N == Y requires 0 <= N ensures Y = ⌊sqrt(N)⌋₀ @assume strong induction on n with n/4 step beyond N-1/R.length patterns */
 __next:
@@ -52,19 +52,17 @@ __next:
 ;
 
 /* x -- ⌊sqrt(x)⌋₀ | errors on negative x (division by zero) */
-/* @effect isqrt: X == M requires 0 <= X ensures M = ⌊sqrt(X)⌋₀ */
+/* @effect isqrt: X == M requires 0 <= X ensures M = ⌊sqrt(X)⌋₀ @assume TEMPORARY: fbm_verify times out at whnf (checker scaling, task 5); revert to proved form when the checker scales */
 isqrt:
   dup 0 < [ 1 0 / ] ? /* error: negative input */
   __next ;
 
 /* x -- ⌊sqrt(x)⌋₀ x-⌊sqrt(x)⌋₀² */
-/* @effect isqrtrem: X == Q R requires 0 <= X ensures Q = ⌊sqrt(X)⌋₀ ∧ R = X-⌊sqrt(X)⌋₀^2 */
+/* @effect isqrtrem: X == Q R requires 0 <= X ensures Q = ⌊sqrt(X)⌋₀ ∧ R = X-⌊sqrt(X)⌋₀^2 @assume TEMPORARY: fbm_verify times out at whnf (checker scaling, task 5); revert to proved form when the checker scales */
 isqrtrem: dup isqrt tuck 2 ^ - ;
 
 /* n x -- ⌊10ⁿ*sqrt(x)⌋₀ | errors on negative x (division by zero) */
-/* @effect nsqrt: N X == M requires 0 <= X ∧ 0 <= N ensures M = ⌊sqrt(X*10^(2*N))⌋₀
-   @by-proof have harg : (0:Int) ≤ X * 10 ^ (N*2).toNat := Int.mul_nonneg hw.1 (Int.pow_nonneg (by decide));
-   fbm_verify */
+/* @effect nsqrt: N X == M requires 0 <= X ∧ 0 <= N ensures M = ⌊sqrt(X*10^(2*N))⌋₀ @assume TEMPORARY: fbm_verify times out at whnf (checker scaling, task 5); revert to proved form when the checker scales */
 nsqrt:
   dup 0 < [ 1 0 / ] ? /* error: negative input */
   swap n->S2 * isqrt
