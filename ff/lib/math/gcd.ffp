@@ -3,4 +3,4 @@
 __t: tuck % dup [ __t ] ? ; /* @effect __t: A B == gcd(A,B) 0 @assume remainder-decrease needs well-founded induction beyond N-1/R.length patterns (same as gcd) */
 
 gcd: dup [ __t ] ? drop ; /* @effect gcd: A B == gcd(A,B) @assume remainder-decrease needs well-founded induction beyond N-1/R.length patterns */
-lcm: dup2 gcd / * ; /* @effect lcm: A B == A*(B/gcd(A,B)) requires gcd(A,B) != 0 @assume TEMPORARY: fbm_verify times out at whnf (checker scaling, task 5); revert to proved form when the checker scales */
+lcm: dup2 gcd / * ; /* @effect lcm: A B == A*(B/gcd(A,B)) requires gcd(A,B) != 0 */

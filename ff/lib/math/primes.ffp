@@ -1,7 +1,7 @@
 .import ./pred.ffp
 
 /* Test if value is a factor of 2 or 3 */
-__simple-composite?: dup 2 divisor? swap 3 divisor? or ; /* @effect __simple-composite?: N == F ensures F = if (N%2)=0 then 1 else if (N%3)=0 then 1 else 0 @assume TEMPORARY: fbm_verify times out at whnf (checker scaling, task 5); revert to proved form when the checker scales */
+__simple-composite?: dup 2 divisor? swap 3 divisor? or ; /* @effect __simple-composite?: N == F ensures F = if (N%2)=0 then 1 else if (N%3)=0 then 1 else 0 */
 
 /*
  * Miller-Rabin helpers copied from the experimental primality test.

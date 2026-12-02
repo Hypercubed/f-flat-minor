@@ -2673,6 +2673,68 @@ def FbmVerify.lemmaProg (n : Name) : MetaM (Option Expr) := do
     return some args[0]!
   catch _ => return none
 
+/-- First two tokens of a program expression (after `whnf`), as
+    `(head, second)`. `second` is `none` when the program has fewer
+    than two tokens or the second token is a metavariable / not
+    concrete. Returns `(none, none)` when even the head is not a
+    concrete token. Used to index callee `Spec` lemmas by a
+    two-token prefix, which is far more selective than the head
+    alone (many lemmas share common heads like `Tok.dup`). -/
+def FbmVerify.progFirstTwo (prog : Expr) : MetaM (Option Name × Option Name) := do
+  try
+    let pw ← whnf prog
+    if pw.getAppFn.isConstOf `List.nil then return (some `nil, none)
+    if !pw.isAppOfArity `List.cons 3 then return (none, none)
+    let t1 ← whnf (pw.getAppArgs[1]!)
+    if t1.hasMVar then return (none, none)
+    let h1 ← match t1.getAppFn with
+      | .const n _ => pure (some n)
+      | _ => pure none
+    let tail := pw.getAppArgs[2]!
+    let tw ← whnf tail
+    if tw.getAppFn.isConstOf `List.nil then return (h1, none)
+    if !tw.isAppOfArity `List.cons 3 then return (h1, none)
+    let t2 ← whnf (tw.getAppArgs[1]!)
+    if t2.hasMVar then return (h1, none)
+    let h2 ← match t2.getAppFn with
+      | .const n _ => pure (some n)
+      | _ => pure none
+    return (h1, h2)
+  catch _ => return (none, none)
+
+/-- Index callee `Spec` lemmas by the first two tokens of their
+    program, so `tryAutoCallee` only attempts candidates whose
+    two-token prefix matches the goal's (a prefix mismatch cannot
+    unify, so skipping them is sound). Returns `(index, unknown)`:
+    `index` is an association list of `(head, second)` →
+    candidate names; `unknown` is the candidates whose head is not
+    a concrete token (always tried, conservatively). Candidates
+    whose second token is unknown (`none`) are stored under their
+    head with second `none` and are always included when the head
+    matches (a one-token or unknown-second program can only match
+    by `isDefEq`, which fails fast on length mismatch). Built once
+    per proof by the caller. -/
+def FbmVerify.indexSpecThms (thms : Array Name) :
+    MetaM (Array ((Option Name × Option Name) × Array Name) × Array Name) := do
+  let mut index : Array ((Option Name × Option Name) × Array Name) := #[]
+  let mut unknown : Array Name := #[]
+  for d in thms do
+    let (h1, h2) ← match ← FbmVerify.lemmaProg d with
+      | none => pure ((none : Option Name), (none : Option Name))
+      | some lp => FbmVerify.progFirstTwo lp
+    match h1 with
+    | none => unknown := unknown.push d
+    | some _ =>
+      let key := (h1, h2)
+      let mut found := false
+      for i in List.range index.size do
+        if index[i]!.1 == key then
+          index := index.set! i (key, index[i]!.2.push d)
+          found := true
+          break
+      if !found then index := index.push (key, #[d])
+  return (index, unknown)
+
 /-- Auto-apply a callee `Spec` lemma (no-dep compositional).
     The candidate list is computed once per proof (caller passes the
     cached `localSpecThms`) since a full-environment fold per step is
@@ -2688,7 +2750,9 @@ def FbmVerify.lemmaProg (n : Name) : MetaM (Option Expr) := do
     fully-closing instantiation commits). `branch_effect_1`/
     `branch_effect_2` respect `branchOk` (only the decided arm
     applies). -/
-def FbmVerify.tryAutoCallee (auto : Array Name) : TacticM Bool := do
+def FbmVerify.tryAutoCallee (auto : Array Name)
+    (index : Array ((Option Name × Option Name) × Array Name))
+    (unknown : Array Name) : TacticM Bool := do
   try
     let mvar ← getMainGoal
     let ty ← FbmVerify.goalTy mvar
@@ -2700,7 +2764,21 @@ def FbmVerify.tryAutoCallee (auto : Array Name) : TacticM Bool := do
     if args.size == 0 then return false
     let prog := args[0]!
     if prog.hasMVar then return false
-    for d in auto do
+    -- Two-token pre-filter (task 5): only try candidates whose
+    -- first two program tokens match the goal's. A prefix mismatch
+    -- cannot unify, so skipping them is sound and avoids the
+    -- per-candidate `lemmaProg` + `isDefEq` cost. Candidates with
+    -- unknown second token (`none`) are always included when the
+    -- head matches. If the goal head is unknown, fall back to all.
+    let (gh1, gh2) ← FbmVerify.progFirstTwo prog
+    let cands : Array Name ← match gh1 with
+      | none => pure auto
+      | some _ =>
+        let mut out := unknown
+        for ((h1, h2), ds) in index do
+          if h1 == gh1 && (h2 == gh2 || h2.isNone) then out := out ++ ds
+        pure out
+    for d in cands do
       let s := d.toString
       if s.endsWith "branch_effect_1" then
         if !(← FbmVerify.branchOk true) then continue
@@ -2835,8 +2913,11 @@ def FbmVerify.run (_deps : Array Term) : TacticM Unit := do
   -- the pure closers, as a must-apply (atomic rollback), before giving up.
   let acRflTac ← `(tactic| ac_rfl)
   -- Current-file `Spec`-family lemmas for no-dep callee resolution,
-  -- computed once per proof (see `tryAutoCallee`).
+  -- computed once per proof (see `tryAutoCallee`). The two-token
+  -- index is built here too (task 5): it costs one `lemmaProg` per
+  -- candidate per proof, and saves one per candidate per step.
   let autoCallees ← FbmVerify.localSpecThms
+  let (autoIndex, autoUnknown) ← FbmVerify.indexSpecThms autoCallees
   -- One pass over the current main goal. Returns true on progress.
   -- Single focus (no round-robin): every head lemma consumes its
   -- head token (or closes its goal), side conditions are `Prop`s
@@ -2941,7 +3022,7 @@ def FbmVerify.run (_deps : Array Term) : TacticM Unit := do
     -- first; auto-apply covers the new path. Candidate list cached per
     -- proof in `autoCallees` (a full-environment fold per step is
     -- prohibitive).
-    if ← FbmVerify.tryAutoCallee autoCallees then return true
+    if ← FbmVerify.tryAutoCallee autoCallees autoIndex autoUnknown then return true
     if ← FbmVerify.tryApply normTac then return true
     let some hd ← FbmVerify.headTok | return false
     match hd with

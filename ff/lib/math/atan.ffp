@@ -20,7 +20,7 @@ __den_zero:            /* n u v */
 ; /* @effect __den_zero: N U V == M @by-axiom "value sign(u)*⌊π/2*10ⁿ⌋; no atan spec; π/2 term via npi also unproven" */ /* n u v (v == 0) __den_zero == sign(u)*⌊π/2*10ⁿ⌋ */
 
 __quarter_pi: half_pi 2 / ; /* @effect __quarter_pi: N == M @by-axiom "value ⌊10ⁿ*π/4⌋; depends on half_pi/npi (π unproven)" */ /* n __quarter_pi == ⌊10ⁿ*π/4⌋ */
-__diff_sum: over over + bury - swap ; /* @effect __diff_sum: U V == U-V U+V @assume TEMPORARY: fbm_verify times out at whnf (checker scaling, task 5); revert to proved form when the checker scales */ /* u v __diff_sum == u-v u+v */
+__diff_sum: over over + bury - swap ; /* @effect __diff_sum: U V == U-V U+V */ /* u v __diff_sum == u-v u+v */
 
 __atan_pos_scaled:
   dup2 >
