@@ -73,14 +73,14 @@ __parts:
   atan_shared_seed_taylor_state
   __tail_loop
   atan_shared_scale_tail_result
-; /* @effect __parts: N U V == P Q @by-axiom "Taylor-series value unproven; no atan spec in Lean" */ /* n u v __parts == p q */
+; /* @effect __parts: N U V == P Q @by-axiom "Taylor-series value unproven; no atan spec in Lean" */
 
 _atan__core_scaled:
   rot
   dup
   [ rot __parts ] dip
   p/q*S
-; /* @effect _atan__core_scaled: N U V == M @by-axiom "no atan spec in Lean; depends on __parts" */ /* n u v _atan__core_scaled == ⌊10^n*atan(u/v)⌋ for reduced positive ratios */
+; /* @effect _atan__core_scaled: N U V == M @by-axiom "no atan spec in Lean; depends on __parts" */ /* ⌊10^n*atan(u/v)⌋ for reduced positive ratios */
 
 _atan__needs_pi4:
   dup2 + sqr bury sqr 2 * bury drop swap >

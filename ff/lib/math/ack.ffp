@@ -1,6 +1,6 @@
 .import ./num.ffp
 
-/* Buck's F0–F5: n __F_M -- F(M,n) */
+/* Buck’s 0 through F5 Equations */
 __F_0: 1 + ; /* @effect __F_0: N == M ensures M = N+1 */
 __F_1: 2 + ; /* @effect __F_1: N == M ensures M = N+2 */
 __F_2: 2 * ; /* @effect __F_2: N == M ensures M = 2*N */

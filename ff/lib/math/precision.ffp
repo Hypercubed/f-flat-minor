@@ -2,10 +2,10 @@
 .import ./arith.ffp
 
 /* Internal precision helpers shared by variable-precision math words. */
-n->S: 10 swap ^ ; /* @effect n->S: N == M requires 0 <= N ensures M = 10^N */ /* n n->S == 10ⁿ */
-n->S2: 2 * n->S ; /* @effect n->S2: N == M requires 0 <= N ensures M = 10^(2*N) */ /* n n->S2 == 10²ⁿ */
-n->K: 6 * 4 + 5 / 10 + ; /* @effect n->K: N == M ensures M = (6*N+4)/5+10 */ /* n n->K == ⌈6*n/5⌉+10 */
-p/q*S: n->S swap rot * swap / ; /* @effect p/q*S: P Q N == M requires Q != 0 ∧ 0 <= N ensures M = 10^N*P/Q */ /* p q n p/q*S == ⌊p*10ⁿ/q⌋₀ */
+n->S: 10 swap ^ ; /* @effect n->S: N == M requires 0 <= N ensures M = 10^N */
+n->S2: 2 * n->S ; /* @effect n->S2: N == M requires 0 <= N ensures M = 10^(2*N) */
+n->K: 6 * 4 + 5 / 10 + ; /* @effect n->K: N == M ensures M = (6*N+4)/5+10 */
+p/q*S: n->S swap rot * swap / ; /* @effect p/q*S: P Q N == M requires Q != 0 ∧ 0 <= N ensures M = 10^N*P/Q */ /* ⌊p*10ⁿ/q⌋₀ */
 
 /* @effect ntrunc: X N == M requires 0 <= N ∧ 10^N != 0 ensures M = X/10^N
    @by-proof have h10 : (10 : Int) ^ N.toNat ≠ 0 := (by induction N.toNat with | zero => decide | succ k ih => rw [Int.pow_succ]; exact Int.mul_ne_zero ih (by decide));
