@@ -14,4 +14,4 @@ clamp: dig max min ; .inline /* @effect clamp: LO HI X == Y requires LO <= HI en
 
 /* Division utilities */
 
-divrem: dup2 / rot swap % ; /* @effect divrem: A B == Q R requires B!=0 ensures Q = A/B ∧ R = A%B */
+divrem: dup2 / rot swap % ; /* @effect divrem: A B == A/B A%B requires B!=0 */

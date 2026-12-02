@@ -176,8 +176,8 @@ nln2:
   3 atanh-inv
   2 *
   10 /
-; /* @effect nln2: N == M @by-axiom "ln has no Lean spec; atanh-series value unproven (callee atanh-inv also unproven)" */ /* ⌊10^n*ln(2)⌋ */
+; /* @effect nln2: N == M @by-axiom "value ⌊10^n*ln(2)⌋; ln has no Lean spec; atanh-series value unproven (callee atanh-inv also unproven)" */ /* n nln2 == ⌊10^n*ln(2)⌋ */
 
-ilb: dup 1 > [ 1 >> ilb ++ ] [ drop 0 ] branch ; /* ⌊log2(x)⌋ */ /* @effect ilb: N == M requires 0 <= N ensures M = ilog2(N) @assume TEMPORARY: fbm_verify times out at whnf (checker scaling, task 5); revert to proved form when the checker scales */
-ilog: dup 10 >= [ 10 / ilog ++ ] [ drop 0 ] branch ; /*  ⌊log10(x)⌋ */ /* @effect ilog: N == M requires 0 <= N @by-axiom "tdiv countdown: checker cannot yet close composed-cond + recursion; revisit after checker grows" */
-iln: ilb __ln2 * __s / ; /* @effect iln: X == M requires 0 <= X @by-axiom "wrapper lift times out at whnf (200000 and 400000 heartbeats); ilog2 value unproven via lift" */ /* ⌊ln(x)⌋ */
+ilb: dup 1 > [ 1 >> ilb ++ ] [ drop 0 ] branch ; /* x ilb == ⌊log2(x)⌋ */ /* @effect ilb: N == ilog2(N) requires 0 <= N @assume TEMPORARY: fbm_verify times out at whnf (checker scaling, task 5); revert to proved form when the checker scales */
+ilog: dup 10 >= [ 10 / ilog ++ ] [ drop 0 ] branch ; /* x ilog == ⌊log10(x)⌋ */ /* @effect ilog: N == M requires 0 <= N @by-axiom "value ⌊log10(x)⌋; tdiv countdown: checker cannot yet close composed-cond + recursion; revisit after checker grows" */
+iln: ilb __ln2 * __s / ; /* @effect iln: X == M requires 0 <= X @by-axiom "value ⌊ln(x)⌋; wrapper lift times out at whnf (200000 and 400000 heartbeats); ilog2 value unproven via lift" */ /* x iln == ⌊ln(x)⌋ */

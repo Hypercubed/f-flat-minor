@@ -9,4 +9,4 @@ __closer: dup2 2 ^ / over 2 * + 3 / ; /* -effect __closer: X N == X N T requires
 __loop: __closer dup2 > [ nip __loop ] ? ; /* @effect __loop: X N == X N T @by-axiom "callee __closer parked (isDefEq timeout); Newton convergence unproven" */
 __cbrtn: dup 3 / __loop drop nip ; /* @effect __cbrtn: X == M @by-axiom "depends on parked __closer via __loop" */
 
-icbrt: dup sgn swap over * dup 1 > [ __cbrtn ] ? * ; /* @effect icbrt: X == M @by-axiom "no cbrt spec in Lean; Newton iteration via parked __closer" */ /* ⌊cbrt(x)⌋₀ */
+icbrt: dup sgn swap over * dup 1 > [ __cbrtn ] ? * ; /* @effect icbrt: X == M @by-axiom "value ⌊cbrt(x)⌋₀; no cbrt spec in Lean; Newton iteration via parked __closer" */ /* x icbrt == ⌊cbrt(x)⌋₀ */

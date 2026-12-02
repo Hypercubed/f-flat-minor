@@ -25,9 +25,8 @@ theorem fact_ne_zero (M : Int) : fact M ≠ 0 := by
   exact hN M.toNat
 */
 
-!: dup [ dup -- ! * ] [ drop 1 ] branch ; /* @effect !: N == M requires 0 <= N ensures M = fact(N)
-   @by-induction N - 1 */
-nck: dup2 - ! swap ! * [ ! ] dip / ; /* @effect nck: N K == C requires 0 <= K ∧ K <= N ensures C = fact(N)/(fact(K)*fact(N-K)) */ /* n k nck == C(n,k) */
+!: dup [ dup -- ! * ] [ drop 1 ] branch ; /* @effect !: N == fact(N) requires 0 <= N @by-induction N - 1 */
+nck: dup2 - ! swap ! * [ ! ] dip / ; /* @effect nck: N K == fact(N)/(fact(K)*fact(N-K)) requires 0 <= K ∧ K <= N */ /* n k nck == C(n,k) */
 
 /* Knuth operators */
 
