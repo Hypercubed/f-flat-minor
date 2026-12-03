@@ -478,7 +478,15 @@ def _split_bracketed(text):
     and `⌊...⌋₀` floors as single tokens (depth-counted, so nested
     quotations, literals, and spaced expressions stay one token).
     Paren depth is tracked alongside `[`/`]` and `⌊`/`⌋` so fold calls
-    like `foldr([A B -- C], ..A, Z)` remain one output element."""
+    like `foldr([A B -- C], ..A, Z)` remain one output element.
+    A floor may start a token or sit mid-token (`2*⌊sqrt(N>>2)⌋₀`);
+    either way the `⌊...⌋₀` span is kept whole, including spaces
+    inside it, and arithmetic following a leading floor (e.g.
+    `⌊sqrt(X)⌋₀^2`) stays in the same token — there is no special
+    leading-floor branch; the general branch handles it.
+    (Floor-awareness added 2026-12-02: opaque spec effects write
+    floors with spaced expressions, e.g. `⌊10^N * atan_ratio(U, V)⌋₀`
+    — without it the split broke them at the spaces.)"""
     def _bracket_end(j):
         depth = 0
         k = j
@@ -534,10 +542,6 @@ def _split_bracketed(text):
             end = _bracket_end(i)
             out.append(text[i:end])
             i = end
-        elif text[i] == "⌊":
-            end = _floor_end(i)
-            out.append(text[i:end])
-            i = end
         else:
             j = i
             paren_depth = 0
@@ -566,7 +570,6 @@ def _split_bracketed(text):
             out.append(text[i:j])
             i = j
     return out
-
 
 def _literal_inner_tokens(tok):
     inner = tok[1:-1].strip()

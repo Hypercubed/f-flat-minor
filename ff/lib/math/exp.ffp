@@ -126,7 +126,7 @@ ncosh:
 nsinh:
   [ nexp ] [ -1 * nexp ] bi2
   -
-  __floor_half
+  2 /
 ; /* @effect nsinh: N X == ⌊10^N * sinh(X)⌋₀ @by-axiom "nexp callee is unproven" */ /* n x nsinh == ⌊(nexp(n,x)-nexp(n,-x))/2⌋ */
 
 icosh: 0 swap ncosh ; /* @effect icosh: X == ⌊cosh(X)⌋₀ @by-axiom "ncosh callee is unproven" */ /* x icosh == ⌊cosh(x)⌋ via first-pass nexp wrapper */
