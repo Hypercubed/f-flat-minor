@@ -180,4 +180,4 @@ nln2:
 
 ilb: dup 1 > [ 1 >> ilb ++ ] [ drop 0 ] branch ; /* x ilb == ⌊log2(x)⌋ */ /* @effect ilb: N == ilog2(N) requires 0 <= N @by-induction N >> 1 */
 ilog: dup 10 >= [ 10 / ilog ++ ] [ drop 0 ] branch ; /* x ilog == ⌊log10(x)⌋ */ /* @effect ilog: N == ⌊log10(N)⌋₀ requires 0 <= N @by-axiom "tdiv countdown: checker cannot yet close composed-cond + recursion; revisit after checker grows" */
-iln: ilb __ln2 * __s / ; /* @effect iln: X == ⌊ln(X)⌋₀ requires 0 <= X @by-axiom "wrapper lift times out at whnf (200000 and 400000 heartbeats); ilog2 value unproven via lift" */ /* x iln == ⌊ln(x)⌋ */
+iln: ilb __ln2 * __s / ; /* @effect iln: X == ilog2(X)*69314718055994530941/100000000000000000000 requires 0 <= X @by-axiom "ilb-based approximation (ilog2 * ln2 / 10^20), not the true floor of ln; ilog2 value unproven via lift" */ /* x iln == ilog2(x) * ln2 / 10^20; approximation, not the true floor of ln */

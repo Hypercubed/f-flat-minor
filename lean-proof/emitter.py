@@ -455,10 +455,6 @@ def _split_bracketed(text):
                 raise ValueError(f"unclosed '[' in: {text!r}")
             out.append(text[i:j + 1])
             i = j + 1
-        elif text[i] == "⌊":
-            end = _floor_end(i)
-            out.append(text[i:end])
-            i = end
         else:
             j = i
             while j < n and not text[j].isspace() and text[j] != "[":
