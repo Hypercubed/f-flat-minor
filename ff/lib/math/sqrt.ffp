@@ -27,7 +27,8 @@ def Fbm.sqrt (a : Int) : Int := isqrt a
     Marked `@[simp]` so the `fbm_verify` closer rewrites stated
     `⌊sqrt X⌋₀` goals to the `isqrt X` form the composition
     lemmas produce. Axioms: standard only. -/
-@[simp] theorem floor_sqrt (a : Int) : Fbm.floor (Fbm.sqrt a) = isqrt a := rfl
+@[simp] theorem floor_sqrt (a : Int) : Fbm.floor (Fbm.sqrt a) = isqrt a := by
+  simp [Fbm.sqrt]
 */
 
 /* Exact integer square root via recursive digit-by-digit refinement. */
