@@ -45,4 +45,4 @@ _atanh__core_scaled:
   dup
   [ rot __parts ] dip
   p/q*S
-; /* @effect _atanh__core_scaled: N U V == M @by-axiom "value ⌊10^n*atanh(u/v)⌋; no atanh spec in Lean; depends on __parts" */ /* n u v _atanh__core_scaled == ⌊10^n*atanh(u/v)⌋ for reduced positive ratios */
+; /* @effect _atanh__core_scaled: N U V == ⌊10^N * atanh_ratio(U, V)⌋₀ @by-axiom "depends on __parts" */ /* n u v _atanh__core_scaled == ⌊10^n*atanh(u/v)⌋ for reduced positive ratios */

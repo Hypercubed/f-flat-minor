@@ -41,16 +41,25 @@ import Fbm.Interp
    math belongs here, sqrt-specific defs stay with sqrt). Bare
    `⌊e⌋` (floor toward -inf) is reserved. -/
 /-- Truncation at spec level: takes the toward-zero truncation of
-    an exact-root spec function. On `Int` this is the identity —
-    it exists so the `⌊...⌋₀` notation has a target and the
-    exact-vs-truncated distinction is explicit in effect text.
-    Named `Fbm.floor` for uniformity with `Fbm.sqrt`/`Fbm.gcd`
-    (the Lean-side name is unchanged, so the `floor_sqrt` bridge
-    in `sqrt.ffp` is untouched); effects never write the `floor(`
-    spelling (it is a clean problem). Bare `⌊...⌋` (floor toward
-    -inf) is reserved and rejected — always write `⌊...⌋₀`.
-    Not `@[simp]`; rewrite via `floor_sqrt`. -/
-def Fbm.floor (a : Int) : Int := a
+    a Rational spec value to `Int`. The transcendental spec
+    functions (`exp`, `cosh`, `sinh`, `atan`, `atanh`, `ln`,
+    `log10`, `cbrt`) are `Rat`-valued, so a scaled effect like
+    `⌊10^N * exp(X)⌋₀` truncates the rational scaled value —
+    this is what makes `nexp(1, 1) = 27` expressible (`10 * e`
+    is `27.18…` as a `Rat`, truncated toward zero to `27`).
+    `Int` arguments coerce to `Rat`, so an integer-valued
+    `⌊sqrt(X)⌋₀` is still just `sqrt(X)`. Bare `⌊...⌋` (floor
+    toward -inf) is reserved and rejected — always write
+    `⌊...⌋₀`. Not `@[simp]`; rewrite via `floor_sqrt`. -/
+def Fbm.floor (r : Rat) : Int := Int.tdiv r.num (r.den : Int)
+
+/-- Truncating an integer-valued `Rat` is the integer itself
+    (so an integer-valued `⌊sqrt(X)⌋₀` is still just `sqrt(X)`).
+    Marked `@[simp]` so `floor_sqrt` and the `fbm_verify` closer
+    rewrite `⌊↑n⌋₀` goals to `n`. -/
+@[simp] theorem Fbm.floor_intCast (n : Int) : Fbm.floor (n : Rat) = n := by
+  unfold Fbm.floor
+  simp
 namespace Fbm
 /-- Greatest common divisor on Int (F♭m `gcd(A,B)` in effects).
     Defined from `Nat.gcd` on magnitudes; `Fbm.gcd` is the Lean-side
@@ -59,9 +68,45 @@ namespace Fbm
     is an opaque spec function for assumed/proved lemmas, not
     computed by `step`. -/
 def gcd (a b : Int) : Int := (Nat.gcd a.natAbs b.natAbs : Int)
-/-- `⌊e⌋₀`: toward-zero truncation of an exact-root spec
-    expression (F♭m effects write `⌊sqrt(X)⌋₀` for the integer
-    root). Elaborates to the `Fbm.floor` application above: F♭m
+/-- Opaque spec functions for the transcendental words (`exp`,
+    `cosh`/`sinh`, `atan`/`atanh`, `ln`/`log10`, `cbrt`). Each is
+    a placeholder name so effects can state the value they
+    compute (`X == ⌊cosh(X)⌋₀`) instead of an opaque `M` — the
+    effect is readable, but the `opaque` declares nothing, so it
+    proves nothing about the word yet. They are `Rat`-valued:
+    the true exp / cosh / sinh / atan / atanh / ln / log10 /
+    cbrt are fractional, and an `Int`-valued spec cannot state
+    a scaled effect (`10 * exp(1)` is a multiple of 10, never
+    27 for `nexp(1, 1)`); the word returns the toward-zero
+    truncation `⌊10^N * f(X)⌋₀` of the rational scaled value.
+    `atan_ratio`/`atanh_ratio` take the ratio as two arguments
+    (`atan_ratio(U, V)` is `atan(u/v)` as a real ratio); writing
+    `atan(U / V)` would be integer `tdiv`, which truncates and
+    is the wrong statement. The `π` words (`npi`, `tau`,
+    `half_pi`, `__den_zero`, `__quarter_pi`) are NOT covered
+    here: `π` is a real constant, not an `Int`, and needs its
+    own design decision. When a real definition replaces an
+    `opaque` here, it MUST come from known-good mathematics
+    (the textbook definition), never from the ff word's body or
+    effect — a definition derived from the code would make the
+    verification circular (it would prove the word equals
+    itself) and could not catch a bad definition in the ff lib.
+    The dependency is math → spec → effect → word, never
+    word → spec. -/
+opaque exp (x : Int) : Rat
+opaque cosh (x : Int) : Rat
+opaque sinh (x : Int) : Rat
+opaque atan (x : Int) : Rat
+opaque atan_ratio (u v : Int) : Rat
+opaque atanh (x : Int) : Rat
+opaque atanh_ratio (u v : Int) : Rat
+opaque ln (x : Int) : Rat
+opaque log10 (x : Int) : Rat
+opaque cbrt (x : Int) : Rat
+/-- `⌊e⌋₀`: toward-zero truncation of a Rational spec
+    expression to `Int` (F♭m effects write `⌊sqrt(X)⌋₀` for the
+    integer root, `⌊10^N * exp(X)⌋₀` for the scaled exp).
+    Elaborates to the `Fbm.floor` application above: F♭m
     integer arithmetic truncates toward zero, while bare `⌊⌋`
     universally means floor toward -inf, which core Lean cannot
     represent — so bare `⌊...⌋` is reserved. `scoped` so a future

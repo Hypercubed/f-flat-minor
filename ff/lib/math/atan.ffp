@@ -43,7 +43,7 @@ __atan_pos_scaled:
     branch
   ]
   branch
-; /* @effect __atan_pos_scaled: N U V == M @by-axiom "value ⌊10ⁿ*atan(u/v)⌋; no atan spec; range-reduction identities unproven" */ /* n u v (u,v > 0) __atan_pos_scaled == ⌊10ⁿ*atan(u/v)⌋ */
+; /* @effect __atan_pos_scaled: N U V == ⌊10^N * atan_ratio(U, V)⌋₀ @by-axiom "range-reduction identities unproven" */ /* n u v (u,v > 0) __atan_pos_scaled == ⌊10ⁿ*atan(u/v)⌋ */
 
 __finite:
   atan_shared_sign_pair_product
@@ -61,9 +61,9 @@ _atan__scaled:
     branch
   ]
   branch
-; /* @effect _atan__scaled: N U V == M @by-axiom "value ⌊10ⁿ*atan(u/v)⌋₀; no atan spec; zero/denominator dispatch unproven" */ /* n u v _atan__scaled == ⌊10ⁿ*atan(u/v)⌋₀ */
+; /* @effect _atan__scaled: N U V == ⌊10^N * atan_ratio(U, V)⌋₀ @by-axiom "zero/denominator dispatch unproven" */ /* n u v _atan__scaled == ⌊10ⁿ*atan(u/v)⌋₀ */
 
-iatan: 0 swap 1 _atan__scaled ; /* @effect iatan: X == M @by-axiom "value ⌊atan(x)⌋₀; no atan spec in Lean" */ /* x iatan == ⌊atan(x)⌋₀ */
-natan: 1 _atan__scaled ; /* @effect natan: N X == M @by-axiom "value ⌊10ⁿ*atan(x)⌋₀; no atan spec in Lean" */ /* n x natan == ⌊10ⁿ*atan(x)⌋₀ */
-qatan: 0 bury _atan__scaled ; /* @effect qatan: U V == M @by-axiom "value ⌊atan(u/v)⌋₀; no atan spec in Lean" */ /* u v qatan == ⌊atan(u/v)⌋₀ */
-atan-inv: 1 swap _atan__scaled ; /* @effect atan-inv: N X == M @by-axiom "value ⌊10ⁿ*atan(1/x)⌋₀; no atan spec in Lean" */ /* n x atan-inv == ⌊10ⁿ*atan(1/x)⌋₀ */
+iatan: 0 swap 1 _atan__scaled ; /* @effect iatan: X == ⌊atan(X)⌋₀ @by-axiom "callee _atan__scaled is unproven" */ /* x iatan == ⌊atan(x)⌋₀ */
+natan: 1 _atan__scaled ; /* @effect natan: N X == ⌊10^N * atan(X)⌋₀ @by-axiom "callee _atan__scaled is unproven" */ /* n x natan == ⌊10ⁿ*atan(x)⌋₀ */
+qatan: 0 bury _atan__scaled ; /* @effect qatan: U V == ⌊atan_ratio(U, V)⌋₀ @by-axiom "callee _atan__scaled is unproven" */ /* u v qatan == ⌊atan(u/v)⌋₀ */
+atan-inv: 1 swap _atan__scaled ; /* @effect atan-inv: N X == ⌊10^N * atan_ratio(1, X)⌋₀ @by-axiom "callee _atan__scaled is unproven" */ /* n x atan-inv == ⌊10ⁿ*atan(1/x)⌋₀ */
