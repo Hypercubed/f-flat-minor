@@ -115,19 +115,19 @@ nexp:
   swap dup q< swap
   1 __parts
   q> p/q*S
-; /* @effect nexp: N X == M @by-axiom "value ⌊10ⁿ*eˣ⌋; __parts callee is unproven; no exponential spec in Lean" */ /* n x nexp == ⌊10ⁿ*eˣ⌋ */
+; /* @effect nexp: N X == ⌊10^N * exp(X)⌋₀ @by-axiom "__parts callee is unproven" */ /* n x nexp == ⌊10ⁿ*eˣ⌋ */
 
 ncosh:
   [ nexp ] [ -1 * nexp ] bi2
   +
   2 /
-; /* @effect ncosh: N X == M @by-axiom "value ⌊(nexp(n,x)+nexp(n,-x))/2⌋; nexp callee is unproven; no hyperbolic spec in Lean" */ /* n x ncosh == ⌊(nexp(n,x)+nexp(n,-x))/2⌋ */
+; /* @effect ncosh: N X == ⌊10^N * cosh(X)⌋₀ @by-axiom "nexp callee is unproven" */ /* n x ncosh == ⌊(nexp(n,x)+nexp(n,-x))/2⌋ */
 
 nsinh:
   [ nexp ] [ -1 * nexp ] bi2
   -
   __floor_half
-; /* @effect nsinh: N X == M @by-axiom "value ⌊(nexp(n,x)-nexp(n,-x))/2⌋; nexp callee is unproven; no hyperbolic spec in Lean" */ /* n x nsinh == ⌊(nexp(n,x)-nexp(n,-x))/2⌋ */
+; /* @effect nsinh: N X == ⌊10^N * sinh(X)⌋₀ @by-axiom "nexp callee is unproven" */ /* n x nsinh == ⌊(nexp(n,x)-nexp(n,-x))/2⌋ */
 
-icosh: 0 swap ncosh ; /* @effect icosh: X == M @by-axiom "value ⌊cosh(x)⌋; ncosh callee is unproven" */ /* x icosh == ⌊cosh(x)⌋ via first-pass nexp wrapper */
-isinh: 0 swap nsinh ; /* @effect isinh: X == M @by-axiom "value ⌊sinh(x)⌋; nsinh callee is unproven" */ /* x isinh == ⌊sinh(x)⌋ via first-pass nexp wrapper */
+icosh: 0 swap ncosh ; /* @effect icosh: X == ⌊cosh(X)⌋₀ @by-axiom "ncosh callee is unproven" */ /* x icosh == ⌊cosh(x)⌋ via first-pass nexp wrapper */
+isinh: 0 swap nsinh ; /* @effect isinh: X == ⌊sinh(X)⌋₀ @by-axiom "nsinh callee is unproven" */ /* x isinh == ⌊sinh(x)⌋ via first-pass nexp wrapper */

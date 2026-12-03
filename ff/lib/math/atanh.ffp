@@ -13,7 +13,7 @@
 
 __atanh_pos_scaled:
   _atanh__core_scaled
-; /* @effect __atanh_pos_scaled: N U V == M @by-axiom "value ⌊10ⁿ*atanh(u/v)⌋; no atanh spec; depends on _atanh__core_scaled" */ /* n u v (u,v > 0 and u < v) __atanh_pos_scaled == ⌊10ⁿ*atanh(u/v)⌋ */
+; /* @effect __atanh_pos_scaled: N U V == ⌊10^N * atanh_ratio(U, V)⌋₀ @by-axiom "depends on _atanh__core_scaled" */ /* n u v (u,v > 0 and u < v) __atanh_pos_scaled == ⌊10ⁿ*atanh(u/v)⌋ */
 
 __finite:
   atan_shared_sign_pair_product
@@ -26,9 +26,9 @@ _atanh__scaled:
   [ atan_shared_num_zero ]
   [ __finite ]
   branch
-; /* @effect _atanh__scaled: N U V == M @by-axiom "value ⌊10ⁿ*atanh(u/v)⌋₀; no atanh spec; zero dispatch unproven" */ /* n u v _atanh__scaled == ⌊10ⁿ*atanh(u/v)⌋₀ for |u| < |v| */
+; /* @effect _atanh__scaled: N U V == ⌊10^N * atanh_ratio(U, V)⌋₀ @by-axiom "zero dispatch unproven" */ /* n u v _atanh__scaled == ⌊10ⁿ*atanh(u/v)⌋₀ for |u| < |v| */
 
-iatanh: 0 swap 1 _atanh__scaled ; /* @effect iatanh: X == M @by-axiom "value ⌊atanh(x)⌋₀; no atanh spec in Lean" */ /* x iatanh == ⌊atanh(x)⌋₀ */
-natanh: 1 _atanh__scaled ; /* @effect natanh: N X == M @by-axiom "value ⌊10ⁿ*atanh(x)⌋₀; no atanh spec in Lean" */ /* n x natanh == ⌊10ⁿ*atanh(x)⌋₀ */
-qatanh: 0 bury _atanh__scaled ; /* @effect qatanh: U V == M @by-axiom "value ⌊atanh(u/v)⌋₀; no atanh spec in Lean" */ /* u v qatanh == ⌊atanh(u/v)⌋₀ */
-atanh-inv: 1 swap _atanh__scaled ; /* @effect atanh-inv: N X == M @by-axiom "value ⌊10ⁿ*atanh(1/x)⌋₀; no atanh spec in Lean" */ /* n x atanh-inv == ⌊10ⁿ*atanh(1/x)⌋₀ */
+iatanh: 0 swap 1 _atanh__scaled ; /* @effect iatanh: X == ⌊atanh(X)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */ /* x iatanh == ⌊atanh(x)⌋₀ */
+natanh: 1 _atanh__scaled ; /* @effect natanh: N X == ⌊10^N * atanh(X)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */ /* n x natanh == ⌊10ⁿ*atanh(x)⌋₀ */
+qatanh: 0 bury _atanh__scaled ; /* @effect qatanh: U V == ⌊atanh_ratio(U, V)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */ /* u v qatanh == ⌊atanh(u/v)⌋₀ */
+atanh-inv: 1 swap _atanh__scaled ; /* @effect atanh-inv: N X == ⌊10^N * atanh_ratio(1, X)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */ /* n x atanh-inv == ⌊10ⁿ*atanh(1/x)⌋₀ */

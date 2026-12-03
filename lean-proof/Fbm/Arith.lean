@@ -59,6 +59,35 @@ namespace Fbm
     is an opaque spec function for assumed/proved lemmas, not
     computed by `step`. -/
 def gcd (a b : Int) : Int := (Nat.gcd a.natAbs b.natAbs : Int)
+/-- Opaque spec functions for the transcendental words (`exp`,
+    `cosh`/`sinh`, `atan`/`atanh`, `ln`/`log10`, `cbrt`). Each is
+    a placeholder name so effects can state the value they
+    compute (`X == ⌊cosh(X)⌋₀`) instead of an opaque `M` — the
+    effect is readable, but the `opaque` declares nothing, so it
+    proves nothing about the word yet. `atan_ratio`/`atanh_ratio`
+    take the ratio as two arguments (`atan_ratio(U, V)` is
+    `atan(u/v)` as a real ratio); writing `atan(U / V)` would be
+    integer `tdiv`, which truncates and is the wrong statement.
+    The `π` words (`npi`, `tau`, `half_pi`, `__den_zero`,
+    `__quarter_pi`) are NOT covered here: `π` is a real constant,
+    not an `Int`, and needs its own design decision.
+    When a real definition replaces an `opaque` here, it MUST
+    come from known-good mathematics (the textbook definition),
+    never from the ff word's body or effect — a definition
+    derived from the code would make the verification circular
+    (it would prove the word equals itself) and could not catch
+    a bad definition in the ff lib. The dependency is
+    math → spec → effect → word, never word → spec. -/
+opaque exp (x : Int) : Int
+opaque cosh (x : Int) : Int
+opaque sinh (x : Int) : Int
+opaque atan (x : Int) : Int
+opaque atan_ratio (u v : Int) : Int
+opaque atanh (x : Int) : Int
+opaque atanh_ratio (u v : Int) : Int
+opaque ln (x : Int) : Int
+opaque log10 (x : Int) : Int
+opaque cbrt (x : Int) : Int
 /-- `⌊e⌋₀`: toward-zero truncation of an exact-root spec
     expression (F♭m effects write `⌊sqrt(X)⌋₀` for the integer
     root). Elaborates to the `Fbm.floor` application above: F♭m

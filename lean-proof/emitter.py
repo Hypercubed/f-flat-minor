@@ -62,7 +62,17 @@ _BINPREC = {"^": 80, "*": 70, "/": 70, "%": 70, "&": 70, "&&&": 70,
 _CMP_OPS = {"=", "==", "!=", "<", "<=", ">", ">="}
 
 _FBM_SPECS = {"gcd": ("Fbm.gcd", 2),
-              "sqrt": ("Fbm.sqrt", 1)}
+              "sqrt": ("Fbm.sqrt", 1),
+              "exp": ("Fbm.exp", 1),
+              "cosh": ("Fbm.cosh", 1),
+              "sinh": ("Fbm.sinh", 1),
+              "atan": ("Fbm.atan", 1),
+              "atan_ratio": ("Fbm.atan_ratio", 2),
+              "atanh": ("Fbm.atanh", 1),
+              "atanh_ratio": ("Fbm.atanh_ratio", 2),
+              "ln": ("Fbm.ln", 1),
+              "log10": ("Fbm.log10", 1),
+              "cbrt": ("Fbm.cbrt", 1)}
 
 
 def _tokenize_expr(s):
@@ -394,8 +404,35 @@ def _strip_brace_note(text):
 
 
 def _split_bracketed(text):
-    """Split on whitespace, keeping `[...]` groups as single tokens
-    (depth-counted, so nested literals stay one token)."""
+    """Split on whitespace, keeping `[...]` groups and `⌊...⌋₀`
+    floors as single tokens (depth-counted, so nested literals
+    and spaced expressions stay one token). A floor may start a
+    token or sit mid-token (`2*⌊sqrt(N>>2)⌋₀`); either way the
+    `⌊...⌋₀` span is kept whole, including spaces inside it.
+    A floor is an arithmetic expression, not a stack, so it never
+    contains a `[...]` quotation; the `⌊`/`⌋` depth count is
+    sufficient.
+    (Floor-awareness added 2026-12-02: opaque spec effects write
+    floors with spaced expressions, e.g. `⌊10^N * atan_ratio(U, V)⌋₀`
+    — without it the split broke them at the spaces.)"""
+    def _floor_end(j):
+        depth = 0
+        k = j
+        while k < n:
+            if text[k] == "⌊":
+                depth += 1
+            elif text[k] == "⌋":
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        if depth != 0:
+            raise ValueError(f"unclosed '⌊' in: {text!r}")
+        end = k + 1
+        if end < n and text[end] == "₀":
+            end += 1
+        return end
+
     out = []
     i, n = 0, len(text)
     while i < n:
@@ -418,10 +455,17 @@ def _split_bracketed(text):
                 raise ValueError(f"unclosed '[' in: {text!r}")
             out.append(text[i:j + 1])
             i = j + 1
+        elif text[i] == "⌊":
+            end = _floor_end(i)
+            out.append(text[i:end])
+            i = end
         else:
             j = i
             while j < n and not text[j].isspace() and text[j] != "[":
-                j += 1
+                if text[j] == "⌊":
+                    j = _floor_end(j)
+                else:
+                    j += 1
             out.append(text[i:j])
             i = j
     return out
