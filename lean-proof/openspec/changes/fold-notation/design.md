@@ -32,9 +32,14 @@ Current codebase constraints verified against `lean-proof/emitter.py`, `lean-pro
 ## Decisions
 
 1. **Relational `Spec`-based folds in `Fbm/Prover.lean` + `Classical.choice` wrappers**
-   - *Choice*: Define `foldrSpec`, `foldlSpec`, `reduceSpec`, `reduceLSpec : List Tok → Defs → List Int → ... → Prop` inductively using `Spec qb`, where each step pins the stack (top-first) to `[acc, x]` → `[c]` (right folds) or `[x, acc]` → `[acc']` (left folds), queue `[]`, `acts = []`, and `defs` preserved; wrap them into `noncomputable def` functions (`foldrFn`, `foldlFn`, `reduceFn`, `reduceLFn`) via `Classical.choice` (returning `0` or an arbitrary `Int` via `Inhabited Int` when unsatisfiable, or `Classical.choose` when `∃ c, ...`).
+   - *Choice*: Define `reduceSpec`, `reduceLSpec`, `foldlSpec`, and `foldrSpec` in `Fbm/Prover.lean` using `Spec qb` (top-first `Stack`), matching the runtime-probed `seq.ffp` semantics:
+     - `reduceSpec`: `[x] → c = x`; `(x :: y :: rest)` steps `[x, y] ↦ [xy]` then `reduceSpec ... (xy :: rest) c` (top-two-first right-associative fold).
+     - `reduceLSpec`: `[x] → c = x`; `(x :: y :: rest)` steps `reduceLSpec ... (y :: rest) acc` then `[x, acc] ↦ [c]`.
+     - `foldlSpec`: `[] → c = z`; `(x :: xs)` steps `foldlSpec ... xs z acc` then `[x, acc] ↦ [c]`.
+     - `foldrSpec`: `[] → c = z`; non-empty `xs → reduceSpec qb defs (xs ++ [z]) c` (because `foldr!` runs `pushtop reduce_r!`, placing `Z` at the bottom/left; probed `10 3 2 [10 * +] 1 foldr!` = `2401`).
+     Wrap them into `noncomputable def` functions (`foldrFn`, `foldlFn`, `reduceFn`, `reduceLFn`) via `Classical.choice` (`Classical.choose` when `∃ c, ...`, else `0`).
    - *Rationale*: A quotation body `qb : List Tok` is an opaque program, not a Lean `Int → Int → Int` function, so folds over quotations cannot be plain `List.foldr`. Defining the step with `Spec` avoids threading explicit fuel through `@effect` statements and reuses `execQ_ok_mono` + interpreter determinism for uniqueness lemmas (`foldrSpec_unique`, etc.). Keeping this in `Fbm/Prover.lean` avoids pulling `Spec` or `Prover` into `Fbm/Arith.lean` and avoids Mathlib.
-   - *Alternative rejected*: Parameterizing effects by raw `execQ fuel` — leaks fuel arithmetic into every caller statement.
+   - *Alternative rejected*: Parameterizing effects by raw `execQ fuel` — leaks fuel arithmetic into every caller statement. Also rejected defining `foldrSpec` with `z` on the right (`2032` for `[10 * +]` vs `2401` at runtime), which would produce a false axiom for `seq.ffp`'s `foldr!` and `foldr`.
 
 2. **Concrete `sum` / `product` mapped to `List.sum` / `List.prod`**
    - *Choice*: Translate `sum(xs)` and `product(xs)` in `_emit_expr` directly to `(List.sum <xs>)` and `(List.prod <xs>)` over `List Int`.

@@ -1,0 +1,12 @@
+.import <prelude>
+
+2 3 4 sum! .
+clr
+5 sum! .
+clr
+product! .
+clr
+5 product! .
+clr
+2 3 4 product! .
+clr

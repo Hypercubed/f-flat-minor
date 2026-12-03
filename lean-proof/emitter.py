@@ -46,6 +46,7 @@ _EXPR_TOKEN_RE = re.compile(r"""
     | (?P<lpar>\()
     | (?P<rpar>\))
     | (?P<comma>,)
+    | (?P<rest>\.\.[A-Za-z_][A-Za-z0-9_']*)
     | (?P<dot>\.)
     | (?P<lfloor>⌊)
     | (?P<rfloor0>⌋₀)
@@ -79,6 +80,26 @@ def _tokenize_expr(s):
     toks = []
     i = 0
     while i < len(s):
+        while i < len(s) and s[i].isspace():
+            i += 1
+        if i >= len(s):
+            break
+        if s[i] == "[":
+            depth = 0
+            j = i
+            while j < len(s):
+                if s[j] == "[":
+                    depth += 1
+                elif s[j] == "]":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            if depth != 0:
+                raise ExprError(f"unclosed '[' in {s!r}")
+            toks.append(("quot", s[i:j + 1]))
+            i = j + 1
+            continue
         m = _EXPR_TOKEN_RE.match(s, i)
         if not m or m.end() == i:
             raise ExprError(f"cannot parse {s!r} at {s[i:]!r}")
@@ -107,6 +128,10 @@ def _parse_expr(s):
         kind, val = next_tok()
         if kind == "num":
             left = ("num", val)
+        elif kind == "rest":
+            left = ("rest", val[2:])
+        elif kind == "quot":
+            left = ("quot", val)
         elif kind == "hash":
             left = ("restlen", val[1:])
         elif kind == "ident":
@@ -185,28 +210,71 @@ def _parse_expr(s):
     return ast
 
 
-def _emit_expr(ast, rest_name=None, in_floor=False):
+def _emit_expr(ast, rest_name=None, in_floor=False, slot_lookup=None, rest_names=None):
     kind = ast[0]
     if kind in ("num", "var"):
         return ast[1]
+    if kind == "rest":
+        raise ExprError(f"rest ..{ast[1]} can only be passed as a sequence argument")
+    if kind == "quot":
+        raise ExprError(f"quotation {ast[1]!r} can only be passed as a fold operator argument")
     if kind == "restlen":
         return f"({ast[1]}.length : Int)"
     if kind == "tonat":
         return f"({ast[1]}.toNat)"
     if kind == "floorn":
-        return f"⌊{_emit_expr(ast[1], rest_name=rest_name, in_floor=True)}⌋₀"
+        return f"⌊{_emit_expr(ast[1], rest_name=rest_name, in_floor=True, slot_lookup=slot_lookup, rest_names=rest_names)}⌋₀"
     if kind == "call":
+        if ast[1] in ("sum", "product"):
+            if len(ast[2]) != 1 or ast[2][0][0] != "rest":
+                raise ExprError(
+                    f"{ast[1]}(...) takes a single rest argument like ..R")
+            xs_name = ast[2][0][1]
+            if rest_names is not None and xs_name not in rest_names:
+                raise ExprError(f"unknown rest ..{xs_name} in {ast[1]}(...)")
+            lean_fn = "List.sum" if ast[1] == "sum" else "List.prod"
+            return f"({lean_fn} {xs_name})"
+        if ast[1] in ("foldr", "foldl", "reduce", "reduceL"):
+            want = 3 if ast[1] in ("foldr", "foldl") else 2
+            if len(ast[2]) != want:
+                raise ExprError(
+                    f"{ast[1]}(...) takes {want} arguments, got {len(ast[2])}")
+            q_arg, xs_arg = ast[2][0], ast[2][1]
+            if q_arg[0] != "quot":
+                raise ExprError(
+                    f"{ast[1]}(...) first argument must be a quotation like [A B -- C]")
+            q_body = slot_lookup(q_arg[1]) if slot_lookup is not None else None
+            if q_body is None:
+                raise ExprError(
+                    f"fold quotation {q_arg[1]!r} does not match any input quotation slot")
+            if xs_arg[0] != "rest":
+                raise ExprError(
+                    f"{ast[1]}(...) second argument must be a rest like ..R")
+            xs_name = xs_arg[1]
+            if rest_names is not None and xs_name not in rest_names:
+                raise ExprError(f"unknown rest ..{xs_name} in {ast[1]}(...)")
+            fold_fn = {
+                "foldr": "Fbm.foldrFn",
+                "foldl": "Fbm.foldlFn",
+                "reduce": "Fbm.reduceFn",
+                "reduceL": "Fbm.reduceLFn",
+            }[ast[1]]
+            if want == 2:
+                return f"({fold_fn} {q_body} defs {xs_name})"
+            z_lean = _emit_expr(ast[2][2], rest_name=rest_name, in_floor=in_floor,
+                                slot_lookup=slot_lookup, rest_names=rest_names)
+            return f"({fold_fn} {q_body} defs {xs_name} ({z_lean}))"
         if ast[1] == "iterates":
             if len(ast[2]) != 3:
                 raise ExprError(f"iterates(F,N,A) takes exactly 3 arguments, got {len(ast[2])}")
             f_ast, n_ast, a_ast = ast[2]
-            f_lean = _emit_expr(f_ast, rest_name=rest_name, in_floor=in_floor)
+            f_lean = _emit_expr(f_ast, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)
             if n_ast[0] == "tonat":
                 n_lean = f"{n_ast[1]}.toNat"
             else:
-                n_raw = _emit_expr(n_ast, rest_name=rest_name, in_floor=in_floor)
+                n_raw = _emit_expr(n_ast, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)
                 n_lean = f"{n_raw}.toNat"
-            a_lean = _emit_expr(a_ast, rest_name=rest_name, in_floor=in_floor)
+            a_lean = _emit_expr(a_ast, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)
             rn = rest_name or "rest"
             return f"SpecHist2 {f_lean} {n_lean} {a_lean} {rn}"
         if not ast[2]:
@@ -222,7 +290,7 @@ def _emit_expr(ast, rest_name=None, in_floor=False):
                     "bare sqrt(...) without an enclosing ⌊...⌋₀: "
                     "wrap in ⌊...⌋₀ or document exact-root intent")
             return (f"({target} "
-                    + " ".join(f"({_emit_expr(a, rest_name=rest_name, in_floor=in_floor)})"
+                    + " ".join(f"({_emit_expr(a, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)})"
                                  for a in ast[2]) + ")")
         if ast[1] in ("isqrt", "fsqrt"):
             raise ExprError(
@@ -236,20 +304,20 @@ def _emit_expr(ast, rest_name=None, in_floor=False):
             raise ExprError(
                 "floor(...) is not an effect spelling: "
                 "write ⌊...⌋₀ for the truncated form")
-        return ast[1] + " " + " ".join(_emit_expr(a, rest_name=rest_name, in_floor=in_floor) for a in ast[2])
+        return ast[1] + " " + " ".join(_emit_expr(a, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names) for a in ast[2])
     if kind == "neg":
-        return f"(-{_emit_expr(ast[1], rest_name=rest_name, in_floor=in_floor)})"
+        return f"(-{_emit_expr(ast[1], rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)})"
     if kind == "not":
-        return f"(¬ {_emit_expr(ast[1], rest_name=rest_name, in_floor=in_floor)})"
+        return f"(¬ {_emit_expr(ast[1], rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)})"
     if kind == "lnot":
-        return f"(lnot ({_emit_expr(ast[1], rest_name=rest_name, in_floor=in_floor)}))"
+        return f"(lnot ({_emit_expr(ast[1], rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)}))"
     if kind == "if":
-        return (f"(if {_emit_expr(ast[1], rest_name=rest_name, in_floor=in_floor)} then {_emit_expr(ast[2], rest_name=rest_name, in_floor=in_floor)} "
-                f"else {_emit_expr(ast[3], rest_name=rest_name, in_floor=in_floor)})")
+        return (f"(if {_emit_expr(ast[1], rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)} then {_emit_expr(ast[2], rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)} "
+                f"else {_emit_expr(ast[3], rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)})")
     if kind == "bin":
         op, l, r = ast[1], ast[2], ast[3]
-        le = _emit_expr(l, rest_name=rest_name, in_floor=in_floor)
-        re_ = _emit_expr(r, rest_name=rest_name, in_floor=in_floor)
+        le = _emit_expr(l, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)
+        re_ = _emit_expr(r, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)
         if op == "%":
             return f"(tmod ({le}) ({re_}))"
         if op == "/":
@@ -276,12 +344,14 @@ def _emit_expr(ast, rest_name=None, in_floor=False):
     raise ExprError(f"bad AST node {ast!r}")
 
 
-def translate_expr(s, coerce_cmp=False, rest_name=None, in_floor=False):
+def translate_expr(s, coerce_cmp=False, rest_name=None, in_floor=False,
+                   slot_lookup=None, rest_names=None):
     """Translate an effect expression to Lean. When `coerce_cmp` is
     True (whole output elements), a top-level comparison becomes
     `(if <cond> then 1 else 0)`."""
     ast = _parse_expr(s)
-    lean = _emit_expr(ast, rest_name=rest_name, in_floor=in_floor)
+    lean = _emit_expr(ast, rest_name=rest_name, in_floor=in_floor,
+                      slot_lookup=slot_lookup, rest_names=rest_names)
     if coerce_cmp and ast[0] == "bin" and ast[1] in _CMP_OPS:
         return f"(if {lean} then 1 else 0)"
     return lean
@@ -404,17 +474,26 @@ def _strip_brace_note(text):
 
 
 def _split_bracketed(text):
-    """Split on whitespace, keeping `[...]` groups and `⌊...⌋₀`
-    floors as single tokens (depth-counted, so nested literals
-    and spaced expressions stay one token). A floor may start a
-    token or sit mid-token (`2*⌊sqrt(N>>2)⌋₀`); either way the
-    `⌊...⌋₀` span is kept whole, including spaces inside it.
-    A floor is an arithmetic expression, not a stack, so it never
-    contains a `[...]` quotation; the `⌊`/`⌋` depth count is
-    sufficient.
-    (Floor-awareness added 2026-12-02: opaque spec effects write
-    floors with spaced expressions, e.g. `⌊10^N * atan_ratio(U, V)⌋₀`
-    — without it the split broke them at the spaces.)"""
+    """Split on whitespace, keeping `[...]` groups, `(...)` calls,
+    and `⌊...⌋₀` floors as single tokens (depth-counted, so nested
+    quotations, literals, and spaced expressions stay one token).
+    Paren depth is tracked alongside `[`/`]` and `⌊`/`⌋` so fold calls
+    like `foldr([A B -- C], ..A, Z)` remain one output element."""
+    def _bracket_end(j):
+        depth = 0
+        k = j
+        while k < n:
+            if text[k] == "[":
+                depth += 1
+            elif text[k] == "]":
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        if depth != 0:
+            raise ValueError(f"unclosed '[' in: {text!r}")
+        return k + 1
+
     def _floor_end(j):
         depth = 0
         k = j
@@ -433,6 +512,17 @@ def _split_bracketed(text):
             end += 1
         return end
 
+    def _quote_end(j):
+        k = j + 1
+        while k < n:
+            if text[k] == "\\" and k + 1 < n:
+                k += 2
+                continue
+            if text[k] == "'":
+                return k + 1
+            k += 1
+        return k
+
     out = []
     i, n = 0, len(text)
     while i < n:
@@ -441,31 +531,38 @@ def _split_bracketed(text):
         if i >= n:
             break
         if text[i] == "[":
-            depth = 0
-            j = i
-            while j < n:
-                if text[j] == "[":
-                    depth += 1
-                elif text[j] == "]":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                j += 1
-            if depth != 0:
-                raise ValueError(f"unclosed '[' in: {text!r}")
-            out.append(text[i:j + 1])
-            i = j + 1
+            end = _bracket_end(i)
+            out.append(text[i:end])
+            i = end
         elif text[i] == "⌊":
             end = _floor_end(i)
             out.append(text[i:end])
             i = end
         else:
             j = i
-            while j < n and not text[j].isspace() and text[j] != "[":
-                if text[j] == "⌊":
+            paren_depth = 0
+            while j < n:
+                ch = text[j]
+                if paren_depth == 0 and (ch.isspace() or ch == "["):
+                    break
+                if ch == "'":
+                    j = _quote_end(j)
+                elif ch == "(":
+                    paren_depth += 1
+                    j += 1
+                elif ch == ")":
+                    if paren_depth == 0:
+                        raise ValueError(f"unmatched ')' in: {text!r}")
+                    paren_depth -= 1
+                    j += 1
+                elif ch == "[":
+                    j = _bracket_end(j)
+                elif ch == "⌊":
                     j = _floor_end(j)
                 else:
                     j += 1
+            if paren_depth != 0:
+                raise ValueError(f"unclosed '(' in: {text!r}")
             out.append(text[i:j])
             i = j
     return out
@@ -513,6 +610,9 @@ def _parse_quot_slot(elem):
         return ("ptr", left, right)
     parts = inner.split()
     if len(parts) == 1:
+        r = _quot_rest_name(parts[0])
+        if r is not None:
+            return ("list", r)
         return ("var", parts[0])
     if len(parts) == 2:
         return ("cons_out", parts[0], parts[1])
@@ -1276,7 +1376,7 @@ class Gen:
 
 class Slot:
     """One quotation slot from an input element, with its generic
-    contract. `kind` is "ptr" / "ptr_val" / "fun" / "var"."""
+    contract. `kind` is "ptr" / "ptr_val" / "fun" / "list" / "var"."""
 
     def __init__(self, parsed):
         self.parsed = parsed
@@ -1294,6 +1394,7 @@ class Slot:
         self.x = None
         self.f = None
         self.name = None
+        self.list_name = None
 
 
 class Effect:
@@ -1394,6 +1495,16 @@ class Effect:
         # parses the effect itself, and cons's `[B]` is a quot value,
         # not a slot needing a contract.
         used = set(_effect_vars(self.in_elems + self.out_elems))
+        top_vars = {
+            e for e in self.in_elems + self.out_elems
+            if _parse_quot_slot(e) is None and _quot_rest_name(e) is None
+            and e not in ("...", "∅", "ERROR")
+            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", e)
+        }
+        top_vars.update(
+            r for r in (_quot_rest_name(e) for e in self.in_elems + self.out_elems)
+            if r is not None
+        )
         slot_i = 0
         for i, e in enumerate(self.in_elems):
             if self.name in ("eval", "cons", "?"):
@@ -1428,7 +1539,15 @@ class Effect:
                         return self.problem(
                             f"slot variable {v!r} collides with an effect variable")
                     used.add(v)
-                if s[0] == "ptr":
+                if s[0] == "list":
+                    slot.list_name = s[1]
+                    slot.form = "list"
+                    if slot.list_name in top_vars:
+                        return self.problem(
+                            f"list variable {slot.list_name!r} collides with an effect variable")
+                    top_vars.add(slot.list_name)
+                    used.add(slot.list_name)
+                elif s[0] == "ptr":
                     slot.in_rest, slot.in_vals = _parse_slot_side(s[1])
                     slot.out_rest, slot.out_vals = _parse_slot_side(s[2])
                     if slot.in_rest is None:
@@ -1464,11 +1583,18 @@ class Effect:
                       and out_rest_names == [sl.out_rest for sl in ptr_slots]
                       and len(self.out_elems) == len(ptr_slots))
         for sl in self.slots:
-            if sl.kind == "ptr" and not sl.out_vals:
+            if sl.kind == "list":
+                sl.form = "list"
+            elif sl.kind == "ptr" and not sl.out_vals:
                 sl.form = "value" if value_form else "stack"
             else:
                 sl.form = "value"
         self.value_form = value_form
+        self.scalar_in_vars = {
+            e for e in self.in_elems
+            if _parse_quot_slot(e) is None and _quot_rest_name(e) is None
+            and e not in ("...", "∅")
+        }
         # `where` / `ensures`: equational clauses only. Grammar gate
         # (W3): an ensures LHS must not be an input variable.
         # `rand`/`getc` keep their `where` range as an `ensures`
@@ -1542,20 +1668,133 @@ class Effect:
                     ren[v.lower()] = v.upper() + "1"
         return ren
 
+    def _rest_names_in_scope(self):
+        """Named rests available on input (`..R`, `..E`) plus `[..A]` list slots."""
+        names = set()
+        for e in self.in_elems:
+            r = _quot_rest_name(e)
+            if r is not None:
+                names.add(r)
+        for sl in self.slots:
+            if sl.kind == "list" and sl.list_name:
+                names.add(sl.list_name)
+        return names
+
+    def _find_slot(self, q_text):
+        """Find the input quotation slot matching `q_text` (handling shorthand
+        `[A B -- C]` against expanded `[..R A B -- ..R C]`)."""
+        s = _parse_quot_slot(q_text)
+        if s is None:
+            return None
+        if s[0] == "ptr":
+            in_r, in_vs = _parse_slot_side(s[1])
+            out_r, out_vs = _parse_slot_side(s[2])
+            for sl in self.slots:
+                if (sl.kind == "ptr"
+                        and sl.in_rest == in_r
+                        and sl.in_vals == in_vs
+                        and sl.out_rest == out_r
+                        and sl.out_vals == out_vs):
+                    return sl
+        elif s[0] == "ptr_val":
+            in_r, in_vs = _parse_slot_side(s[1])
+            for sl in self.slots:
+                if (sl.kind == "ptr_val"
+                        and sl.in_rest == in_r
+                        and sl.in_vals == in_vs
+                        and sl.out_val == s[2]):
+                    return sl
+        elif s[0] == "ptr_short":
+            in_vs = s[1].split()
+            out_v = s[2]
+            for sl in self.slots:
+                if (sl.kind == "ptr"
+                        and sl.in_rest == sl.out_rest
+                        and sl.in_vals == in_vs
+                        and sl.out_vals == [out_v]):
+                    return sl
+                if (sl.kind == "ptr_val"
+                        and sl.in_vals == in_vs
+                        and sl.out_val == out_v):
+                    return sl
+        return None
+
+    def _resolve_fold_quot(self, q_text):
+        """Resolve a fold operator quotation `[A B -- C]` to its input slot's
+        body variable and mark the slot as a fold operator."""
+        sl = self._find_slot(q_text)
+        if sl is None:
+            return None
+        sl.is_fold_op = True
+        return sl.body
+
     def _generic_body_hyp(self, slot):
         """The generic body contract for a value-form quot slot:
         `forall` over the frame R0 and queue qq0, the slot's declared
         inputs on top of the frame, the slot's outputs on top of the
-        frame. No dispatch stack is computed -- the unifier derives it."""
+        frame. No dispatch stack is computed -- the unifier derives it.
+        When the slot's input vars are local pattern variables (e.g.,
+        `[A B -- C]` in a fold), bind them locally (`∀` inputs, `∃` output)
+        instead of referencing outer stack variables."""
         in_vals = [f"({translate_expr(v)})" for v in reversed(slot.in_vals)]
         in_stack = " :: ".join(in_vals + ["R0"]) if in_vals else "R0"
-        out_vals = [f"({v})" for v in reversed(self._slot_out_value(slot))]
+        out_val_names = self._slot_out_value(slot)
+        out_vals = [f"({v})" for v in reversed(out_val_names)]
         out_stack = " :: ".join(out_vals + ["R0"]) if out_vals else "R0"
-        return (f"(hbody{slot.letter} : ∀ (R0 qq0 : Stack), Spec {slot.body} "
+        local_vars = [v for v in slot.in_vals
+                      if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", v)
+                      and (getattr(slot, "is_fold_op", False)
+                           or v not in getattr(self, "scalar_in_vars", set()))]
+        if local_vars:
+            local_in = f"({' '.join(local_vars)} : Int) "
+            out_ex = (f"∃ ({' '.join(out_val_names)} : Int), "
+                      if out_val_names else "")
+        else:
+            local_in = ""
+            out_ex = ""
+        return (f"(hbody{slot.letter} : ∀ {local_in}(R0 qq0 : Stack), {out_ex}Spec {slot.body} "
                 f"(fun st qu _ _ acts d => st = {in_stack} ∧ qu = qq0 ∧ "
                 f"acts = [] ∧ d = defs) "
                 f"(fun s' q' acts' d' => s' = {out_stack} ∧ q' = qq0 ∧ "
                 f"acts' = [] ∧ d' = defs))")
+
+    def _generic_list_hyp(self, slot):
+        """The generic body contract for a `[..A]` list-quotation slot:
+        evaluating the quotation pushes `A : Stack` onto the frame."""
+        return (f"(hbody{slot.letter} : ∀ (R0 qq0 : Stack), Spec {slot.body} "
+                f"(fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ "
+                f"acts = [] ∧ d = defs) "
+                f"(fun s' q' acts' d' => s' = {slot.list_name} ++ R0 ∧ q' = qq0 ∧ "
+                f"acts' = [] ∧ d' = defs))")
+
+    def _slot_with_items(self, active_stack_slot, stack_rests):
+        """Return (slot_binders, slot_hyps) for ptr/ptr_val/list slots."""
+        binders = []
+        hyps = []
+        list_names = [sl.list_name for sl in self.slots if sl.kind == "list"]
+        if list_names:
+            binders.append(f"({' '.join(list_names)} : Stack)")
+        body_binders = [sl.body for sl in self.slots
+                        if sl.kind in ("ptr", "ptr_val", "list")]
+        if body_binders:
+            binders.append(f"({' '.join(body_binders)} : List Tok)")
+        if stack_rests:
+            binders.append(f"({' '.join(stack_rests)} : Stack)")
+        for sl in self.slots:
+            if sl.kind in ("ptr", "ptr_val", "list"):
+                hyps.append(
+                    f"(hlookup{sl.code} : lookup defs {sl.code} = some {sl.body})")
+        for sl in self.slots:
+            if sl.kind not in ("ptr", "ptr_val", "list"):
+                continue
+            if sl.kind == "list":
+                hyps.append(self._generic_list_hyp(sl))
+            elif sl.form == "stack":
+                if sl is active_stack_slot:
+                    hyps.append(self._generic_stack_hyp(sl))
+            else:
+                hyps.append(self._generic_body_hyp(sl))
+        return binders, hyps
 
     def _generic_stack_hyp(self, slot):
         """The generic body contract for a stack-form quot slot (its
@@ -1830,19 +2069,30 @@ class Effect:
 
     def _emit_general(self):
         gen = self.gen
-        # --- input stack: `.. R` + elements, slots -> code vars. ---
+        # --- input stack: `.. R` (and optional second rest `.. E`) + elements, slots -> code vars. ---
         in_rest = None
+        in_rest2 = None
         if self.in_elems:
             in_rest = _quot_rest_name(self.in_elems[0])
+        if in_rest is not None and len(self.in_elems) > 1:
+            r2 = _quot_rest_name(self.in_elems[1])
+            if r2 is not None:
+                if r2 == in_rest:
+                    return self.problem(f"duplicate input rest ..{r2}")
+                in_rest2 = r2
         ins = []
         if in_rest is not None:
             ins.append(f".. {in_rest}")
+        if in_rest2 is not None:
+            ins.append(f".. {in_rest2}")
         slot_by_pos = {}
         for i, e in enumerate(self.in_elems):
             if _parse_quot_slot(e) is not None:
                 slot_by_pos[i] = e
         for i, e in enumerate(self.in_elems):
             if i == 0 and in_rest is not None:
+                continue
+            if i == 1 and in_rest2 is not None:
                 continue
             s = _parse_quot_slot(e)
             if s is not None:
@@ -1870,10 +2120,14 @@ class Effect:
                 s = re.sub(rf"\b{re.escape(k)}\b", v, s)
             return s
 
+        rest_names = self._rest_names_in_scope()
         wit = {}
         for lhs, rhs in self.where_eqs:
             try:
-                wit[lhs] = translate_expr(_rename(rhs))
+                wit[lhs] = translate_expr(
+                    _rename(rhs),
+                    slot_lookup=self._resolve_fold_quot,
+                    rest_names=rest_names)
             except ExprError as ex:
                 return self.problem(str(ex))
         out_rest = None
@@ -1962,7 +2216,10 @@ class Effect:
                 out_vals_btt.append(wit[e])
             else:
                 try:
-                    out_vals_btt.append(translate_expr(_rename(e), coerce_cmp=True))
+                    out_vals_btt.append(translate_expr(
+                        _rename(e), coerce_cmp=True,
+                        slot_lookup=self._resolve_fold_quot,
+                        rest_names=rest_names))
                 except ExprError as ex:
                     return self.problem(str(ex))
         # C-lift: an `(if ...)` output that is not a bare-variable test
@@ -2074,6 +2331,7 @@ class Effect:
         # --- `with` items, in order: rec parts, lit binders, C-var
         # binders, slot body binders, lit lookups, slot lookups,
         # body hyps, C-var hyps. ---
+        slot_binders, slot_hyps = self._slot_with_items(active_stack_slot, stack_rests)
         with_items = []
         if self.deps:
             parts = self._rec_prog_parts()
@@ -2085,30 +2343,14 @@ class Effect:
                 fun_binders.append(fb)
                 fun_hyps.append(hb)
                 fun_hyps.append(hl)
-            with_items = (binder_items + fun_binders + hself_hyps
-                          + hlit_hyps + fun_hyps + with_items)
+            with_items = (binder_items + fun_binders + slot_binders
+                          + hself_hyps + hlit_hyps + fun_hyps + slot_hyps)
         else:
             with_items.extend(f"(lit{k} : Int)" for k in range(len(self.spec_lit_bodies)))
             with_items.extend(c_binders)
-            body_binders = [sl.body for sl in self.slots if sl.kind in ("ptr", "ptr_val")]
-            if body_binders:
-                with_items.append(f"({' '.join(body_binders)} : List Tok)")
-            if stack_rests:
-                with_items.append(f"({' '.join(stack_rests)} : Stack)")
+            with_items.extend(slot_binders)
             with_items.extend(self._spec_lit_hyps())
-            for sl in self.slots:
-                if sl.kind in ("ptr", "ptr_val"):
-                    with_items.append(
-                        f"(hlookup{sl.code} : lookup defs {sl.code} = some {sl.body})")
-            for sl in self.slots:
-                if sl.kind not in ("ptr", "ptr_val"):
-                    continue
-                if sl.form == "stack" and sl is not active_stack_slot:
-                    continue
-                if sl.form == "stack":
-                    with_items.append(self._generic_stack_hyp(sl))
-                else:
-                    with_items.append(self._generic_body_hyp(sl))
+            with_items.extend(slot_hyps)
             with_items.extend(c_hyps)
             for fb, hb, hl in self._fun_slot_items():
                 with_items.append(fb)
@@ -2214,9 +2456,9 @@ def _parse_args(argv):
     return src_path, out_path, from_stdin
 
 
-def main():
-    src_path, out_path, from_stdin = _parse_args(sys.argv)
-    text = sys.stdin.read() if from_stdin else src_path.read_text()
+def generate(text, src_path=Path("<stdin>")):
+    """Generate Lean from flat ff text.
+    Returns (lean_text, problems, emitted_count)."""
     effects_list, lean_blocks, text2 = extract_effects(text)
     defs = parse_definitions(text2)
     gen = Gen(defs)
@@ -2405,11 +2647,24 @@ def main():
             out_lines.append("")
             emitted += 1
 
+    output = "\n".join(out_lines)
+    return output, problems, emitted
+
+
+def emit(text):
+    """Unit-test entry point: `lean, problems = emitter.emit(src)`."""
+    output, problems, _emitted = generate(text)
+    return output, problems
+
+
+def main():
+    src_path, out_path, from_stdin = _parse_args(sys.argv)
+    text = sys.stdin.read() if from_stdin else src_path.read_text()
+    output, problems, emitted = generate(text, src_path=src_path)
     if problems:
         print("generator: problems (no theorem emitted for these):", file=sys.stderr)
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
-    output = "\n".join(out_lines)
     if out_path is None:
         sys.stdout.write(output)
     else:

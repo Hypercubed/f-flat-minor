@@ -5,11 +5,11 @@ The system SHALL define fuel-free relational fold specifications `Fbm.foldrSpec`
 
 #### Scenario: Right-fold relational step contract
 - **WHEN** `Fbm.foldrSpec qb defs xs z c` is evaluated on an empty list `[]` or a non-empty list
-- **THEN** the base case holds iff `c = z`, and each step composes `Fbm.foldrSpec` with `Spec qb` taking top-first input stack `[acc, x]` to output `[c]` (with empty queue, empty `acts`, and `defs` preserved)
+- **THEN** the base case holds iff `c = z`, and for a non-empty list `xs` it holds iff `Fbm.reduceSpec qb defs (xs ++ [z]) c` (combining top elements right-associatively and combining `z` at the bottom/left, matching `seq.ffp`'s `pushtop reduce_r!`)
 
 #### Scenario: Left-fold relational step contract
 - **WHEN** `Fbm.foldlSpec qb defs xs z c` is evaluated on an empty list `[]` or a non-empty list
-- **THEN** the base case holds iff `c = z`, and each step composes `Spec qb` taking top-first input stack `[x, acc]` to output `[acc']` with `Fbm.foldlSpec qb defs xs acc' c`
+- **THEN** the base case holds iff `c = z`, and each step `(x :: xs)` composes `Fbm.foldlSpec qb defs xs z acc` with `Spec qb` taking top-first input stack `[x, acc]` to output `[c]` (with empty queue, empty `acts`, and `defs` preserved)
 
 #### Scenario: Unseeded reduce empty-stack rejection
 - **WHEN** `Fbm.reduceSpec qb defs [] c` or `Fbm.reduceLSpec qb defs [] c` is formed on an empty list
@@ -64,8 +64,8 @@ The system SHALL accept a frame rest followed by an element rest (`..F ..E`) on 
 - **THEN** the emitter and `fbm_effect` macro bind both `F : Stack` and `E : Stack` cleanly without duplicate-rest or non-leading-rest errors
 
 ### Requirement: Value-level fold contracts in ff/lib/seq/seq.ffp
-The system SHALL unpark the 9 `-effect` fold words (`reduce!`, `__reduce_r`, `reduce_r!`, `foldr!`, `__reduce_l`, `reduce_l!`, `foldl!`, `sum!`, `product!`) and strengthen `foldr`, `foldl`, `sum`, and `product` in `ff/lib/seq/seq.ffp` to use value-level fold `@effect` annotations, leaving non-fold `-effect` words and `@by-shape` words untouched and keeping the emitter, prelude Lean check, prove, and pin suites green.
+The system SHALL unpark the 9 working `-effect` fold words (`reduce!`, `__reduce_r`, `reduce_r!`, `foldr!`, `__reduce_l`, `reduce_l!`, `foldl!`, `sum!`, `product!`) and strengthen `foldr`, `foldl`, `sum`, and `product` in `ff/lib/seq/seq.ffp` to use value-level fold `@effect` annotations, leaving non-fold `-effect` words and `@by-shape` words untouched, and keeping the emitter, prelude Lean check, prove, and pin suites green. (`product!`'s definition was fixed from `[*] 1 reduce!` to `[*] 1 foldr!`; its runtime behavior is pinned by `ff/seq_bang.ffp` + `ff/seq_bang.out`.)
 
 #### Scenario: Fold suite passes prelude and regression checks
-- **WHEN** `lake build Fbm`, prelude regeneration, emitter, prelude Lean check, prove, and pin checks run after updating the 13 fold annotations in `ff/lib/seq/seq.ffp`
+- **WHEN** `lake build Fbm`, prelude regeneration, emitter, prelude Lean check, prove, and pin checks run after updating the 12 fold annotations in `ff/lib/seq/seq.ffp`
 - **THEN** the prelude compiles with 0 errors and all prove and pin checks pass, with fold modes (`@by-axiom` with dependency-naming reasons free of `@`-tokens and the word `"axiom"`) confirmed by the checker run
