@@ -446,13 +446,29 @@ partial def FbmEff.freshSupply (b : String) (taken : List Name) : Name :=
   let n := b.toName
   if n ∉ taken then n else FbmEff.freshSupply (b ++ "_") taken
 
+/-- Quotation declaration: the same statement either proved (`theorem ...
+    := by fbm_verify`) or trusted (`axiom`, for per-file verification's
+    imported words, which are proven in their own file's run). -/
+def FbmEff.elabQuotDecl (thm : TSyntax `ident)
+    (bnds : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (ty : Term)
+    (assume? : Option Syntax) : CommandElabM Unit := do
+  match assume? with
+  | some _ =>
+    -- Unused-hyp binders never occur in an axiom body; silence the
+    -- linter for the axiom only (mirrors the generic axiom branch).
+    elabCommand (← `(command| set_option linter.unusedVariables false in axiom $thm:ident $bnds:bracketedBinder* : $ty))
+  | none =>
+    elabCommand (← `(command| theorem $thm:ident $bnds:bracketedBinder* : $ty := by fbm_verify))
+
 /-- Quotation synthesis (2.1b): eval / cond-run / cond-discard / cons /
     fun shapes. Statements mirror the Python `_emit_spec_quot`
-    theorems exactly; proof is always bare `fbm_verify`. Slot layouts
-    are validated exactly (top position, rest matching); anything else
-    is a clean macro error. -/
+    theorems exactly; proof is bare `fbm_verify`, or an `axiom` under
+    `@by-axiom` / `@assume` (per-file verification's imported words).
+    Slot layouts are validated exactly (top position, rest matching);
+    anything else is a clean macro error. -/
 def FbmEff.elabQuot (stx thmStx progStx : Syntax)
-    (inSide outSide : FbmEff.Side) : CommandElabM Unit := do
+    (inSide outSide : FbmEff.Side)
+    (proof? : Option Syntax := none) (assume? : Option Syntax := none) : CommandElabM Unit := do
   let thm : TSyntax `ident := ⟨thmStx⟩
   let prog : Term := ⟨progStx⟩
   let prim := FbmEff.progPrim progStx
@@ -463,7 +479,10 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
   let withBndrs : Array (TSyntax `Lean.Parser.Term.bracketedBinder) :=
     withNodes.toArray.map fun n => (⟨n⟩ : TSyntax `Lean.Parser.Term.bracketedBinder)
   let withNames := withNodes.flatMap FbmEff.withBoundNames
-  if (stx.getArg 7).getNumArgs != 0 then
+  -- Only `@by-axiom` / `@assume` may ride a quotation shape (as an
+  -- axiom, proved in the word's own file); a tactic proof has nothing
+  -- to splice into or guide here.
+  if proof?.isSome then
     throwError m!"fbm_effect: quotation shapes take no proof clause"
   if ens?.isSome then
     throwError m!"fbm_effect: quotation shapes take no ensures"
@@ -568,8 +587,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
       let post ← `(term| fun s' q' acts' d' =>
         s' = $rT ∧ q' = $qqR ∧ acts' = [] ∧ d' = $defsR)
       let ty ← `(term| Spec ($prog) $pre $post)
-      elabCommand (← `(command|
-        theorem $thm:ident $bnds:bracketedBinder* : $ty := by fbm_verify))
+      FbmEff.elabQuotDecl thm bnds ty assume?
       return
     bnds := bnds.push
       (← `(bracketedBinder| ($hlookI : lookup $defsR $qR = some $bR)))
@@ -587,8 +605,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     let post ← `(term| fun s' q' acts' d' =>
       s' = $sT ∧ q' = $qqR ∧ acts' = [] ∧ d' = $defsR)
     let ty ← `(term| Spec ($prog) $pre $post)
-    elabCommand (← `(command|
-      theorem $thm:ident $bnds:bracketedBinder* : $ty := by fbm_verify))
+    FbmEff.elabQuotDecl thm bnds ty assume?
     return
   if tag == "cons" then
     let aName ← match
@@ -637,8 +654,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     let post ← `(term| fun s' q' acts' d' =>
       s' = ($lenT) :: $rT ∧ q' = $qqR ∧ acts' = [] ∧ d' = $dExt)
     let ty ← `(term| Spec ($prog) $pre $post)
-    elabCommand (← `(command|
-      theorem $thm:ident $bnds:bracketedBinder* : $ty := by fbm_verify))
+    FbmEff.elabQuotDecl thm bnds ty assume?
     return
   if tag == "fun" then
     let sIn := inSide.slots[0]!
@@ -697,8 +713,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     let post ← `(term| fun s' q' acts' d' =>
       s' = $inStack ∧ q' = $qqR ∧ acts' = [] ∧ d' = $defsR)
     let ty ← `(term| Spec ($prog) $pre $post)
-    elabCommand (← `(command|
-      theorem $thm:ident $bnds:bracketedBinder* : $ty := by fbm_verify))
+    FbmEff.elabQuotDecl thm bnds ty assume?
     return
   throwError m!"fbm_effect: unsupported quotation shape for {prim}"
 
@@ -787,17 +802,17 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
   -- synthesis; the straight-line rest rules below do not apply
   -- (input and output rests differ by design).
   if !inSide.slots.isEmpty || !outSide.slots.isEmpty then
-    FbmEff.elabQuot stx thmStx progStx inSide outSide
+    FbmEff.elabQuot stx thmStx progStx inSide outSide proof? assume?
     return
 
-  if assume?.isSome then
-    if ens?.isSome then
-      throwError m!"fbm_effect: @by-axiom takes no ensures (witnesses substitute into the stacks)"
-    -- `exact` rides with @by-axiom (fold `reduce!` observes the stack
-    -- via `depth`, so its assumed statement is `SpecExact`; the `ty`
-    -- builder below already selects `SpecExact` on the flag).
-    if flag?.isSome && flag? != some "exact" then
-      throwError m!"fbm_effect: @by-axiom takes no kind flag"
+  -- `@by-axiom` / `@assume` here also serves per-file verification's
+  -- imported words: an axiom states the *same* declaration its own
+  -- file proves, so `ensures` and every kind flag (exact/io/exit) are
+  -- allowed -- they shape the statement type below, and there are no
+  -- witnesses to substitute into a proof that does not exist. The
+  -- axiom branch silences the unused-variable linter.
+  -- (No `@by-axiom` restriction on ensures / kind flags: the type below
+  -- is built the same either way, and an axiom has no proof to weaken.)
   if inSide.errorTok then
     throwError m!"fbm_effect: ERROR is only allowed as the whole output"
   let isErr := outSide.errorTok
@@ -1384,6 +1399,7 @@ fbm_effect unit_getc_test [Tok.getc] ensures 0 ≤ N ∧ N < 256 io : == N
 fbm_effect unit_rand_test [Tok.rand] requires 0 < M ensures 0 ≤ N ∧ N < M io : M == N
 fbm_effect unit_exit_test [Tok.exit] exit : N ==
 fbm_effect unit_quot_test [Tok.eval] : .. R [.. R => .. S] == .. S
+fbm_effect unit_quot_axiom_test [Tok.eval] @by-axiom "unit test quot axiom" : .. R [.. R => .. S] == .. S
 fbm_effect unit_cond_glued_test [Tok.cond] requires F ≠ 0 : .. R F [.. R => .. S] == .. S
 fbm_effect unit_cons_test [Tok.cons] : .. R A [B] == .. R [A B]
 fbm_effect unit_byproof_test [Tok.dup] @by-proof (fbm_verify) : A == A A

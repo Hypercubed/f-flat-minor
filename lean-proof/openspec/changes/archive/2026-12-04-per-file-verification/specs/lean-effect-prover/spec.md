@@ -68,11 +68,14 @@ as a build error rather than a silent pass.
 - **THEN** the pipeline fails with a cycle error instead of
   verifying either file against the other's assumed effects
 
-## MODIFIED Requirements
-
 ### Requirement: test:lean pipeline shape
 `test:lean` SHALL run `check` per source file (each `.ff`/`.ffp`
 to verify), in dependency order, instead of one `prove` over the
 flat suites. A dependency failure SHALL fail the whole
 `test:lean`. The set of runs is the unit of trust: a single
 file's check is conditional on its dependencies' checks passing.
+
+#### Scenario: A dependency fails
+- **WHEN** a file's own check fails
+- **THEN** `test:lean` fails, and the files that import it do not
+  run (they would only be assuming its effects)

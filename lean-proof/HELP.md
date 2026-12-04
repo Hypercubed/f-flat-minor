@@ -606,7 +606,9 @@ frame the rest, `∅` the empty stack, `[Q => ...]` quotation
 slots (code vars ride UPPERCASE). `requires` carries the
 pre-translated `cond_lean`; `where` equations arrive already
 substituted into the outputs (never as `ensures`). Quotation
-shapes take no proof clause and no `ensures`. Examples: `drop`
+shapes take no proof clause except `@by-axiom` / `@assume`
+(emitted as an axiom for per-file verification's imported
+words) and no `ensures`. Examples: `drop`
 (`: ... A == ...`), `clr` (`exact : ... == ∅`), `rand`
 (`requires (0 < M) ensures (0 <= N ∧ N < M) io : M == N`),
 `range` (`with (...) @by-proof (...) : A B == ...`). Full
@@ -688,10 +690,15 @@ theorem are grouped under its statement; generator problems
 become extra `not ok` tests. Assumed axioms report as passing
 tests with the assumption visible: `ok N - <effect text>` plus
 a `# ASSUMED: <justification>` diagnostic (the suite stays green
-while every open assumption is named). TAP is the only output
-(no flag, no friendly report), so `prove` can run it directly.
-Exit 0 when every emitted theorem proves and the generator
-reported no problems, 1 otherwise. The generated Lean is kept
+while every open assumption is named). Each run also prints a
+`# proven N, assumed M` comment after its plan, so a per-file
+run's conditional nature is visible at a glance (a source
+`@by-axiom` word and an imported word are both assumed; paste-in
+`@lean` blocks are not theorems and are not counted). TAP is the
+only output (no flag, no friendly report); the chomp layer runs
+one such stream per source file. Exit 0 when every emitted
+theorem proves and the generator reported no problems, 1
+otherwise. The generated Lean is kept
 in a temp
 file (path printed to stderr on failure) so the failing theorem
 can be opened. Lean is resolved as `lean` on PATH, else
@@ -702,20 +709,47 @@ flattens (`shell/ff-preprocess.sh --pp node`, backend selectable:
 go|deno|bun|node — every file, `.ff` and `.ffp` alike, since the
 preprocessor walks directive-free files as a no-op), the pipe
 carries the flat text, and check.py verifies (`... | python3
-check.py --stdin`, which reads the program from stdin and forwards
-it via `emitter.py --stdin`; provenance comments use the
-`<stdin>` marker). TAP names the effect text from the `/-- word:
-@effect ... -/` doc comments and nothing names a file. check.py
-has NO `--pp` flag and spawns no preprocessor — an old check.py
-`--pp` once meant "use preprocessor", while the shell's `--pp`
-selects a backend; do not "restore compatibility" by adding one.
-`test:lean` is two roots: the `:prelude`-cached flat file via
-stdin (`python3 check.py --stdin < ./build/prelude.flat.ff` — the
-whole library in one run; new annotated lib files ride the prelude
-imports, no chomp change) plus the primitives test file through
-the identical pipe. Single file: `chomp check -- <file>` (from
-lean-proof/) pipes the file the same way, always reruns, and a
-failing proof fails the task; `:build` keeps the oleans fresh.
+check.py --stdin --prove-file <file>`, which reads the program
+from stdin and forwards it via `emitter.py --stdin --prove-file`;
+provenance comments use the `<stdin>` marker). TAP names the
+effect text from the `/- word: @effect ... -/` doc comments and
+nothing names a file. check.py has NO `--pp` flag and spawns no
+preprocessor — an old check.py `--pp` once meant "use
+preprocessor", while the shell's `--pp` selects a backend; do not
+"restore compatibility" by adding one.
+
+### Per-file verification (the source file is the unit)
+
+The preprocessor delimits every source file's inlined content with
+`/* @ff-file-begin <path> */` ... `/* @ff-file-end <path> */` marks
+(ordinary block comments, so nothing downstream sees them).
+`emitter.py --prove-file <file>` reads those marks and: emits Prog
+definitions for every word in the flattened program, emits
+`fbm_effect` proof theorems only for the words whose `@effect`
+annotation sits in `<file>`, and emits every other annotated
+word's effect as a Lean `axiom` with the same name, binders and
+statement (`@by-axiom "imported from <path>"`; imported axioms are
+emitted before the local theorems so the prover's same-file callee
+lookup finds them). An annotated word with no definition, or a
+prove-file with no marks, is a loud problem — nothing is dropped
+silently. Primitives (`dup`, `+`, `?`, ...) need no ff definition
+and are handled by their Tok programs and Spec lemmas.
+
+The set of runs is the unit of trust. `test:lean` runs one `check`
+per annotated source file — 21 of them, in import order via
+`prove --exec ./check-file.sh` (core before everything, `pred`
+before `arith` before `precision`, ...) — so each word is proven
+exactly once per full run, in its own file's run. Each run prints
+`# proven N, assumed M` and reports each assumed word with
+`# ASSUMED: <justification>`. A single-file run is CONDITIONAL: its
+imported words are axioms, so it can pass while a dependency is
+broken (and a failing file fails the whole `prove` gate). A cyclic
+import is refused by the preprocessor itself
+(`Preprocessor: import cycle: a -> b -> a`), because a cycle would
+leave both sides assumed and neither proven. Single file by hand:
+`chomp check -- <file>` (from lean-proof/) pipes the file the same
+way, always reruns, and a failing proof fails the task; `:build`
+keeps the oleans fresh.
 
 ## Contract system: the new checker (emitter.py, 2026-11-30)
 
