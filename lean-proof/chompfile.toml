@@ -27,19 +27,23 @@ run = '''
   touch $TARGET
 '''
 
-# Flattened prelude: flattening runs here in the chomp layer via
+# Flattened library suites: flattening runs here in the chomp layer via
 # shell/ff-preprocess.sh (never inside check.py), rebuilt only when
-# the library, the preprocessor, or the shell helper changes.
-# test:lean feeds the cached flat file to check.py on stdin.
+# the suite's own sources, the preprocessor, or the shell helper
+# changes. test:lean feeds each cached flat file to check.py.
 # Backend is `--pp node` (node exists on the chomp box; switch
 # with --pp go|deno|bun|node).
+# Each suite is flattened from its own root, so seq can run without
+# math: core.ff standalone, math.ffp (pulls core transitively),
+# seq.ffp (pulls core transitively). Core theorems therefore run
+# multiple times (once per suite that inlines them). String and
+# time are skipped (no separate suites; string defs still inline
+# transitively where math/prn imports them).
 [[task]]
-name = 'prelude'
-target = './build/prelude.flat.ff'
+name = 'core-flat'
+target = './build/core.flat.ff'
 deps = [
-  '../ff/lib/prelude.ffp',
-  '../ff/lib/**/*.ffp',
-  '../ff/lib/**/*.ff',
+  '../ff/lib/core/core.ff',
   '../node/bin/ff-preprocess.ts',
   '../node/src/**/*.ts',
   '../shell/ff-preprocess.sh',
@@ -47,7 +51,41 @@ deps = [
 ]
 run = '''
   mkdir -p ./build
-  ../shell/ff-preprocess.sh --pp node ../ff/lib/prelude.ffp > $TARGET
+  ../shell/ff-preprocess.sh --pp node ../ff/lib/core/core.ff > $TARGET
+'''
+
+[[task]]
+name = 'math-flat'
+target = './build/math.flat.ff'
+deps = [
+  '../ff/lib/math/math.ffp',
+  '../ff/lib/math/**/*.ffp',
+  '../ff/lib/core/core.ff',
+  '../ff/lib/string/**/*.ffp',
+  '../node/bin/ff-preprocess.ts',
+  '../node/src/**/*.ts',
+  '../shell/ff-preprocess.sh',
+  '../shell/_ff-common.sh',
+]
+run = '''
+  mkdir -p ./build
+  ../shell/ff-preprocess.sh --pp node ../ff/lib/math/math.ffp > $TARGET
+'''
+
+[[task]]
+name = 'seq-flat'
+target = './build/seq.flat.ff'
+deps = [
+  '../ff/lib/seq/seq.ffp',
+  '../ff/lib/core/core.ff',
+  '../node/bin/ff-preprocess.ts',
+  '../node/src/**/*.ts',
+  '../shell/ff-preprocess.sh',
+  '../shell/_ff-common.sh',
+]
+run = '''
+  mkdir -p ./build
+  ../shell/ff-preprocess.sh --pp node ../ff/lib/seq/seq.ffp > $TARGET
 '''
 
 # Single file: run the generate + Lean pipeline on one file.
@@ -61,7 +99,7 @@ run = '''
 # is no extension branching). :build is a cached dep so the oleans
 # exist before `lake env lean` runs; invalidation is always (a
 # single check is never cached) and ok-only so a failing proof
-# fails the task. Backend is `--pp node` like :prelude.
+# fails the task. Backend is `--pp node` like the *-flat tasks.
 [[task]]
 name = 'check'
 args = ['FILE']
@@ -102,21 +140,23 @@ run = '''
   python3 pins/pins.py
 '''
 
-# Two roots: the whole library via the chomp-flattened prelude
-# (one run verifies every annotated lib file in the tree --
-# core.ff, pred.ffp, arith.ffp -- since flattening inlines all
-# definitions; files with no `@effect` are skipped silently),
-# plus the primitives test file raw (standalone: its only import
-# is tap.ffp, no lib definitions needed, so no flattening).
-# Only prelude pays the preprocess cost. Each theorem carries a
-# `/-- word: @effect ... -/` doc comment with effect text only,
-# no file:line (flattened lines are unmappable) -- TAP names the
-# effect text and nothing names a file.
+# Four roots, one per suite: the chomp-flattened core / math / seq
+# files (each run verifies the annotated words in that flattened
+# closure -- math and seq inline core, so core theorems run multiple
+# times; files with no `@effect` are skipped silently), plus the
+# primitives test file raw (standalone: its only import is tap.ffp,
+# no lib definitions needed, so no flattening). String and time have
+# no suite. Each flat file pays one preprocess at build time.
+# Each theorem carries a `/-- word: @effect ... -/` doc comment with
+# effect text only, no file:line (flattened lines are unmappable) --
+# TAP names the effect text and nothing names a file.
 [[task]]
 name = 'test:lean'
 deps = [
   ':build',
-  ':prelude',
+  ':core-flat',
+  ':math-flat',
+  ':seq-flat',
   ':pins',
   './check.py',
   './emitter.py',
@@ -126,5 +166,5 @@ serial = true
 invalidation = 'always'
 validation = 'ok-only'
 run = '''
-  prove --exec "python3 check.py" ./build/prelude.flat.ff ../ff/__tests__/primitives.test.ffp
+  prove --exec "python3 check.py" ./build/core.flat.ff ./build/math.flat.ff ./build/seq.flat.ff ../ff/__tests__/primitives.test.ffp
 '''
