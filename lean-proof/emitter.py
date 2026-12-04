@@ -406,6 +406,9 @@ IO_PRIMS = {"putc", "putn", ".", "exit", "rand", "clock", "getc"}
 
 LEAN_HEADER = "import Fbm.Prover\nimport Fbm.Arith\nimport Fbm.EffectMacro\nopen scoped Fbm"
 
+# Line before the first emitted effect declaration; check.py counts from it.
+DECLARATIONS_MARKER = "-- @ff-effect-declarations"
+
 # Calls returning a Stack (list splice) in @effect outputs.
 KNOWN_LIST_FUNCS = {"intRange", "SpecIter", "SpecHist2", "iterates"}
 
@@ -820,14 +823,17 @@ def _split_proof_clauses(body):
 
 def extract_effects(text):
     """Strip ordinary /* */ comments, keeping @effect bodies.
-    Returns (effects_list, lean_blocks, text_without_comments)."""
+    Returns (effects_list, lean_blocks, text_without_comments); each
+    effects_list entry is `(line, body, offset)` so the caller can
+    attribute the annotation to a source file via the boundary marks."""
     effects_list = []
     lean_blocks = []
     for m in re.finditer(r"/\*(.*?)\*/", text, flags=re.S):
         body = m.group(1).strip()
         if body.startswith("@effect"):
             line = text.count("\n", 0, m.start()) + 1
-            effects_list.append((line, body[len("@effect"):].strip()))
+            effects_list.append((line, body[len("@effect"):].strip(),
+                                 m.start()))
         elif body.startswith("@lean"):
             line = text.count("\n", 0, m.start()) + 1
             lean_body = body[len("@lean"):].strip()
@@ -839,6 +845,87 @@ def extract_effects(text):
             lean_blocks.append((line, lean_body))
     text2 = re.sub(r"/\*(.*?)\*/", " ", text, flags=re.S)
     return effects_list, lean_blocks, text2
+
+
+# ---------------------------------------------------------------------------
+# File boundary marks (per-file verification). The TypeScript
+# preprocessor delimits every source file's inlined content with
+# `/* @ff-file-begin <path> */` ... `/* @ff-file-end <path> */`. Marks are
+# ordinary block comments, so they cost nothing downstream; here they
+# let the emitter say which file defines each word and owns each
+# `@effect` annotation.
+# ---------------------------------------------------------------------------
+
+FILE_MARK_RE = re.compile(r"^/\*\s*@ff-file-(begin|end) (.*?)\s*\*/$", re.M)
+
+
+def _file_segments(text):
+    """Split flattened text into `[(path, start, end)]` by file boundary
+    marks, outer file first at each nesting level: each file's own content
+    is the runs between its children's regions. `path` is the file's path
+    as the preprocessor saw it (realpath for files on disk). Raises
+    ValueError on unbalanced or mismatched marks."""
+    segments = []
+    stack = []
+    pos = 0
+    for m in FILE_MARK_RE.finditer(text):
+        if m.start() > pos and stack:
+            segments.append((stack[-1], pos, m.start()))
+        kind, path = m.group(1), m.group(2).strip()
+        if kind == "begin":
+            stack.append(path)
+        else:
+            if not stack:
+                raise ValueError(
+                    f"file boundary end without a begin: {path}")
+            opened = stack.pop()
+            if opened != path:
+                raise ValueError(
+                    f"file boundary mismatch: begin {opened}, end {path}")
+        pos = m.end()
+    if stack:
+        raise ValueError(f"unterminated file boundary: {stack[-1]}")
+    if pos < len(text) and text[pos:].strip() and stack:
+        segments.append((stack[-1], pos, len(text)))
+    return segments
+
+
+def _strip_comments(text):
+    return re.sub(r"/\*(.*?)\*/", " ", text, flags=re.S)
+
+
+def _segment_at(segments, offset):
+    """The path owning `offset`, or None when the offset is outside any
+    marked region (markerless input)."""
+    for path, start, end in segments:
+        if start <= offset <= end:
+            return path
+    return None
+
+
+def _def_files(text, segments):
+    """{word: defining path} for every definition in the flattened text,
+    using the boundary marks. `None` for markerless input."""
+    if not segments:
+        return {}
+    owners = {}
+    for path, start, end in segments:
+        for name in parse_definitions(_strip_comments(text[start:end])):
+            owners[name] = path
+    return owners
+
+
+def _short_path(path, root=None):
+    """A readable path for messages: relative to the prove file's
+    directory when possible, else the raw path."""
+    if path is None:
+        return "<unmarked>"
+    if root is not None:
+        try:
+            return str(Path(path).resolve().relative_to(root))
+        except ValueError:
+            pass
+    return path
 
 
 def _char_literal_ints(tok):
@@ -2028,6 +2115,14 @@ class Effect:
             return self.problem(f"{name!r} needs a named input rest")
         prog = self._prog_app()
         suffix = self.suffix
+        # The proof clause rides before the colon (macro grammar order),
+        # exactly as in `_emit_general`.
+        just = self.by_assume if self.by_assume is not None else self.by_shape
+        clause = ""
+        if just is not None:
+            self.out_lines.append(f"-- ASSUMED: {just}")
+            esc = just.replace("\\", "\\\\").replace('"', '\\"')
+            clause = f' @by-axiom "{esc}"'
         if name == "eval":
             if len(self.in_elems) != 2 or len(self.out_elems) != 1:
                 return self.problem("eval needs `..R [..R -- ..S] == ..S`")
@@ -2038,7 +2133,7 @@ class Effect:
             out_rest, _out_vals = _parse_slot_side(slot[2])
             if out_rest is None:
                 return self.problem("eval needs a bare-rest slot output")
-            stmt = (f"fbm_effect {self.ln}_effect{suffix} {prog} : "
+            stmt = (f"fbm_effect {self.ln}_effect{suffix} {prog}{clause} : "
                     f".. {in_rest} [.. {in_rest} => .. {out_rest}] == .. {out_rest}")
         elif name == "cons":
             if len(self.in_elems) != 3 or len(self.out_elems) != 2:
@@ -2048,7 +2143,7 @@ class Effect:
             if slot is None or slot[0] != "var":
                 return self.problem("cons needs a `[B]` quotation variable")
             b = slot[1]
-            stmt = (f"fbm_effect {self.ln}_effect{suffix} {prog} : "
+            stmt = (f"fbm_effect {self.ln}_effect{suffix} {prog}{clause} : "
                     f".. {in_rest} {a} [{b}] == .. {in_rest} [{a} {b}]")
         else:  # "?"
             if len(self.in_elems) != 3 or len(self.out_elems) != 1:
@@ -2087,9 +2182,12 @@ class Effect:
                 if stmt_out is None:
                     stmt_out = in_rest
             stmt = (f"fbm_effect {self.ln}_effect{suffix} {prog} "
-                    f"requires {self.cond_lean} : "
+                    f"requires {self.cond_lean}{clause} : "
                     f".. {in_rest} {flag} [.. {in_rest} => .. {stmt_out}] "
                     f"== .. {stmt_out}")
+        # An imported quotation primitive is trusted (proved in its own
+        # file's run), so it emits the same statement as an axiom. The
+        # local path still emits a bare theorem (proved below).
         self.out_lines.append(f"/- {self.name}: @effect {self.effect_body} -/")
         self.out_lines.append(stmt)
         return True
@@ -2486,40 +2584,83 @@ class Effect:
 def _parse_args(argv):
     args = list(argv)
     from_stdin = False
+    prove_file = None
     if "--stdin" in args[1:]:
         from_stdin = True
         args = [args[0]] + [a for a in args[1:] if a != "--stdin"]
+    if "--prove-file" in args[1:]:
+        i = args.index("--prove-file")
+        if i + 1 >= len(args):
+            print("emitter: --prove-file needs a path", file=sys.stderr)
+            sys.exit(2)
+        prove_file = args[i + 1]
+        args = args[:i] + args[i + 2:]
+    elif any(a.startswith("--prove-file=") for a in args[1:]):
+        arg = next(a for a in args[1:] if a.startswith("--prove-file="))
+        prove_file = arg.split("=", 1)[1]
+        args = [a for a in args if a != arg]
     if len(args) == 2 and args[1] in ("-h", "--help"):
-        print("usage: emitter.py in.ff [out.lean|-]")
-        print("       emitter.py --stdin [out.lean|-] < flattened.ff")
+        print("usage: emitter.py [--prove-file PATH] in.ff [out.lean|-]")
+        print("       emitter.py [--prove-file PATH] --stdin [out.lean|-] < flattened.ff")
+        print("  --prove-file  prove only that source file's words; emit every "
+              "other annotated word's effect as an axiom")
         sys.exit(0)
     if from_stdin:
         if len(args) > 2:
-            print("usage: emitter.py --stdin [out.lean|-] < flattened.ff",
-                  file=sys.stderr)
+            print("usage: emitter.py [--prove-file PATH] --stdin [out.lean|-] "
+                  "< flattened.ff", file=sys.stderr)
             sys.exit(2)
         src_path = Path("<stdin>")
         out_arg = args[1] if len(args) == 2 else None
     else:
         if len(args) < 2 or len(args) > 3:
-            print("usage: emitter.py in.ff [out.lean|-]", file=sys.stderr)
+            print("usage: emitter.py [--prove-file PATH] in.ff [out.lean|-]",
+                  file=sys.stderr)
             sys.exit(2)
         src_path = Path(args[1])
-        out_arg = args[2] if len(args) > 3 else None
         out_arg = args[2] if len(args) == 3 else None
     out_path = None if out_arg in (None, "-") else Path(out_arg)
-    return src_path, out_path, from_stdin
+    return src_path, out_path, from_stdin, prove_file
 
 
-def generate(text, src_path=Path("<stdin>")):
+def generate(text, src_path=Path("<stdin>"), prove_file=None):
     """Generate Lean from flat ff text.
-    Returns (lean_text, problems, emitted_count)."""
+
+    Without `prove_file` every annotated word is proven, as before. With
+    it, that source file is the unit of verification: only its words get
+    `fbm_effect` proof theorems, and every other annotated word's effect
+    is emitted as an axiom with the same name and statement -- trusted
+    because that word is proven in its own file's run.
+
+    Returns (lean_text, problems, (proven, assumed))."""
     effects_list, lean_blocks, text2 = extract_effects(text)
     defs = parse_definitions(text2)
     gen = Gen(defs)
+    segments = _file_segments(text)
+    def_files = _def_files(text, segments)
+    prove_path = Path(prove_file).resolve() if prove_file else None
 
     out_lines = [LEAN_HEADER]
     problems = []
+    marked_files = {Path(p).resolve() for p, _s, _e in segments}
+    if prove_path is not None:
+        if not segments:
+            problems.append(
+                f"--prove-file {prove_file}: no file boundary marks in the "
+                "flattened input (flatten it with the TypeScript "
+                "preprocessor: ff-preprocess.sh --pp node)")
+        elif prove_path not in marked_files:
+            problems.append(
+                f"--prove-file {prove_file}: that file has no boundary "
+                "marks in the flattened input (is it the file that was "
+                "flattened?)")
+    # Which file owns each annotation. A word is local to the explicit
+    # file when its `@effect` sits inside that file's region; everything
+    # else is imported (and must then be defined somewhere here).
+    # Ownership is per annotation, not per word: one file may annotate
+    # a word defined in another (e.g. the root re-annotating an imported
+    # word), and each annotation is classified by its own position.
+    effect_owner = {}
     for lean_line, lean_body in lean_blocks:
         if lean_body.startswith("-- ERROR:"):
             problems.append(
@@ -2536,7 +2677,7 @@ def generate(text, src_path=Path("<stdin>")):
     effect_text = {}
     effect_line = {}
     effect_full = {}
-    for src_line, e in effects_list:
+    for src_line, e, eff_off in effects_list:
         m = re.match(r"^([^\s:]+):\s+(.*)$", e, re.DOTALL)
         if m:
             word, body = m.group(1), m.group(2)
@@ -2574,6 +2715,8 @@ def generate(text, src_path=Path("<stdin>")):
         effects.setdefault(word, []).append(
             (in_elems, out_elems, cond, where_text, else_error,
              by_proof, by_ind, by_assume, by_shape))
+        effect_owner.setdefault(word, []).append(
+            _segment_at(segments, eff_off))
         effect_text.setdefault(word, []).append(core_body)
         effect_line.setdefault(word, []).append(src_line)
         effect_full.setdefault(word, []).append(re.sub(r"\s*\n\s*", " ", e))
@@ -2588,6 +2731,37 @@ def generate(text, src_path=Path("<stdin>")):
             out_lines.append("")
             del effects[name]
 
+    if prove_path is not None:
+        # Every word must be classified: an annotated word with no
+        # definition cannot be local or imported, so say so loudly.
+        for name in list(effects):
+            # Primitives (Tok vocabulary) have no ff definition: the Lean
+            # side knows their programs and Spec lemmas natively.
+            if name in def_files or name in PRIMS:
+                continue
+            problems.append(
+                f"{name}: @effect has no definition in the flattened program")
+            out_lines.append(
+                f"-- {lean_name(name)}: no theorem emitted: annotation without a definition")
+            out_lines.append("")
+            del effects[name]
+        # The other half: every word the explicit file defines must
+        # appear in the flattened program. Matching marks alone are not
+        # sufficient -- a stale or wrong flattening would otherwise
+        # prove a silent subset.
+        try:
+            src_text = Path(prove_file).read_text()
+        except OSError as ex:
+            problems.append(
+                f"--prove-file {prove_file}: cannot read explicit file: {ex}")
+            src_text = None
+        if src_text is not None:
+            for w in parse_definitions(_strip_comments(src_text)):
+                if w not in defs:
+                    problems.append(
+                        f"{w}: defined in {prove_file} but missing from "
+                        f"the flattened program")
+
     entries = []
     for name in effects:
         expanded = []
@@ -2596,30 +2770,67 @@ def generate(text, src_path=Path("<stdin>")):
             body = effect_text[name][idx]
             src_line = effect_line[name][idx]
             full = effect_full[name][idx]
+            owner = effect_owner[name][idx]
             if else_error:
-                expanded.append((in_elems, out_elems, cond, where_text,
+                expanded.append((owner, in_elems, out_elems, cond, where_text,
                                  body, src_line, full, by_proof, by_ind, by_assume, by_shape))
                 try:
                     neg = negate_cond(cond)
                 except ExprError:
                     neg = f"¬ ({cond})"
-                expanded.append((in_elems, ["ERROR"], neg, None,
+                expanded.append((owner, in_elems, ["ERROR"], neg, None,
                                  body + " [else ERROR]", src_line,
                                  full + " [else ERROR]", None, None, None, None))
             else:
-                expanded.append((in_elems, out_elems, cond, where_text,
+                expanded.append((owner, in_elems, out_elems, cond, where_text,
                                  body, src_line, full, by_proof, by_ind, by_assume, by_shape))
-        for idx, (in_elems, out_elems, cond, where_text, body, src_line,
+        for idx, (owner, in_elems, out_elems, cond, where_text, body, src_line,
                   full, by_proof, by_ind, by_assume, by_shape) in enumerate(expanded):
-            entries.append((name, idx, len(expanded), in_elems, out_elems,
+            entries.append((name, idx, len(expanded), owner, in_elems, out_elems,
                             cond, where_text, body, src_line, full,
                             by_proof, by_ind, by_assume, by_shape))
 
-    emitted = 0
     prog_emitted = set()
     ctxs = []
-    for (name, idx, n_effects, in_elems, out_elems, cond, where_text,
+    for (name, idx, n_effects, owner, in_elems, out_elems, cond, where_text,
          effect_body, src_line, _full, by_proof, by_ind, by_assume, by_shape) in entries:
+        if prove_path is not None and owner is None:
+            # Not local, and not importable either: the annotation sits
+            # outside every file boundary mark, so no marked region owns
+            # it. Say so loudly instead of axiomatizing it as imported.
+            msg = (f"{name}: @effect is outside any file boundary mark "
+                   f"(unclassified word: neither local nor imported)")
+            problems.append(msg)
+            out_lines.append(
+                f"-- {lean_name(name)}: no theorem emitted: {msg}")
+            out_lines.append("")
+            continue
+        local = prove_path is None or (
+            owner is not None
+            and Path(owner).resolve() == prove_path)
+        assumed_here = False
+        if not local:
+            if by_shape is not None:
+                # Already a shape-only axiom; same statement as its own run.
+                assumed_here = True
+            else:
+                # Imported word: same declaration name, binders and
+                # statement, no proof. The prover's same-file callee
+                # lookup finds the axiom exactly as it finds a theorem.
+                # `by_ind` is kept: it selects the `exact` statement
+                # family for stack-exact programs (only the proof clause
+                # is replaced -- `by_assume` wins the clause branch -- so
+                # the axiom keeps the locally proved statement shape).
+                # Quotation primitives (eval/cons/?) axiomatize through
+                # the same path; `_emit_quot` appends the `@by-axiom`
+                # clause for them.
+                by_proof = None
+                src = def_files.get(name)
+                by_assume = ("imported from " +
+                             _short_path(src, prove_path.parent)
+                             if src is not None else
+                             "imported primitive (proven in its own file's run)")
+                assumed_here = True
         ctx = Effect(gen, name, idx, n_effects, in_elems, out_elems, cond,
                      where_text, else_error=False, by_proof=by_proof,
                      by_ind=by_ind, by_assume=by_assume,
@@ -2628,6 +2839,7 @@ def generate(text, src_path=Path("<stdin>")):
                      by_shape=by_shape)
         if not ctx.prepare():
             continue
+        ctx.is_assumed = assumed_here
         ctxs.append(ctx)
 
     # Prog defs up front, in dependency order (callee before caller).
@@ -2697,13 +2909,33 @@ def generate(text, src_path=Path("<stdin>")):
             f"List Tok := {gen.progs[w]}")
         prog_emitted.add(w)
 
+    if prove_path is not None:
+        # Imported axioms first: the prover's same-file callee lookup only
+        # sees constants declared above the theorem that uses them.
+        ctxs.sort(key=lambda c: 0 if c.is_assumed else 1)
+    # Everything after this line is a declaration this pipeline emits
+    # (one per annotated effect); everything before it -- header, pasted
+    # `@lean` blocks, Prog defs -- is not a theorem to report. check.py
+    # counts from here, so a verbatim `@lean` block's own theorems do
+    # not inflate the proven/assumed counts. The marker is unconditional:
+    # an input with only an `@lean` helper (no annotated effects) must
+    # still report zero declarations rather than counting the helper.
+    out_lines.append(DECLARATIONS_MARKER)
+    proven = assumed = 0
     for ctx in ctxs:
-        if ctx.emit():
-            out_lines.append("")
-            emitted += 1
+        if not ctx.emit():
+            continue
+        out_lines.append("")
+        # An axiom is anything without a proof: a source `@by-axiom` /
+        # `@assume` / `@by-shape` clause, or a word imported from another
+        # file in prove-file mode.
+        if ctx.by_assume is not None or ctx.by_shape is not None:
+            assumed += 1
+        else:
+            proven += 1
 
     output = "\n".join(out_lines)
-    return output, problems, emitted
+    return output, problems, (proven, assumed)
 
 
 def emit(text):
@@ -2713,9 +2945,10 @@ def emit(text):
 
 
 def main():
-    src_path, out_path, from_stdin = _parse_args(sys.argv)
+    src_path, out_path, from_stdin, prove_file = _parse_args(sys.argv)
     text = sys.stdin.read() if from_stdin else src_path.read_text()
-    output, problems, emitted = generate(text, src_path=src_path)
+    output, problems, (proven, assumed) = generate(
+        text, src_path=src_path, prove_file=prove_file)
     if problems:
         print("generator: problems (no theorem emitted for these):", file=sys.stderr)
         for p in problems:
@@ -2725,9 +2958,10 @@ def main():
     else:
         out_path.write_text(output)
     where = "stdout" if out_path is None else str(out_path)
-    print(f"generator: wrote {where} ({emitted} theorem(s) emitted, {len(problems)} problem(s))",
-          file=sys.stderr)
+    print(f"generator: wrote {where} ({proven} theorem(s), {assumed} axiom(s), "
+          f"{len(problems)} problem(s))", file=sys.stderr)
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

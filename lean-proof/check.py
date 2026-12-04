@@ -3,6 +3,7 @@
 
     python3 check.py in.ff [--lean LEAN_BIN]
     ../shell/ff-preprocess.sh --pp BACKEND FILE | python3 check.py --stdin [--lean LEAN_BIN]
+    ../shell/ff-preprocess.sh --pp node FILE | python3 check.py --stdin --prove-file FILE
 
 Two input modes: a real file on disk (read directly -- the flat
 prelude cache and standalone files like the primitives test), or
@@ -11,6 +12,13 @@ all definitions; the chomp layer runs it, never this file).
 check.py pipes the text via `emitter.py` (file arg or `--stdin`
 to match) and uses `<stdin>` as the provenance marker for piped
 input. Pass `--generator <script>` to use a different generator.
+
+`--prove-file FILE` makes FILE the unit of verification: the
+generator proves only FILE's words and emits every other
+annotated word's effect as an axiom (proven in that word's own
+file's run). The run then reports `# proven N, assumed M` in its
+TAP output, because such a run is conditional on its
+dependencies' runs passing.
 
 Runs the generator on the file, passes the generated Lean to
 `lake env lean --json`, and reports each result as a TAP version
@@ -55,13 +63,18 @@ HERE = Path(__file__).resolve().parent
 GENERATOR = HERE / "emitter.py"
 
 THEOREM_RE = re.compile(r"^(?:theorem|axiom|fbm_effect) (\S+)")
+# Emitted declarations start after this line (see emitter.py). Anything
+# above it -- the Lean header, pasted `@lean` blocks, Prog defs -- is not
+# a theorem this pipeline reports.
+DECLARATIONS_MARKER = "-- @ff-effect-declarations"
 DOC_RE = re.compile(r"^/--? (.*) -/$")
 ASSUMED_RE = re.compile(r"^-- ASSUMED:\s*(.*)$")
 # (2.1c-ii) `fbm_effect ... @by-axiom "<justification>"` declarations
 # carry the assumption in the clause itself (plus the `-- ASSUMED:`
 # source comment the generator writes above them).
 FBM_ASSUME_RE = re.compile(r"@(?:by-axiom|assume)\s+\"((?:[^\"\\\\]|\\\\.)*)\"")
-SUMMARY_RE = re.compile(r"(\d+) theorem\(s\) emitted, (\d+) problem\(s\)")
+SUMMARY_RE = re.compile(
+    r"(\d+) theorem\(s\), (\d+) assumed, (\d+) problem\(s\)")
 
 
 def resolve_lean(explicit):
@@ -90,23 +103,26 @@ def resolve_lake(explicit):
     return None
 
 
-def run_generator(src_path, generator=GENERATOR):
+def run_generator(src_path, generator=GENERATOR, prove_file=None):
     """Run the generator (emitter.py by default, or --generator)
     on src_path. Returns (lean_text, stderr, returncode)."""
-    proc = subprocess.run(
-        [sys.executable, str(generator), str(src_path)],
-        capture_output=True, text=True)
+    cmd = [sys.executable, str(generator), str(src_path)]
+    if prove_file:
+        cmd += ["--prove-file", str(prove_file)]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
     return proc.stdout, proc.stderr, proc.returncode
 
 
-def run_generator_stdin(flat_text, generator=GENERATOR):
+def run_generator_stdin(flat_text, generator=GENERATOR, prove_file=None):
     """Run the generator --stdin on flattened text (read from stdin).
     The theorems are named by effect text; provenance comments
     use the generator's `<stdin>` marker. Returns (lean_text,
     stderr, returncode)."""
+    cmd = [sys.executable, str(generator), "--stdin"]
+    if prove_file:
+        cmd += ["--prove-file", str(prove_file)]
     proc = subprocess.run(
-        [sys.executable, str(generator), "--stdin"],
-        input=flat_text, capture_output=True, text=True)
+        cmd, input=flat_text, capture_output=True, text=True)
     return proc.stdout, proc.stderr, proc.returncode
 
 
@@ -150,7 +166,14 @@ def parse_theorems(lean_text):
     text above an axiom, or None for proven theorems."""
     lines = lean_text.splitlines()
     theorems = []
+    start = 0
+    for idx, line in enumerate(lines):
+        if line.strip() == DECLARATIONS_MARKER:
+            start = idx + 1
+            break
     for i, line in enumerate(lines):
+        if i < start:
+            continue
         m = THEOREM_RE.match(line)
         if not m:
             continue
@@ -162,17 +185,19 @@ def parse_theorems(lean_text):
             d = DOC_RE.match(back)
             if d and ": @effect " in d.group(1):
                 name = d.group(1).replace(": @effect ", ": ", 1)
-        if is_axiom:
-            for back in lines[max(0, i - 3):i]:
+        # The `-- ASSUMED:` comment sits directly above the declaration's
+        # doc comment, with a blank line separating declarations: stop the
+        # scan at that blank line, or the previous word's axiom would be
+        # read as this (proven) word's assumption.
+        if is_axiom or line.startswith("fbm_effect"):
+            for back in reversed(lines[max(0, i - 3):i]):
+                if not back.strip():
+                    break
                 a = ASSUMED_RE.match(back)
                 if a:
                     assumed = a.group(1).strip()
-        elif line.startswith("fbm_effect"):
-            for back in lines[max(0, i - 3):i]:
-                a = ASSUMED_RE.match(back)
-                if a:
-                    assumed = a.group(1).strip()
-            if assumed is None:
+                    break
+            if assumed is None and line.startswith("fbm_effect"):
                 m2 = FBM_ASSUME_RE.search(line)
                 if m2:
                     assumed = m2.group(1).strip()
@@ -190,6 +215,18 @@ def theorem_for(theorems, gen_line):
         else:
             break
     return best
+
+
+def count_results(theorems, grouped):
+    """Successful proven/assumed counts for the `# proven N, assumed M`
+    summary. A declaration Lean rejected is neither proven nor assumed
+    (a failed axiom proves nothing either)."""
+    failed = set(grouped.keys())
+    n_assumed = sum(1 for t in theorems
+                    if len(t) > 3 and t[3] and t[1] not in failed)
+    n_proven = sum(1 for t in theorems
+                   if (len(t) <= 3 or not t[3]) and t[1] not in failed)
+    return n_proven, n_assumed
 
 
 def emit_tap(theorems, grouped, problem_lines, unmapped):
@@ -252,13 +289,18 @@ def main():
                         help="Lake binary (default: lake on PATH, else ~/.elan/bin/lake)")
     parser.add_argument("--generator", default=None,
                         help="generator script (default: emitter.py)")
+    parser.add_argument("--prove-file", default=None, metavar="FILE",
+                        help="prove only FILE's words; emit other annotated "
+                             "words' effects as axioms (needs a flattened "
+                             "input with file boundary marks)")
     args = parser.parse_args()
 
     generator = HERE / args.generator if args.generator else GENERATOR
 
     if args.stdin:
         flat_text = sys.stdin.read()
-        lean_text, gen_stderr, gen_rc = run_generator_stdin(flat_text, generator)
+        lean_text, gen_stderr, gen_rc = run_generator_stdin(
+            flat_text, generator, args.prove_file)
     else:
         if not args.input:
             print("usage: python3 check.py in.ff | "
@@ -269,7 +311,8 @@ def main():
         if not src_path.exists():
             print(f"check: no such file: {src_path}", file=sys.stderr)
             return 1
-        lean_text, gen_stderr, gen_rc = run_generator(src_path, generator)
+        lean_text, gen_stderr, gen_rc = run_generator(
+            src_path, generator, args.prove_file)
 
     lean_bin = resolve_lean(args.lean)
     if lean_bin is None:
@@ -324,8 +367,13 @@ def main():
     # Nothing else may go to stdout or prove cannot parse it;
     # the temp-file path goes to stderr instead.
     total = len(theorems) + len(problem_lines) + len(unmapped)
+    n_proven, n_assumed = count_results(theorems, grouped)
     print("TAP version 13")
     print(f"1..{total}")
+    # How much of this run was actually proven: with --prove-file the
+    # imported words are axioms, so the run is conditional on their own
+    # files' runs. Zero assumed is the whole-program (flat suite) mode.
+    print(f"# proven {n_proven}, assumed {n_assumed}")
     _n, tap_failed = emit_tap(theorems, grouped, problem_lines, unmapped)
     if tap_failed:
         print(f"generated Lean kept at {lean_path}", file=sys.stderr)

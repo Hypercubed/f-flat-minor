@@ -94,9 +94,14 @@ run = '''
 #   chomp check -- ../ff/__tests__/primitives.test.ffp
 #   chomp check -- ../ff/lib/math/pred.ffp
 # Single file: every input, .ff or .ffp alike, is flattened via
-# shell/ff-preprocess.sh and piped straight into `check.py --stdin`
-# (the preprocessor walks directive-free files as a no-op, so there
-# is no extension branching). :build is a cached dep so the oleans
+# shell/ff-preprocess.sh and piped straight into `check.py --stdin
+# --prove-file` (the preprocessor walks directive-free files as a
+# no-op, so there is no extension branching). --prove-file makes the
+# file the unit of verification: only its words are proven, imported
+# words' effects are axioms, and the run reports `# proven N, assumed
+# M`. A single-file check is therefore CONDITIONAL on its
+# dependencies' own checks passing; :test:lean runs every file for the
+# sound, unconditional answer. :build is a cached dep so the oleans
 # exist before `lake env lean` runs; invalidation is always (a
 # single check is never cached) and ok-only so a failing proof
 # fails the task. Backend is `--pp node` like the *-flat tasks.
@@ -115,7 +120,7 @@ validation = 'ok-only'
 run = '''
   if [ -z "$FILE" ]; then echo "usage: chomp check -- <file.ff|file.ffp>"; exit 1; fi
   set -o pipefail
-  ../shell/ff-preprocess.sh --pp node "$FILE" | python3 check.py --stdin
+  ../shell/ff-preprocess.sh --pp node "$FILE" | python3 check.py --stdin --prove-file "$FILE"
 '''
 
 # Permanent regression pins for the new checker (Task 4.1):
@@ -140,31 +145,62 @@ run = '''
   python3 pins/pins.py
 '''
 
-# Four roots, one per suite: the chomp-flattened core / math / seq
-# files (each run verifies the annotated words in that flattened
-# closure -- math and seq inline core, so core theorems run multiple
-# times; files with no `@effect` are skipped silently), plus the
-# primitives test file raw (standalone: its only import is tap.ffp,
-# no lib definitions needed, so no flattening). String and time have
-# no suite. Each flat file pays one preprocess at build time.
+# Per-file verification: the source file is the unit of verification.
+# :test:lean runs `prove --exec ./check-file.sh` over one annotated
+# source file per arg, in dependency order (core before everything that
+# imports it, pred before arith before precision, and so on). Each run
+# flattens its file (the preprocessor inlines imports and marks every
+# file boundary) and `check.py --stdin --prove-file <file>` proves that
+# file's own annotated words while emitting every imported word's effect
+# as a Lean axiom -- so a word is proven exactly once per full run,
+# instead of once per flat suite that inlines it. A cyclic import is
+# refused by the preprocessor itself (`import cycle: a -> b -> a`), so
+# the set below is acyclic by construction. A failing file fails the
+# whole gate; a single `chomp check` is only conditional on the other
+# files' runs passing. The *-flat tasks above stay as whole-closure
+# debugging inputs (`python3 check.py ./build/math.flat.ff` proves every
+# word in the closure); they are no longer the verification unit.
 # Each theorem carries a `/-- word: @effect ... -/` doc comment with
 # effect text only, no file:line (flattened lines are unmappable) --
-# TAP names the effect text and nothing names a file.
+# TAP names the effect text and nothing names a file. Each run prints
+# its own TAP stream plus `# proven N, assumed M`.
 [[task]]
 name = 'test:lean'
 deps = [
   ':build',
-  ':core-flat',
-  ':math-flat',
-  ':seq-flat',
   ':pins',
   './check.py',
   './emitter.py',
+  './check-file.sh',
+  '../shell/ff-preprocess.sh',
+  '../shell/_ff-common.sh',
+  '../node/bin/ff-preprocess.ts',
+  '../node/src/**/*.ts',
+  '../ff/lib/core/core.ff',
+  '../ff/lib/math/num.ffp',
+  '../ff/lib/math/ack.ffp',
+  '../ff/lib/math/pred.ffp',
+  '../ff/lib/math/arith.ffp',
+  '../ff/lib/math/precision.ffp',
+  '../ff/lib/math/atan-shared.ffp',
+  '../ff/lib/math/atan-core.ffp',
+  '../ff/lib/math/pi.ffp',
+  '../ff/lib/math/atan.ffp',
+  '../ff/lib/math/atanh-core.ffp',
+  '../ff/lib/math/atanh.ffp',
+  '../ff/lib/math/cbrt.ffp',
+  '../ff/lib/math/gcd.ffp',
+  '../ff/lib/math/exp.ffp',
+  '../ff/lib/math/log.ffp',
+  '../ff/lib/math/primes.ffp',
+  '../ff/lib/math/prn.ffp',
+  '../ff/lib/math/sqrt.ffp',
+  '../ff/lib/seq/seq.ffp',
   '../ff/__tests__/primitives.test.ffp',
 ]
 serial = true
 invalidation = 'always'
 validation = 'ok-only'
 run = '''
-  prove --exec "python3 check.py" ./build/core.flat.ff ./build/math.flat.ff ./build/seq.flat.ff ../ff/__tests__/primitives.test.ffp
+  prove --exec "./check-file.sh"  ../ff/__tests__/primitives.test.ffp ../ff/lib/core/core.ff ../ff/lib/math/num.ffp ../ff/lib/math/ack.ffp ../ff/lib/math/pred.ffp ../ff/lib/math/arith.ffp ../ff/lib/math/precision.ffp ../ff/lib/math/atan-shared.ffp ../ff/lib/math/atan-core.ffp ../ff/lib/math/pi.ffp ../ff/lib/math/atan.ffp ../ff/lib/math/atanh-core.ffp ../ff/lib/math/atanh.ffp ../ff/lib/math/cbrt.ffp ../ff/lib/math/gcd.ffp ../ff/lib/math/exp.ffp ../ff/lib/math/log.ffp ../ff/lib/math/primes.ffp ../ff/lib/math/prn.ffp ../ff/lib/math/sqrt.ffp ../ff/lib/seq/seq.ffp
 '''

@@ -57,12 +57,18 @@ its own `chompfile.toml` with a `test:lean` task (also the
 default task, so bare `chomp` works there). The shell flattens
 (`shell/ff-preprocess.sh --pp node`; backend switchable with
 --pp go|deno|bun|node), the pipe carries the flat text
-(`... | python3 check.py --stdin`), and check.py verifies — TAP
-names the effect text, nothing names a file. Two roots: the
-`:prelude`-cached flat file via stdin (the whole library — core,
-pred, arith — in one run) plus the primitives test file through
-the identical pipe; run the pipe by hand for the detail behind
-a failure. `check.py`/`emitter.py` never spawn a preprocessor:
+(`... | python3 check.py --stdin --prove-file <file>`), and
+check.py verifies — TAP names the effect text, nothing names a
+file. The source file is the unit of verification: `test:lean`
+runs `prove --exec ./check-file.sh` over the 21 annotated source
+files, in import-dependency order, and each run proves only that
+file's own words while every imported word's effect becomes a Lean
+axiom with the same name and statement. Each word is therefore
+proven exactly once per full run — in its own file's run —
+instead of once per flat suite that inlines it. Every run prints
+`# proven N, assumed M`; a single-file check is conditional on
+its dependencies' own runs (which is why `test:lean` runs them
+all — a failing file fails the whole gate). `check.py`/`emitter.py` never spawn a preprocessor:
 
 ```sh
 cd lean-proof && chomp test:lean
@@ -73,12 +79,16 @@ For readable failures, use the pipe instead of the raw generator
 from, not a line in generated Lean:
 
 ```sh
-../shell/ff-preprocess.sh --pp node ff/lib/core/core.ff | python3 check.py --stdin
+../shell/ff-preprocess.sh --pp node ff/lib/core/core.ff | python3 check.py --stdin --prove-file ff/lib/core/core.ff
 ```
 
 ## Files
 
-- `check.py` — the checker (v21). Runs the generator, passes the
+- `check.py` — the checker (v21, per-file verification).
+  `--prove-file <file>` makes that source file the unit of
+  verification: only its words are proven, imported words' effects
+  become axioms, and the run reports `# proven N, assumed M`. Runs
+  the generator, passes the
   output to `lake env lean --json` (from `lean-proof/`), and reports
 each result as a TAP
   version 13 test, one per emitted theorem, named by effect text
@@ -89,7 +99,9 @@ each result as a TAP
   output (no flag, no friendly report) — that is what the
   `test:lean` chomp task consumes. Single input path: the
   already-flattened program on stdin (`check.py --stdin`,
-  forwarded via `emitter.py --stdin`); no `--pp` flag
+  forwarded via `emitter.py --stdin`), with `--prove-file <file>`
+  selecting the local file (see HELP.md, "Per-file verification");
+  no `--pp` flag
   and no preprocessor invocation — flattening lives in the chomp
   layer.
 - `Fbm/Interp.lean` — the Lean interpreter (`Tok`, `step`, `exec`,
