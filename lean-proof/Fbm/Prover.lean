@@ -3207,3 +3207,221 @@ elab_rules : tactic
 
 end
 
+namespace Fbm
+
+/-- Determinism of a single binary `Spec` step on `[a, b]` (top-first)
+    from interpreter determinism and `execQ_ok_mono`. -/
+private theorem spec_bin_unique {qb : List Tok} {defs : Defs} {a b c1 c2 : Int}
+    (h1 : Spec qb
+      (fun st qu _ _ acts d => st = a :: b :: [] ∧ qu = [] ∧ acts = [] ∧ d = defs)
+      (fun s' q' acts' d' => s' = [c1] ∧ q' = [] ∧ acts' = [] ∧ d' = defs))
+    (h2 : Spec qb
+      (fun st qu _ _ acts d => st = a :: b :: [] ∧ qu = [] ∧ acts = [] ∧ d = defs)
+      (fun s' q' acts' d' => s' = [c2] ∧ q' = [] ∧ acts' = [] ∧ d' = defs)) :
+    c1 = c2 := by
+  obtain ⟨f1, s1, q1, acts1, d1, ⟨hs1, hq1, ha1, _⟩, he1⟩ :=
+    h1 [] [] [] [] [] defs [a, b] [] ⟨rfl, rfl, rfl, rfl⟩
+  obtain ⟨f2, s2, q2, acts2, d2, ⟨hs2, hq2, ha2, _⟩, he2⟩ :=
+    h2 [] [] [] [] [] defs [a, b] [] ⟨rfl, rfl, rfl, rfl⟩
+  subst hs1; subst hq1; subst ha1; subst hs2; subst hq2; subst ha2
+  have hm1 := he1 [] []
+  have hm2 := he2 [] []
+  simp only [List.append_nil] at hm1 hm2
+  have m1 := execQ_ok_mono (Nat.le_max_left f1 f2) qb [a, b] [] [] [] [] defs [c1] [] [] d1 hm1
+  have m2 := execQ_ok_mono (Nat.le_max_right f1 f2) qb [a, b] [] [] [] [] defs [c2] [] [] d2 hm2
+  rw [m1] at m2
+  injection m2 with h_out _
+  injection h_out with h_st _
+  injection h_st
+
+/-- Relational unseeded right fold (`reduce!`, `reduce_r!`, `__reduce_r`)
+    over a top-first `Stack`: reduces top two elements `[x, y]` via `Spec qb`
+    and continues on `xy :: rest`. Empty list has no witness (`False`). -/
+inductive reduceSpec (qb : List Tok) (defs : Defs) : List Int → Int → Prop where
+  | single (x : Int) : reduceSpec qb defs [x] x
+  | step (x y xy : Int) (rest : List Int) (c : Int) :
+      Spec qb
+        (fun st qu _ _ acts d => st = x :: y :: [] ∧ qu = [] ∧ acts = [] ∧ d = defs)
+        (fun s' q' acts' d' => s' = [xy] ∧ q' = [] ∧ acts' = [] ∧ d' = defs) →
+      reduceSpec qb defs (xy :: rest) c →
+      reduceSpec qb defs (x :: y :: rest) c
+
+/-- Relational unseeded left fold (`reduce_l!`, `__reduce_l`) over a top-first
+    `Stack`: reduces the deeper tail `y :: rest` to `acc`, then combines `[x, acc]`
+    via `Spec qb`. Empty list has no witness (`False`). -/
+inductive reduceLSpec (qb : List Tok) (defs : Defs) : List Int → Int → Prop where
+  | single (x : Int) : reduceLSpec qb defs [x] x
+  | step (x y : Int) (rest : List Int) (acc c : Int) :
+      reduceLSpec qb defs (y :: rest) acc →
+      Spec qb
+        (fun st qu _ _ acts d => st = x :: acc :: [] ∧ qu = [] ∧ acts = [] ∧ d = defs)
+        (fun s' q' acts' d' => s' = [c] ∧ q' = [] ∧ acts' = [] ∧ d' = defs) →
+      reduceLSpec qb defs (x :: y :: rest) c
+
+/-- Relational seeded left fold (`foldl!`, `foldl`) over a top-first `Stack`
+    from starting value `z` at the bottom: `[] → z`; `x :: xs → Spec qb <[x, acc] ↦ [c]>`. -/
+inductive foldlSpec (qb : List Tok) (defs : Defs) : List Int → Int → Int → Prop where
+  | nil (z : Int) : foldlSpec qb defs [] z z
+  | cons (x : Int) (xs : List Int) (z acc c : Int) :
+      foldlSpec qb defs xs z acc →
+      Spec qb
+        (fun st qu _ _ acts d => st = x :: acc :: [] ∧ qu = [] ∧ acts = [] ∧ d = defs)
+        (fun s' q' acts' d' => s' = [c] ∧ q' = [] ∧ acts' = [] ∧ d' = defs) →
+      foldlSpec qb defs (x :: xs) z c
+
+/-- Relational seeded right fold (`foldr!`, `foldr`) matching `pushtop reduce_r!`:
+    `[] → z`; non-empty `xs → reduceSpec qb defs (xs ++ [z]) c`. -/
+def foldrSpec (qb : List Tok) (defs : Defs) (xs : List Int) (z c : Int) : Prop :=
+  match xs with
+  | [] => c = z
+  | _ :: _ => reduceSpec qb defs (xs ++ [z]) c
+
+theorem reduceSpec_nil_false {qb : List Tok} {defs : Defs} {c : Int} :
+    ¬ reduceSpec qb defs [] c := by
+  intro h; cases h
+
+theorem reduceLSpec_nil_false {qb : List Tok} {defs : Defs} {c : Int} :
+    ¬ reduceLSpec qb defs [] c := by
+  intro h; cases h
+
+private theorem reduceSpec_unique_len {qb : List Tok} {defs : Defs} :
+    ∀ (n : Nat) (xs : List Int) (c1 c2 : Int),
+      xs.length = n →
+      reduceSpec qb defs xs c1 →
+      reduceSpec qb defs xs c2 →
+      c1 = c2 := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    intro xs c1 c2 hlen h1 h2
+    cases h1 with
+    | single x =>
+      cases h2
+      rfl
+    | step x y xy1 rest c1 hstep1 hrec1 =>
+      cases h2 with
+      | step _ _ xy2 _ _ hstep2 hrec2 =>
+        have hxy : xy1 = xy2 := spec_bin_unique hstep1 hstep2
+        subst hxy
+        have hlt : (xy1 :: rest).length < n := by
+          rw [← hlen]; simp
+        exact ih (xy1 :: rest).length hlt (xy1 :: rest) c1 c2 rfl hrec1 hrec2
+
+theorem reduceSpec_unique {qb : List Tok} {defs : Defs} {xs : List Int} {c1 c2 : Int}
+    (h1 : reduceSpec qb defs xs c1) (h2 : reduceSpec qb defs xs c2) : c1 = c2 :=
+  reduceSpec_unique_len xs.length xs c1 c2 rfl h1 h2
+
+theorem reduceLSpec_unique {qb : List Tok} {defs : Defs} {xs : List Int} {c1 c2 : Int}
+    (h1 : reduceLSpec qb defs xs c1) (h2 : reduceLSpec qb defs xs c2) : c1 = c2 := by
+  induction h1 generalizing c2 with
+  | single x =>
+    cases h2
+    rfl
+  | step x y rest acc1 c1 hrec1 hstep1 ih =>
+    cases h2 with
+    | step _ _ _ acc2 _ hrec2 hstep2 =>
+      have hacc : acc1 = acc2 := ih hrec2
+      subst hacc
+      exact spec_bin_unique hstep1 hstep2
+
+theorem foldlSpec_unique {qb : List Tok} {defs : Defs} {xs : List Int} {z c1 c2 : Int}
+    (h1 : foldlSpec qb defs xs z c1) (h2 : foldlSpec qb defs xs z c2) : c1 = c2 := by
+  induction h1 generalizing c2 with
+  | nil z =>
+    cases h2
+    rfl
+  | cons x xs z acc1 c1 hrec1 hstep1 ih =>
+    cases h2 with
+    | cons _ _ _ acc2 _ hrec2 hstep2 =>
+      have hacc : acc1 = acc2 := ih hrec2
+      subst hacc
+      exact spec_bin_unique hstep1 hstep2
+
+theorem foldrSpec_unique {qb : List Tok} {defs : Defs} {xs : List Int} {z c1 c2 : Int}
+    (h1 : foldrSpec qb defs xs z c1) (h2 : foldrSpec qb defs xs z c2) : c1 = c2 := by
+  cases xs with
+  | nil =>
+    simp only [foldrSpec] at h1 h2
+    exact h1.trans h2.symm
+  | cons x xs' =>
+    simp only [foldrSpec] at h1 h2
+    exact reduceSpec_unique h1 h2
+
+/-- Noncomputable term wrapper for `reduceSpec` via `Classical.choice`. -/
+noncomputable def reduceFn (qb : List Tok) (defs : Defs) (xs : List Int) : Int :=
+  letI := Classical.propDecidable
+  if h : ∃ c, reduceSpec qb defs xs c then Classical.choose h else 0
+
+/-- Noncomputable term wrapper for `reduceLSpec` via `Classical.choice`. -/
+noncomputable def reduceLFn (qb : List Tok) (defs : Defs) (xs : List Int) : Int :=
+  letI := Classical.propDecidable
+  if h : ∃ c, reduceLSpec qb defs xs c then Classical.choose h else 0
+
+/-- Noncomputable term wrapper for `foldlSpec` via `Classical.choice`. -/
+noncomputable def foldlFn (qb : List Tok) (defs : Defs) (xs : List Int) (z : Int) : Int :=
+  letI := Classical.propDecidable
+  if h : ∃ c, foldlSpec qb defs xs z c then Classical.choose h else 0
+
+/-- Noncomputable term wrapper for `foldrSpec` via `Classical.choice`. -/
+noncomputable def foldrFn (qb : List Tok) (defs : Defs) (xs : List Int) (z : Int) : Int :=
+  letI := Classical.propDecidable
+  if h : ∃ c, foldrSpec qb defs xs z c then Classical.choose h else 0
+
+theorem reduceFn_eq_of_spec {qb : List Tok} {defs : Defs} {xs : List Int} {c : Int}
+    (h : reduceSpec qb defs xs c) : reduceFn qb defs xs = c := by
+  classical
+  simp only [reduceFn]
+  split
+  · rename_i hex
+    exact reduceSpec_unique (Classical.choose_spec hex) h
+  · rename_i hnex
+    exact absurd ⟨c, h⟩ hnex
+
+theorem reduceLFn_eq_of_spec {qb : List Tok} {defs : Defs} {xs : List Int} {c : Int}
+    (h : reduceLSpec qb defs xs c) : reduceLFn qb defs xs = c := by
+  classical
+  simp only [reduceLFn]
+  split
+  · rename_i hex
+    exact reduceLSpec_unique (Classical.choose_spec hex) h
+  · rename_i hnex
+    exact absurd ⟨c, h⟩ hnex
+
+theorem foldlFn_eq_of_spec {qb : List Tok} {defs : Defs} {xs : List Int} {z c : Int}
+    (h : foldlSpec qb defs xs z c) : foldlFn qb defs xs z = c := by
+  classical
+  simp only [foldlFn]
+  split
+  · rename_i hex
+    exact foldlSpec_unique (Classical.choose_spec hex) h
+  · rename_i hnex
+    exact absurd ⟨c, h⟩ hnex
+
+theorem foldrFn_eq_of_spec {qb : List Tok} {defs : Defs} {xs : List Int} {z c : Int}
+    (h : foldrSpec qb defs xs z c) : foldrFn qb defs xs z = c := by
+  classical
+  simp only [foldrFn]
+  split
+  · rename_i hex
+    exact foldrSpec_unique (Classical.choose_spec hex) h
+  · rename_i hnex
+    exact absurd ⟨c, h⟩ hnex
+
+theorem reduceFn_singleton (qb : List Tok) (defs : Defs) (x : Int) :
+    reduceFn qb defs [x] = x :=
+  reduceFn_eq_of_spec (reduceSpec.single x)
+
+theorem reduceLFn_singleton (qb : List Tok) (defs : Defs) (x : Int) :
+    reduceLFn qb defs [x] = x :=
+  reduceLFn_eq_of_spec (reduceLSpec.single x)
+
+theorem foldlFn_nil (qb : List Tok) (defs : Defs) (z : Int) :
+    foldlFn qb defs [] z = z :=
+  foldlFn_eq_of_spec (foldlSpec.nil z)
+
+theorem foldrFn_nil (qb : List Tok) (defs : Defs) (z : Int) :
+    foldrFn qb defs [] z = z :=
+  foldrFn_eq_of_spec (by simp [foldrSpec])
+
+end Fbm
+

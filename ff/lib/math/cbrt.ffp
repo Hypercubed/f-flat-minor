@@ -7,6 +7,6 @@
 
 __closer: dup2 2 ^ / over 2 * + 3 / ; /* -effect __closer: X N == X N T requires N^2 != 0 ensures T = (X/N^2+N*2)/3 (PARKED: macro form times out at isDefEq, 200000 heartbeats; Spec-theorem fallback removed 2026-11-30 as per-word special-casing; revisit when the generic path closes it) */
 __loop: __closer dup2 > [ nip __loop ] ? ; /* @effect __loop: X N == X N T @by-axiom "callee __closer parked (isDefEq timeout); Newton convergence unproven" */
-__cbrtn: dup 3 / __loop drop nip ; /* @effect __cbrtn: X == M @by-axiom "depends on parked __closer via __loop" */
+__cbrtn: dup 3 / dup 0 = [ drop dup sgn ] ? __loop drop nip ; /* @effect __cbrtn: X == M @by-axiom "depends on parked __closer via __loop" */
 
 icbrt: dup sgn swap over * dup 1 > [ __cbrtn ] ? * ; /* @effect icbrt: X == ⌊cbrt(X)⌋₀ @by-axiom "Newton iteration via parked __closer" */ /* x icbrt == ⌊cbrt(x)⌋₀ */

@@ -232,6 +232,7 @@ deriving Inhabited
 
 structure FbmEff.Side where
   namedRest : Option Syntax := none
+  namedRest2 : Option Syntax := none
   anonRest : Bool := false
   empty : Bool := false
   errorTok : Bool := false
@@ -417,9 +418,16 @@ def FbmEff.parseSide (elems : Array Syntax) : CommandElabM FbmEff.Side := do
             s := { s with elems := s.elems.push t }
     else if e.getNumArgs == 2 && (e.getArg 0).isAtom &&
         FbmEff.atomVal (e.getArg 0) == ".." && (e.getArg 1).isIdent then
-      if idx != 0 then throwError m!"fbm_effect: a named rest is only allowed at the far left"
-      if s.anonRest || s.namedRest.isSome then throwError m!"fbm_effect: duplicate rest"
-      s := { s with namedRest := some (e.getArg 1) }
+      let r := e.getArg 1
+      if idx == 0 then
+        if s.anonRest || s.namedRest.isSome then throwError m!"fbm_effect: duplicate rest"
+        s := { s with namedRest := some r }
+      else if idx == 1 && s.namedRest.isSome && s.namedRest2.isNone then
+        if s.namedRest.get!.getId == r.getId then
+          throwError m!"fbm_effect: duplicate rest"
+        s := { s with namedRest2 := some r }
+      else
+        throwError m!"fbm_effect: a named rest is only allowed at the far left"
     else
       throwError m!"fbm_effect: unsupported stack element"
     idx := idx + 1
@@ -461,6 +469,8 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     throwError m!"fbm_effect: quotation shapes take no ensures"
   if inSide.errorTok || outSide.errorTok then
     throwError m!"fbm_effect: ERROR is only allowed as the whole output"
+  if inSide.namedRest2.isSome || outSide.namedRest2.isSome then
+    throwError m!"fbm_effect: quotation shapes take no second rest"
   if flag?.isSome then
     throwError m!"fbm_effect: quotation shapes take no kind flag"
   if req?.isSome && prim != "cond" then
@@ -716,6 +726,19 @@ partial def FbmEff.hasBareRest : Syntax → Name → Bool
     if s.isIdent then s.getId == n
     else s.getArgs.toList.any (FbmEff.hasBareRest · n)
 
+/-- Head ident of a (possibly parenthesised) term application, for distinguishing
+    `Stack`-valued splice calls (`SpecHist2`, `SpecIter`, `intRange`) from scalar
+    fold calls (`List.sum`, `List.prod`, `Fbm.*Fn`). -/
+partial def FbmEff.appHeadIdent? (s : Syntax) : Option Name :=
+  if s.getKind == `Lean.Parser.Term.paren && s.getNumArgs >= 3 then
+    FbmEff.appHeadIdent? (s.getArg 1)
+  else if s.getKind == `Lean.Parser.Term.app && s.getNumArgs >= 1 then
+    if (s.getArg 0).isIdent then some (s.getArg 0).getId else none
+  else none
+
+def FbmEff.isStackSpliceHead (n : Name) : Bool :=
+  n == `SpecHist2 || n == `SpecIter || n == `intRange
+
 def FbmEff.verbatimOut (outSide : FbmEff.Side) (restName : Name) : Option Term :=
   if outSide.elems.size != 1 then none
   else
@@ -724,17 +747,19 @@ def FbmEff.verbatimOut (outSide : FbmEff.Side) (restName : Name) : Option Term :
     -- bare `term_++_` node misses and the `++` output fell through
     -- to `mkStackList`, mistyping as `List Stack`). A bare spliced
     -- trajectory (`times`: `SpecHist2 F N.toNat A rest`, no `++`)
-    -- falls through the same way, so the discriminator is
-    -- `++`-or-bare-rest: a scalar output mentioning the rest does so
-    -- only via projection (`R.length`), which still rides the element
-    -- path (probed: the `depth` exact unit), while a spliced output
-    -- names the rest list itself.
+    -- falls through the same way, so only `++` or a known stack-splice
+    -- head (`SpecHist2`/`SpecIter`/`intRange`) mentioning bare rest is
+    -- returned verbatim; scalar folds (`List.sum R`, `Fbm.reduceFn ... R defs`)
+    -- stay on the element path (`mkStackList`).
     let t := outSide.elems[0]!
     let inner := match FbmEff.fallbackTerm t with | some u => u | none => t
     if inner.isIdent then none
     else if FbmEff.hasPlusPlus inner then some ⟨inner⟩
-    else if FbmEff.hasBareRest inner restName then some ⟨inner⟩
-    else none
+    else match FbmEff.appHeadIdent? inner with
+      | some h =>
+        if FbmEff.isStackSpliceHead h && FbmEff.hasBareRest inner restName then some ⟨inner⟩
+        else none
+      | none => none
 
 /-- Generic 2.1a synthesis: straight-line + requires/ensures + IO.
     Emits a `Spec` / `SpecErr` / `SpecExact` / `SpecIO` / `SpecExit`
@@ -768,7 +793,10 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
   if assume?.isSome then
     if ens?.isSome then
       throwError m!"fbm_effect: @by-axiom takes no ensures (witnesses substitute into the stacks)"
-    if flag?.isSome then
+    -- `exact` rides with @by-axiom (fold `reduce!` observes the stack
+    -- via `depth`, so its assumed statement is `SpecExact`; the `ty`
+    -- builder below already selects `SpecExact` on the flag).
+    if flag?.isSome && flag? != some "exact" then
       throwError m!"fbm_effect: @by-axiom takes no kind flag"
   if inSide.errorTok then
     throwError m!"fbm_effect: ERROR is only allowed as the whole output"
@@ -858,8 +886,11 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
   if !isOracleDraw then
     if let some e := ens? then
       cands := FbmEff.collectIdents e.raw cands
+  if outSide.namedRest2.isSome then
+    throwError m!"fbm_effect: two-rest pattern is only allowed on the input side"
+  let rest2Name? : Option Name := inSide.namedRest2.map (·.getId)
   let vars := cands.filter fun n =>
-    n != restName && !withNames.contains n && !FbmEff.stoplist.contains n
+    n != restName && rest2Name? != some n && !withNames.contains n && !FbmEff.stoplist.contains n
   -- Binders: defs, Int vars, rest, oracle draw, hw, qq, with.
   let defsI := mkIdent `defs
   let qqI := mkIdent `qq
@@ -873,6 +904,10 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
   if inRest || (outRest && !isErr) then
     let restB ← `(bracketedBinder| ($restStx : Stack))
     bnds := bnds.push restB
+  if let some r2 := inSide.namedRest2 then
+    let r2Stx : TSyntax `ident := ⟨r2⟩
+    let rest2B ← `(bracketedBinder| ($r2Stx : Stack))
+    bnds := bnds.push rest2B
   let oI := mkIdent `o
   let oR : Term := ⟨oI⟩
   let tailI := mkIdent `tail
@@ -910,7 +945,12 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
     | some b => pure ⟨mkIdent b⟩
     | none => pure restT
   let nilT ← `(term| [])
-  let inStack ← FbmEff.mkStackList inSide.elems.toList (if inRest then restT else nilT)
+  let inTail : Term ← match inSide.namedRest2 with
+    | some r2 =>
+      let r2T : Term := ⟨r2⟩
+      `(term| $r2T ++ $restT)
+    | none => pure (if inRest then restT else nilT)
+  let inStack ← FbmEff.mkStackList inSide.elems.toList inTail
   let pre ← `(term| fun st qu _ _ acts d => st = $inStack ∧ qu = $qqR ∧ acts = [] ∧ d = $defsR)
   let ty : Term ←
     if flag? == some "error" then
@@ -1079,6 +1119,8 @@ def FbmEff.elabInduction (stx thmStx progStx patStx : Syntax) : CommandElabM Uni
     throwError m!"fbm_effect: ERROR is only allowed as the whole output"
   if outSide.errorTok then
     throwError m!"fbm_effect: @by-induction cannot be used on an ERROR effect"
+  if outSide.namedRest2.isSome then
+    throwError m!"fbm_effect: two-rest pattern is only allowed on the input side"
   let head : String ← match flag? with
     | some "exact" => pure "SpecExact"
     | some f => throwError m!"fbm_effect: @by-induction takes no {f} flag"
@@ -1118,8 +1160,9 @@ def FbmEff.elabInduction (stx thmStx progStx patStx : Syntax) : CommandElabM Uni
     cands := FbmEff.collectIdents t cands
   if let some r := req? then
     cands := FbmEff.collectIdents r.raw cands
+  let rest2Name? : Option Name := inSide.namedRest2.map (·.getId)
   let vars := cands.filter fun n =>
-    n != restName && !withNames.contains n && !FbmEff.stoplist.contains n
+    n != restName && rest2Name? != some n && !withNames.contains n && !FbmEff.stoplist.contains n
   -- Binders: defs, Int vars, rest, hw, qq, with (rec + hbody).
   let defsI := mkIdent `defs
   let qqI := mkIdent `qq
@@ -1133,6 +1176,10 @@ def FbmEff.elabInduction (stx thmStx progStx patStx : Syntax) : CommandElabM Uni
   if inRest || outRest then
     let restB ← `(bracketedBinder| ($restStx : Stack))
     bnds := bnds.push restB
+  if let some r2 := inSide.namedRest2 then
+    let r2Stx : TSyntax `ident := ⟨r2⟩
+    let rest2B ← `(bracketedBinder| ($r2Stx : Stack))
+    bnds := bnds.push rest2B
   if let some r := req? then
     let hwI := mkIdent `hw
     let hwB ← `(bracketedBinder| ($hwI : $r))
@@ -1145,7 +1192,12 @@ def FbmEff.elabInduction (stx thmStx progStx patStx : Syntax) : CommandElabM Uni
   let qqR : Term := ⟨qqI⟩
   let restT : Term := ⟨restStx⟩
   let nilT ← `(term| [])
-  let inStack ← FbmEff.mkStackList inSide.elems.toList (if inRest then restT else nilT)
+  let inTail : Term ← match inSide.namedRest2 with
+    | some r2 =>
+      let r2T : Term := ⟨r2⟩
+      `(term| $r2T ++ $restT)
+    | none => pure (if inRest then restT else nilT)
+  let inStack ← FbmEff.mkStackList inSide.elems.toList inTail
   let outStack ← match FbmEff.verbatimOut outSide restName with
     | some t => pure t
     | none => FbmEff.mkStackList outSide.elems.toList (if outRest then restT else nilT)
@@ -1340,6 +1392,7 @@ fbm_effect unit_byaxiom_test [Tok.dup] @by-axiom "unit test assumption" : A == A
 fbm_effect unit_byshape_test [Tok.dup] @by-shape "unit test shape" : A == A A
 fbm_effect unit_with_test [Tok.dup] with (_h : True) : A == A A
 fbm_effect unit_fun_test [Tok.nop] : .. R [X => F X] == .. R [X => F X]
+fbm_effect unit_axiom_exact_test [Tok.depth] exact @by-axiom "unit test axiom exact" : .. R == .. R (R.length : Int)
 
 -- 2.1c-ii regression guard (phantom `∧ True`, Nov 2026): an ensures-less
 -- `fbm_effect` must emit exactly the Python `_spec_post` — no trailing
