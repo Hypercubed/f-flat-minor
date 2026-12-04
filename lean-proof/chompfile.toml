@@ -202,5 +202,5 @@ serial = true
 invalidation = 'always'
 validation = 'ok-only'
 run = '''
-  prove --exec "./check-file.sh" ../ff/lib/core/core.ff ../ff/lib/math/num.ffp ../ff/lib/math/ack.ffp ../ff/lib/math/pred.ffp ../ff/lib/math/arith.ffp ../ff/lib/math/precision.ffp ../ff/lib/math/atan-shared.ffp ../ff/lib/math/atan-core.ffp ../ff/lib/math/pi.ffp ../ff/lib/math/atan.ffp ../ff/lib/math/atanh-core.ffp ../ff/lib/math/atanh.ffp ../ff/lib/math/cbrt.ffp ../ff/lib/math/gcd.ffp ../ff/lib/math/exp.ffp ../ff/lib/math/log.ffp ../ff/lib/math/primes.ffp ../ff/lib/math/prn.ffp ../ff/lib/math/sqrt.ffp ../ff/lib/seq/seq.ffp ../ff/__tests__/primitives.test.ffp
+  prove --exec "./check-file.sh"  ../ff/__tests__/primitives.test.ffp ../ff/lib/core/core.ff ../ff/lib/math/num.ffp ../ff/lib/math/ack.ffp ../ff/lib/math/pred.ffp ../ff/lib/math/arith.ffp ../ff/lib/math/precision.ffp ../ff/lib/math/atan-shared.ffp ../ff/lib/math/atan-core.ffp ../ff/lib/math/pi.ffp ../ff/lib/math/atan.ffp ../ff/lib/math/atanh-core.ffp ../ff/lib/math/atanh.ffp ../ff/lib/math/cbrt.ffp ../ff/lib/math/gcd.ffp ../ff/lib/math/exp.ffp ../ff/lib/math/log.ffp ../ff/lib/math/primes.ffp ../ff/lib/math/prn.ffp ../ff/lib/math/sqrt.ffp ../ff/lib/seq/seq.ffp
 '''

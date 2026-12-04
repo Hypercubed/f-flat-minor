@@ -736,14 +736,16 @@ silently. Primitives (`dup`, `+`, `?`, ...) need no ff definition
 and are handled by their Tok programs and Spec lemmas.
 
 The set of runs is the unit of trust. `test:lean` runs one `check`
-per annotated source file — 21 of them, in import order via
-`prove --exec ./check-file.sh` (core before everything, `pred`
-before `arith` before `precision`, ...) — so each word is proven
+per annotated source file — 21 of them, in import order via a
+`./check-file.sh` loop (core before everything, `pred`
+before `arith` before `precision`, ...) that stops at the first
+failure, so each word is proven
 exactly once per full run, in its own file's run. Each run prints
 `# proven N, assumed M` and reports each assumed word with
 `# ASSUMED: <justification>`. A single-file run is CONDITIONAL: its
 imported words are axioms, so it can pass while a dependency is
-broken (and a failing file fails the whole `prove` gate). A cyclic
+broken (and a failing file fails the whole gate, with its importers
+never running). A cyclic
 import is refused by the preprocessor itself
 (`Preprocessor: import cycle: a -> b -> a`), because a cycle would
 leave both sides assumed and neither proven. Single file by hand:

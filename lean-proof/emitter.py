@@ -2745,6 +2745,22 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                 f"-- {lean_name(name)}: no theorem emitted: annotation without a definition")
             out_lines.append("")
             del effects[name]
+        # The other half: every word the explicit file defines must
+        # appear in the flattened program. Matching marks alone are not
+        # sufficient -- a stale or wrong flattening would otherwise
+        # prove a silent subset.
+        try:
+            src_text = Path(prove_file).read_text()
+        except OSError as ex:
+            problems.append(
+                f"--prove-file {prove_file}: cannot read explicit file: {ex}")
+            src_text = None
+        if src_text is not None:
+            for w in parse_definitions(_strip_comments(src_text)):
+                if w not in defs:
+                    problems.append(
+                        f"{w}: defined in {prove_file} but missing from "
+                        f"the flattened program")
 
     entries = []
     for name in effects:
@@ -2778,6 +2794,17 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     ctxs = []
     for (name, idx, n_effects, owner, in_elems, out_elems, cond, where_text,
          effect_body, src_line, _full, by_proof, by_ind, by_assume, by_shape) in entries:
+        if prove_path is not None and owner is None:
+            # Not local, and not importable either: the annotation sits
+            # outside every file boundary mark, so no marked region owns
+            # it. Say so loudly instead of axiomatizing it as imported.
+            msg = (f"{name}: @effect is outside any file boundary mark "
+                   f"(unclassified word: neither local nor imported)")
+            problems.append(msg)
+            out_lines.append(
+                f"-- {lean_name(name)}: no theorem emitted: {msg}")
+            out_lines.append("")
+            continue
         local = prove_path is None or (
             owner is not None
             and Path(owner).resolve() == prove_path)
@@ -2933,7 +2960,8 @@ def main():
     where = "stdout" if out_path is None else str(out_path)
     print(f"generator: wrote {where} ({proven} theorem(s), {assumed} axiom(s), "
           f"{len(problems)} problem(s))", file=sys.stderr)
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -68,7 +68,7 @@ proven exactly once per full run — in its own file's run —
 instead of once per flat suite that inlines it. Every run prints
 `# proven N, assumed M`; a single-file check is conditional on
 its dependencies' own runs (which is why `test:lean` runs them
-all — a failing file fails the whole `prove` gate). `check.py`/`emitter.py` never spawn a preprocessor:
+all — a failing file fails the whole gate). `check.py`/`emitter.py` never spawn a preprocessor:
 
 ```sh
 cd lean-proof && chomp test:lean
