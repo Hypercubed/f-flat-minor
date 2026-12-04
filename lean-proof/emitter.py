@@ -550,7 +550,18 @@ def _split_bracketed(text):
                 if paren_depth == 0 and (ch.isspace() or ch == "["):
                     break
                 if ch == "'":
-                    j = _quote_end(j)
+                    # An apostrophe only starts a quoted literal at a
+                    # literal boundary: at the start of the token being
+                    # scanned, or after a non-identifier character.
+                    # After an identifier character (alphanumeric, `_`,
+                    # or `'`) it is part of the identifier (e.g. `id'`),
+                    # not a quote -- otherwise `id'` would swallow the
+                    # rest of the token.
+                    if j == i or not (text[j - 1].isalnum()
+                                      or text[j - 1] in "_'"):
+                        j = _quote_end(j)
+                    else:
+                        j += 1
                 elif ch == "(":
                     paren_depth += 1
                     j += 1
@@ -1553,6 +1564,11 @@ class Effect:
                 elif s[0] == "ptr":
                     slot.in_rest, slot.in_vals = _parse_slot_side(s[1])
                     slot.out_rest, slot.out_vals = _parse_slot_side(s[2])
+                    for v in slot.out_vals:
+                        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", v):
+                            raise ValueError(
+                                f"{self.name}: quotation output {v!r} in "
+                                f"{e!r} is not a plain identifier")
                     if slot.in_rest is None:
                         return self.problem(
                             f"the quotation slot {e!r} must start its input "
@@ -1750,8 +1766,16 @@ class Effect:
                            or v not in getattr(self, "scalar_in_vars", set()))]
         if local_vars:
             local_in = f"({' '.join(local_vars)} : Int) "
-            out_ex = (f"∃ ({' '.join(out_val_names)} : Int), "
-                      if out_val_names else "")
+            # Only genuinely fresh outputs are existentially bound:
+            # an output that coincides with a quotation input (bound
+            # by the ∀ above) or a captured outer variable is
+            # referenced directly in out_stack, not shadowed by a
+            # fresh ∃.
+            fresh_outs = [v for v in out_val_names
+                          if v not in local_vars
+                          and v not in getattr(self, "scalar_in_vars", set())]
+            out_ex = (f"∃ ({' '.join(fresh_outs)} : Int), "
+                      if fresh_outs else "")
         else:
             local_in = ""
             out_ex = ""
@@ -2119,9 +2143,37 @@ class Effect:
         ren = self._value_rename_map()
 
         def _rename(s):
-            for k, v in ren.items():
-                s = re.sub(rf"\b{re.escape(k)}\b", v, s)
-            return s
+            # Rename scalar references only outside `[...]` spans: a
+            # fold quotation's pattern variables (e.g. `[A B -- C]`
+            # in `foldr([A B -- C], ..E, Z)`) must keep their names,
+            # or the slot lookup in translate_expr fails to match the
+            # stored slot. Renaming outside brackets (or_else's B/C
+            # -> B1/C1) is unaffected.
+            def _plain(seg):
+                for k, v in ren.items():
+                    seg = re.sub(rf"\b{re.escape(k)}\b", v, seg)
+                return seg
+            out = []
+            depth = 0
+            seg_start = 0
+            for idx, ch in enumerate(s):
+                if ch == "[":
+                    if depth == 0:
+                        out.append(_plain(s[seg_start:idx]))
+                        seg_start = idx
+                    depth += 1
+                elif ch == "]" and depth > 0:
+                    depth -= 1
+                    if depth == 0:
+                        out.append(s[seg_start:idx + 1])
+                        seg_start = idx + 1
+            if depth == 0:
+                out.append(_plain(s[seg_start:]))
+            else:
+                # Unbalanced `[`: leave the remainder unrenamed
+                # rather than rewriting inside a bracket.
+                out.append(s[seg_start:])
+            return "".join(out)
 
         rest_names = self._rest_names_in_scope()
         wit = {}

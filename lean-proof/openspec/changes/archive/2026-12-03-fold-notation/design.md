@@ -1,6 +1,6 @@
 ## Context
 
-See [proposal.md](file:///home/jmh/workspace/projects/f-flat-minor/lean-proof/openspec/changes/fold-notation/proposal.md) for the problem and scope.
+See [proposal.md](proposal.md) for the problem and scope.
 
 Current codebase constraints verified against `lean-proof/emitter.py`, `lean-proof/Fbm/Prover.lean`, `lean-proof/Fbm/EffectMacro.lean`, and `ff/lib/seq/seq.ffp`:
 

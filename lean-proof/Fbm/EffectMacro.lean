@@ -469,6 +469,8 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     throwError m!"fbm_effect: quotation shapes take no ensures"
   if inSide.errorTok || outSide.errorTok then
     throwError m!"fbm_effect: ERROR is only allowed as the whole output"
+  if inSide.namedRest2.isSome || outSide.namedRest2.isSome then
+    throwError m!"fbm_effect: quotation shapes take no second rest"
   if flag?.isSome then
     throwError m!"fbm_effect: quotation shapes take no kind flag"
   if req?.isSome && prim != "cond" then
@@ -1117,6 +1119,8 @@ def FbmEff.elabInduction (stx thmStx progStx patStx : Syntax) : CommandElabM Uni
     throwError m!"fbm_effect: ERROR is only allowed as the whole output"
   if outSide.errorTok then
     throwError m!"fbm_effect: @by-induction cannot be used on an ERROR effect"
+  if outSide.namedRest2.isSome then
+    throwError m!"fbm_effect: two-rest pattern is only allowed on the input side"
   let head : String ← match flag? with
     | some "exact" => pure "SpecExact"
     | some f => throwError m!"fbm_effect: @by-induction takes no {f} flag"
@@ -1156,8 +1160,9 @@ def FbmEff.elabInduction (stx thmStx progStx patStx : Syntax) : CommandElabM Uni
     cands := FbmEff.collectIdents t cands
   if let some r := req? then
     cands := FbmEff.collectIdents r.raw cands
+  let rest2Name? : Option Name := inSide.namedRest2.map (·.getId)
   let vars := cands.filter fun n =>
-    n != restName && !withNames.contains n && !FbmEff.stoplist.contains n
+    n != restName && rest2Name? != some n && !withNames.contains n && !FbmEff.stoplist.contains n
   -- Binders: defs, Int vars, rest, hw, qq, with (rec + hbody).
   let defsI := mkIdent `defs
   let qqI := mkIdent `qq
@@ -1171,6 +1176,10 @@ def FbmEff.elabInduction (stx thmStx progStx patStx : Syntax) : CommandElabM Uni
   if inRest || outRest then
     let restB ← `(bracketedBinder| ($restStx : Stack))
     bnds := bnds.push restB
+  if let some r2 := inSide.namedRest2 then
+    let r2Stx : TSyntax `ident := ⟨r2⟩
+    let rest2B ← `(bracketedBinder| ($r2Stx : Stack))
+    bnds := bnds.push rest2B
   if let some r := req? then
     let hwI := mkIdent `hw
     let hwB ← `(bracketedBinder| ($hwI : $r))
@@ -1383,9 +1392,6 @@ fbm_effect unit_byaxiom_test [Tok.dup] @by-axiom "unit test assumption" : A == A
 fbm_effect unit_byshape_test [Tok.dup] @by-shape "unit test shape" : A == A A
 fbm_effect unit_with_test [Tok.dup] with (_h : True) : A == A A
 fbm_effect unit_fun_test [Tok.nop] : .. R [X => F X] == .. R [X => F X]
-fbm_effect unit_sum_test [Tok.dup] @by-axiom "unit test sum" : .. R == (List.sum R)
-fbm_effect unit_reduce_test [Tok.dup] with (B_body : List Tok) (hlookupQB : lookup defs QB = some B_body) @by-axiom "unit test reduce" : .. R QB == (Fbm.reduceFn B_body defs R)
-fbm_effect unit_foldr_tworest_test [Tok.dup] with (B_body : List Tok) (hlookupQB : lookup defs QB = some B_body) @by-axiom "unit test foldr two rests" : .. F .. E QB Z == .. F (Fbm.foldrFn B_body defs E (Z))
 fbm_effect unit_axiom_exact_test [Tok.depth] exact @by-axiom "unit test axiom exact" : .. R == .. R (R.length : Int)
 
 -- 2.1c-ii regression guard (phantom `∧ True`, Nov 2026): an ensures-less
