@@ -17,10 +17,10 @@ __den_zero:            /* n u v */
   sgn                  /* n sgn(u) */
   [ npi 2 / ] dip      /* ⌊π/2*10ⁿ⌋ sgn(u) */
 *                      /* ⌊π/2*10ⁿ⌋*sgn(u) */
-; /* n u v (v == 0) __den_zero == sign(u)*⌊π/2*10ⁿ⌋ */
+; /* @effect __den_zero: N U V == (if 0<U then 1 else if U<0 then -1 else 0)*(⌊10^N*pi⌋₀/2) @by-axiom "sign of U times half of ⌊10^N·π⌋ via Fbm.pi by integer tdiv matching word body; sign and npi callees unproven" */ /* n u v (v == 0) __den_zero == sign(u)*⌊π/2*10ⁿ⌋ */
 
-__quarter_pi: half_pi 2 / ; /* n __quarter_pi == ⌊10ⁿ*π/4⌋ */
-__diff_sum: [ - ] [ + ] bi2 ; /* u v __diff_sum == u-v u+v */
+__quarter_pi: half_pi 2 / ; /* @effect __quarter_pi: N == ⌊10^N*pi⌋₀/4 @by-axiom "quarter of ⌊10^N·π⌋ via Fbm.pi by integer tdiv matching word body half_pi then halve; half_pi callee unproven" */ /* n __quarter_pi == ⌊10ⁿ*π/4⌋ */
+__diff_sum: over over + bury - swap ; /* @effect __diff_sum: U V == U-V U+V */ /* u v __diff_sum == u-v u+v */
 
 __atan_pos_scaled:
   dup2 >
@@ -43,13 +43,13 @@ __atan_pos_scaled:
     branch
   ]
   branch
-; /* n u v (u,v > 0) __atan_pos_scaled == ⌊10ⁿ*atan(u/v)⌋ */
+; /* @effect __atan_pos_scaled: N U V == ⌊10^N * atan_ratio(U, V)⌋₀ @by-axiom "range-reduction identities unproven" */ /* n u v (u,v > 0) __atan_pos_scaled == ⌊10ⁿ*atan(u/v)⌋ */
 
 __finite:
   atan_shared_sign_pair_product
   [ atan_shared_abs_pair __atan_pos_scaled ] dip
   *
-; /* n u v (u,v != 0) __finite == signed scaled atan(u/v) */
+; /* @effect __finite: N U V == M @by-axiom "no atan spec; sign handling unproven" */ /* signed scaled atan(u/v) */
 
 _atan__scaled:
   over zero?
@@ -61,9 +61,9 @@ _atan__scaled:
     branch
   ]
   branch
-; /* n u v _atan__scaled == ⌊10ⁿ*atan(u/v)⌋₀ */
+; /* @effect _atan__scaled: N U V == ⌊10^N * atan_ratio(U, V)⌋₀ @by-axiom "zero/denominator dispatch unproven" */ /* n u v _atan__scaled == ⌊10ⁿ*atan(u/v)⌋₀ */
 
-iatan: 0 swap 1 _atan__scaled ; /* x iatan == ⌊atan(x)⌋₀ */
-natan: 1 _atan__scaled ; /* n x natan == ⌊10ⁿ*atan(x)⌋₀ */
-qatan: 0 bury _atan__scaled ; /* u v qatan == ⌊atan(u/v)⌋₀ */
-atan-inv: 1 swap _atan__scaled ; /* n x atan-inv == ⌊10ⁿ*atan(1/x)⌋₀ */
+iatan: 0 swap 1 _atan__scaled ; /* @effect iatan: X == ⌊atan(X)⌋₀ @by-axiom "callee _atan__scaled is unproven" */ /* x iatan == ⌊atan(x)⌋₀ */
+natan: 1 _atan__scaled ; /* @effect natan: N X == ⌊10^N * atan(X)⌋₀ @by-axiom "callee _atan__scaled is unproven" */ /* n x natan == ⌊10ⁿ*atan(x)⌋₀ */
+qatan: 0 bury _atan__scaled ; /* @effect qatan: U V == ⌊atan_ratio(U, V)⌋₀ @by-axiom "callee _atan__scaled is unproven" */ /* u v qatan == ⌊atan(u/v)⌋₀ */
+atan-inv: 1 swap _atan__scaled ; /* @effect atan-inv: N X == ⌊10^N * atan_ratio(1, X)⌋₀ @by-axiom "callee _atan__scaled is unproven" */ /* n x atan-inv == ⌊10ⁿ*atan(1/x)⌋₀ */

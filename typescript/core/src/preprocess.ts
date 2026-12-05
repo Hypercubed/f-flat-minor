@@ -2,6 +2,24 @@ import { Compiler } from "./compiler.ts";
 import { Engine } from "./engine.ts";
 import type { PreprocessHost } from "./platform.ts";
 
+/**
+ * File boundary marks: the flattened output delimits every source file's
+ * inlined content with a pair of comment lines naming that file. They are
+ * plain block comments (so interpreters, compilers and the Lean emitter all
+ * treat them as nothing), and they let downstream tools attribute a line,
+ * a definition or an `@effect` annotation to the file it came from.
+ *
+ *   /* @ff-file-begin /abs/path/core.ff *\/
+ *   ... core.ff's flattened content ...
+ *   /* @ff-file-end /abs/path/core.ff *\/
+ */
+export const FILE_MARK_BEGIN = "@ff-file-begin";
+export const FILE_MARK_END = "@ff-file-end";
+
+function fileMark(kind: string, path: string): string {
+  return `/* ${kind} ${path} */`;
+}
+
 export class Preprocessor {
   static tokenize(s: string) {
     return s.split(/[\r\n]+/);
@@ -11,6 +29,7 @@ export class Preprocessor {
   private readonly engine: Engine;
   private readonly compiler: Compiler;
   private readonly imported = new Set<string>();
+  private readonly importing = new Set<string>();
   private readonly importPrefixes = new Map<string, string>();
   private readonly stdlibRoots: string[];
   private macroPreludeReady = false;
@@ -39,7 +58,15 @@ export class Preprocessor {
       this.rootFilename = resolvedFilename;
     }
     try {
-      return this.preprocessLines(lines, resolvedFilename);
+      const body = this.preprocessLines(lines, resolvedFilename);
+      // The root file gets marks like every imported file, so a consumer
+      // can tell the root's own content from its imports. Piped input has
+      // no file name to mark.
+      if (resolvedFilename === "-") {
+        return body;
+      }
+      return `${fileMark(FILE_MARK_BEGIN, resolvedFilename)}\n${body}\n` +
+        fileMark(FILE_MARK_END, resolvedFilename);
     } finally {
       if (isTopLevel) {
         this.rootFilename = null;
@@ -52,8 +79,43 @@ export class Preprocessor {
     filename: string,
     importScopeFilename?: string,
   ): string {
+    const wasImporting = this.importing.has(filename);
+    if (!wasImporting && filename !== "-") {
+      this.importing.add(filename);
+    }
+    try {
+      return this.preprocessLinesUnmarked(lines, filename, importScopeFilename);
+    } finally {
+      if (!wasImporting && filename !== "-") {
+        this.importing.delete(filename);
+      }
+    }
+  }
+
+  private preprocessLinesUnmarked(
+    lines: string[],
+    filename: string,
+    importScopeFilename?: string,
+  ): string {
+    // Block-comment context for this file's own lines (fresh per file:
+    // an import's lines are scanned by its own recursive call). The
+    // compiler opens a comment only on a bare `/*` whitespace token and
+    // closes on the first bare `*/` -- no nesting -- so scan the same
+    // way. A directive inside a comment is data, not a directive:
+    // leaving a commented-out `.import` alone also keeps its boundary
+    // marks out, whose `*/` closers would otherwise re-balance the
+    // comment and turn ignored code into executable code.
+    let inComment = false;
     return lines.map((line) => {
-      if (line.length > 1 && (line[0] === ".")) {
+      const directiveLive = !inComment;
+      for (const tok of line.split(/\s+/)) {
+        if (!inComment && tok === "/*") {
+          inComment = true;
+        } else if (inComment && tok === "*/") {
+          inComment = false;
+        }
+      }
+      if (directiveLive && line.length > 1 && (line[0] === ".")) {
         const [cmd, ...rest] = line.split(" ");
         if (cmd[0] === "." && cmd.length > 1) {
           switch (cmd) {
@@ -75,14 +137,31 @@ export class Preprocessor {
             }
             case ".import": {
               const filepath = this.findFile(rest.join(" "), filename);
+              if (this.importing.has(filepath)) {
+                // A cycle would leave both sides assumed and neither proven
+                // in per-file verification, so refuse it outright.
+                const chain = [...this.importing, filepath].join(" -> ");
+                throw new Error(`Preprocessor: import cycle: ${chain}`);
+              }
               if (!this.imported.has(filepath)) {
-                this.imported.add(filepath);
                 const code = this.host.readTextFile(filepath);
-                return this.preprocessLines(
-                  Preprocessor.tokenize(code),
-                  filepath,
-                  filepath,
-                );
+                this.importing.add(filepath);
+                let inlined: string;
+                try {
+                  inlined = this.preprocessLines(
+                    Preprocessor.tokenize(code),
+                    filepath,
+                    filepath,
+                  );
+                } finally {
+                  this.importing.delete(filepath);
+                }
+                // Record the import only after it inlines: a failed import
+                // (e.g. a refused cycle) must not poison `imported`, or a
+                // later retry on this instance would silently skip the file.
+                this.imported.add(filepath);
+                return `${fileMark(FILE_MARK_BEGIN, filepath)}\n${inlined}\n` +
+                  fileMark(FILE_MARK_END, filepath);
               }
               return "";
             }

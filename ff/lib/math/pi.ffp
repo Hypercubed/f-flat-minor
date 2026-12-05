@@ -1,6 +1,6 @@
 .import ./atan-core.ffp
 
-__guard_digits: 20 ;
+__guard_digits: 20 ; /* @effect __guard_digits: == 20 */
 
 
 /* n -> ⌊π*10ⁿ⌋ */
@@ -11,12 +11,12 @@ npi:
   swap 4 * swap -
   4 *
   __guard_digits n->S /
-; /* n _npi__ == ⌊10ⁿ*π⌋ */
+; /* @effect npi: N == ⌊10^N*pi⌋₀ @by-axiom "value ⌊10^N·π⌋ via Fbm.pi; Machin computation via _atan__core_scaled unproven" */ /* n _npi__ == ⌊10ⁿ*π⌋ */
 
 tau:
   1 + npi 5 /
-; /* n tau == ⌊10ⁿ*2*π⌋ */
+; /* @effect tau: N == ⌊10^N*(2*pi)⌋₀ @by-axiom "value ⌊10^N·2·π⌋ via Fbm.pi; npi callee unproven" */ /* n tau == ⌊10ⁿ*2*π⌋ */
 
 half_pi:
   npi 1 >>
-; /* n half_pi == ⌊10ⁿ*π/2⌋ */
+; /* @effect half_pi: N == ⌊10^N*pi⌋₀/2 @by-axiom "half of ⌊10^N·π⌋ via Fbm.pi by integer tdiv matching word body npi then halve; npi callee unproven" */ /* n half_pi == ⌊10ⁿ*π/2⌋ */

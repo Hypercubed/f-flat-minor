@@ -1,0 +1,824 @@
+# emitter.py — help
+
+Task 3 (2026-11-30) deleted `generate.py`; this manual now
+describes `emitter.py`, the only generator. Historical notes
+that name the old generator describe deleted code.
+
+This is the generator manual (the module docstring, moved here).
+For the user-facing guide, see README.md. For the design and
+phases, see PLAN.md.
+
+Generate Lean proofs from an .ff file with @effect comments.
+
+Usage:  python3 emitter.py in.ff [out.lean]
+        python3 emitter.py in.ff | lean --stdin
+
+If out.lean is omitted (or `-`), the Lean goes to stdout, so it
+can be piped straight to the `lean` CLI or saved independently.
+
+The generator is a pure translator: it parses, inlines, and emits
+Lean. It runs no tests and has no interpreter of its own — testing
+belongs to the interpreters and the unit tests, which can run
+anywhere. (Nov 18, 2026 decision; the Nov 17 prototype had a
+Python mirror interpreter that concrete-checked each effect first
+and refused to emit a theorem on failure. That is gone: a wrong
+effect now produces a theorem that Lean fails to prove, and the
+failure is ambiguous — wrong effect, or true effect with a proof
+too hard for the ladder. See PLAN.md §4 for the tradeoff and the
+`#eval` option that would put the check back into the generated
+Lean instead of the generator.)
+
+Scope (prototype, deliberately small):
+  * Input is one .ff file with `/* @effect <in> == <out> */`
+    comments. An effect names its word in postfix position,
+    exactly as typed (`A B C rot == C B A`), or outside the
+    effect as a `word:` prefix (v20, Nov 20, 2026:
+    `/* @effect dup: A == A A */`); the generator attaches it
+    by that name -- a definition is not required.
+    If the word is a primitive (nop, clr, dup, swap, drop, q<, q>, +, -, *, /, %, &, depth, <, =, >, |, ~, ^,
+    putc, putn, ., exit, rand, clock),
+    the program is that one token, so a bare effect is enough:
+    `/* @effect A dup == A A */` proves dup with no definition.
+    If the word is defined in the file, its body is inlined.
+    A word may have several `@effect` comments, one per case;
+    each becomes a theorem, named `<word>_effect_1`,
+    `<word>_effect_2`, ... in file order (a single effect is
+    just `<word>_effect`, as before). The program is shared.
+    An effect whose whole output is `ERROR` states that the
+    word fails: `/* @effect A B % == ERROR when B == 0 */`
+    becomes `run ... = Outcome.err` (and `ERROR` must be the whole
+    output -- it is never a stack value).
+  * An effect may carry a `{...}` note after the output:
+    `/* @effect N putc == { prints char(N) } */`. It is a human
+    note (the readable form of a Lean comment: `{` is `/--`,
+    `}` is `-/`), NOT parsed: the generator strips it before
+    parsing, so `{}` / `{IO}` / `{prints char(n)}` / `{blah
+    blah}` / no note all produce the same theorem, and a wrong
+    note is not caught. The note is preserved in the doc
+    comment above the theorem, for documentation. An unclosed
+    `{` or a stray `}` is a clean problem.
+  * IO words (v16): Lean says a word has an IO effect by putting
+    it in the type -- the interpreter returns an action trace
+    (`IOAction`: `putc` / `putn` / `print`) and an `Outcome`
+    (`ok` / `err` / `exit`), and nondeterministic words draw
+    from an oracle stream so `exec` stays a function. Theorems
+    are stated with `run` (empty queue, input, oracle, trace)
+    and `Outcome.ok` / `Outcome.err` / `Outcome.exit`, not
+    `exec` / `some` / `none`. `putc` / `putn` / `.` record one
+    action; `exit` halts with a code (`Outcome.exit n []`) and
+    short-circuits the rest of the program; `rand` pushes some
+    `n` in `[0, max)` (for `max > 0`, so it needs `when 0 < max`
+    and `where 0 <= n ∧ n < max` -- the only inequality `where`
+    the generator proves, with witness `o % max` and the
+    Int.emod lemmas; the general inequality case is Phase 3);
+    `clock` pushes some `t` (witness: the oracle head `o`).
+    `getc` reads one byte from the input stream and pushes it
+    (EOF pushes 0): its theorem binds the input-stream head as
+    the output variable and the tail as `(inp : In)`, so it is
+    `run getcProg (rest) (n :: inp) [] = Outcome.ok (n :: rest)
+    [] []`. The EOF case (empty input pushes 0) needs a way to
+    say the input stream is empty, which the notation does not
+    have yet. A defined word that inlines an IO token is refused
+    -- the trace for a composed IO word is not computed yet, so
+    only a bare effect on the IO primitive itself works.
+  * Stack effects are written in typed order: bottom-to-top,
+    top rightmost, exactly as you type the program.
+    Example:  /* @effect A B C rot == C B A */
+  * The rest of the stack is implied by default (preserved):
+    `A dup == A A` means the rest is there underneath,
+    unchanged -- you do not need to write it. `...` (or `…`)
+    at the far left makes it explicit. `∅` at the far left
+    means no rest on that side ("the stack is exactly this").
+    A named rest `..R` at the far left (v20) names the rest
+    list `r`, so an output can refer to it:
+    `/* @effect depth: ..R == ..R R.length */`. The name must
+    be the same on both sides when it appears on both. Since
+    v37 the rest may sit anywhere in the output (`..R A == A
+    ..R` emits `R ++ [A]`), and a list-valued call may be
+    spliced onto it (`..R0 intRange(A,B+1)` emits
+    `intRange A (B+1) ++ R0`). For loop trajectories,
+    `iterates(F,N,A)` is surface sugar for
+    `SpecHist2 F N.toNat A <rest>`: it takes three arguments
+    (function value `F`, Int counter `N`, and Int seed `A`), with
+    no spaces after commas (same convention as `intRange(A,B+1)`).
+    The generator automatically applies `.toNat` to `N` and
+    mechanically threads the effect's named rest (`R0` in practice)
+    as the fourth argument, splicing directly without appending a
+    duplicate rest.
+    The output rest is preserved unless the input explicitly
+    wrote `...` (or `..R`) without the output doing so -- that is a
+    whole-stack word (clr, sum!): the rest goes in and does
+    not come back out. So `… clr ==` and `clr == ∅` mean the
+    same thing: the stack ends up exactly empty.
+  * Body tokens supported: integers, nop clr dup swap drop q< q> + - * / % & depth < = > | ~ ^ << >> putc putn . exit rand clock getc,
+    and calls to other words defined in the same file.
+  * Shifts (v17): `<<` and `>>` are the JS BigInt shifts. A
+    NEGATIVE count does NOT throw -- it reverses direction
+    (`5 << -1 = 2`, `5 >> -1 = 10`), so there is no guard and
+    no `when` is needed; the helpers `shl` / `shr` reverse
+    instead (`shl a b = if 0 ≤ b then a * 2^b.toNat else
+    a >>> (-b).toNat`; `shr` the mirror image). `>>>` is Lean's
+    arithmetic shift right (Int, Nat count); `<<<` does not
+    exist for Int, so `<<` is multiplication. In an output
+    expression, `<<` / `>>` become `shl` / `shr`.
+  * Recursive words are supported (v37): a word that reaches
+    itself through the call graph is not inlined forever — the
+    call boundary stays opaque as `Tok.call self_<word>` with
+    `(self_<word> : Int)` and `lookup defs` hypotheses, and the
+    proof composes the callee's proven effect lemma at that
+    boundary. Callers reaching a recursive word work the same
+    way (their `Prog` takes the callee's `self_*` params, and
+    `fbm_verify` applies the callee lemma where the `Tok.call`
+    peels). A directly self-recursive word needs `@by-proof`
+    or `@by-induction` — `fbm_verify` alone cannot do
+    induction. Mutual recursion is refused.
+  * Output elements are either variables or Lean Int expressions
+    in the input variables, written without spaces, e.g. `n-1`,
+    `a*b`, `min(a,b)`. (Spaces separate stack elements, so an
+    expression with spaces would be read as several elements.)
+    Two operators mean F♭m's operators, not Lean's, and are
+    translated: `%` is truncating mod (sign follows the
+    dividend; Lean's `%` is Euclidean) and becomes the `tmod`
+    helper, `&` is bitwise and (Lean core has no Int `&`) and
+    becomes the `land` helper. `!=` becomes `≠`, `==` becomes
+    `=` (Lean's `!=`/`==` are boolean, not propositions).
+    Since v23 every bitwise/shift/power operation has three
+    spellings — the F♭m symbol, Lean's operator, and the f()
+    form — all emitting the same helper: `&` / `&&&` /
+    `land(a,b)` → `land`; `|` / `|||` / `lor(a,b)` → `lor`;
+    `⊕` / `^^^` / `xor(a,b)` → `xor`; `~` / `~~~` / `lnot(a)`
+    → `lnot`; `<<` / `<<<` / `shl(a,b)` → `shl`; `>>` /
+    `>>>` / `shr(a,b)` → `shr`; `^` / `pow(a,b)` → power.
+    `and(a,b)` / `or(a,b)` are not available (Lean core's Bool
+    `and`/`or` make bare `and`/`or` ambiguous). An f() call in
+    a direct output takes no space after the comma
+    (`land(a,b)`); in an `ensures` clause spaces are fine.
+    Truncation, not floor (spelling-alignment): F♭m integer
+    arithmetic truncates toward zero, so effect text writes the
+    house notation `⌊x⌋₀` for toward-zero truncation — defined
+    here, no reader arrives knowing it: `⌊sqrt(X)⌋₀` is the
+    integer root (the exact real root, truncated toward zero).
+    Bare `⌊x⌋` universally means floor toward -inf, which core
+    Lean cannot represent, so it is reserved and rejected:
+    always write the ₀ subscript.
+    Spelling-canonical calls: one way to write each call, with
+    the Lean-side helper named exactly as the effect spells it.
+    `gcd(A,B)` emits `Fbm.gcd` (arity 2, checked structurally);
+    `⌊sqrt(X)⌋₀` emits `⌊Fbm.sqrt X⌋₀` via the `Fbm`-scoped
+    `⌊e⌋₀` notation (which elaborates to `Fbm.floor`;
+    `sqrt.ffp`'s `@lean` block defines both plus the `floor_sqrt`
+    bridge, and every generated file carries `open scoped Fbm`).
+    `fact(N)` / `min(a,b)` keep emitting generic application.
+    Arity is argument count vs the target's binder count
+    (`_FBM_SPECS` in emitter.py); a mismatch is a clean
+    problem. Legacy spellings are clean problems naming the
+    canonical form:
+
+    | Legacy spelling | Canonical form | Why |
+    |---|---|---|
+    | `isqrt(X)`, `fsqrt(X)` | `⌊sqrt(X)⌋₀` | integer root is always truncated explicitly |
+    | `igcd(A,B)` | `gcd(A,B)` | spec helper is `Fbm.gcd`, spelled `gcd` |
+    | `floor(E)` | `⌊E⌋₀` | the ₀ notation is the only truncation spelling |
+    | bare `sqrt(X)` (outside `⌊...⌋₀`) | `⌊sqrt(X)⌋₀`, or document exact-root intent | exact-vs-truncated stays visible |
+    | bare `⌊E⌋` (no ₀) | `⌊E⌋₀` | bare floor is toward -inf, reserved |
+
+    Comparison-coercion sugar: any whole output element whose
+    top-level operator is a comparison (`=`, `==`, `!=`, `<`,
+    `<=`, `>`, `>=`, written without spaces) automatically
+    coerces to `(if <cond> then 1 else 0)` inline in the
+    postcondition, with no existential or `ensures` clause
+    needed. For example, `/* @effect empty?: ..R == ..R #R=0 */`
+    is sugar for `/* @effect empty?: ..R == ..R F ensures F =
+    if #R = 0 then 1 else 0 */`, `/* @effect zero?: N == N=0 */`
+    for `N == F ensures F = if N = 0 then 1 else 0`, and
+    `/* @effect <: A B == A<B */` for `A B == F ensures F = if
+    A<B then 1 else 0`. Scope limits: coercion applies ONLY to
+    whole output elements whose top AST node is one of those
+    seven comparisons — nested comparisons inside larger
+    expressions (e.g. `(#R=0)+1`, `A<B<C`) stay in `Prop`
+    position and surface as Lean type errors; logical operators
+    (`∧`, `∨`, `¬`) are never coerced; `requires` / `when`
+    conditions stay propositions; and the explicit `ensures` /
+    `where` form continues to work unchanged.
+    Quotations (v24): a quotation slot is written in brackets.
+    `[..R -- ..S]` is a pointer whose body has effect
+    `[..R -- ..S]`; `[B]` is a plain quotation variable; `[a B]`
+    is cons's output (a quotation built from value `a` and
+    quotation `B`). A functional slot `[X -- F X]` (v37) is a
+    quotation whose body maps `X :: R` to `(F X) :: X :: R`:
+    the theorem binds `(F : Int → Int)` and the body's
+    universally-quantified contract (so it is `apply`able,
+    unlike an assumption). There is no `Val` type — the stack stays
+    `List Int`, and the model gains a `userDefs` table plus a
+    fuelled, defs-aware interpreter (`execQ` / `runQ`) alongside the
+    ordinary `run`. `eval` and the `?` run case are conditional
+    on the body (the theorem takes `lookup defs q = some body`
+    and `execQ fuel body r qq ... = ok s qq` as hypotheses, with
+    the queue `qq` universally quantified since v28 so the theorem
+    can be used when the queue is non-empty); `cons`
+    states the fresh code and the new table entry directly.
+    `?` takes ONE quotation plus a flag (the runtime's `IF`):
+    `..R F [..R -- ..S] == ..S requires F != 0` runs it,
+    `..R F [..R -- ..S] == ..R requires F == 0` discards it.
+    Quotation composition (v29, Phase 6; literals v30; `?` v31; direct-simp v32; nested literal v33; general composer v34): a defined word
+    whose inlined program contains `eval` gets a runQ theorem
+    (execQ with a queue variable `qq`), proved by
+    `execQ_append` joining the body's effect and the suffix
+    after `eval`; the preamble carries `execQ_ok_mono` and
+    `execQ_append` for this. Fuel is `fuel + len(prefix) +
+    len(suffix) + 2`. Only one `eval`; `cons` in a defined
+    word, a `where`/`when` clause (for `eval` words), more than one `eval`, and a
+    literal naming a word that itself contains a literal are
+    clean problems. A quotation literal (`[X]`) run by a single
+    `eval` works since v30: the literal is a code variable with
+    a `lookup` hypothesis, and the simulator expands it at its
+    `eval`. A single `?` (cond) works since v31: the proof
+    case-splits on the flag (a bare variable, or the condition
+    inside a computed flag like `A > B`), the output is the
+    direct `where`-substituted form, and the fuel is fixed.
+    A word with one `?` and one `eval` (the `?` running a
+    concrete literal, the `eval` last on a variable
+    quotation) works since v32 by direct simp: inline
+    everything, let `simp` reduce the program, close with
+    the body's effect (the discard case needs an
+    `execQ_ok_mono` lift). A word with one literal `[W]`
+    where W itself contains a `?` works since v33 by
+    direct simp with a trichotomy case split on the
+    computed flag vs the where-clause outer condition;
+    fuel is fixed (`len(outer) + len(W) + len(cond
+    body)`). A word with two evals on variable
+    quotations works since v34 by nested `execQ_append`
+    (the general composer): the program is split at each
+    eval, each body becomes a separate `p1`, the remainder
+    is `p2`, proven by a nested application; body effects
+    are universally quantified over input/oracle, and
+    `defs` is unchanged. Since v35 the composer is
+    prefix-aware: the stack at an eval dispatch need not
+    equal the slot's input side — it must END with it,
+    and the elements below are a prefix the body
+    preserves (its output is prefix + the output value);
+    a literal whose body contains an `eval` and/or a
+    nested literal also works (the literal is expanded
+    recursively and the inner eval counts as one of the
+    composer's evals). A word whose program runs a
+    quotation B and then case-splits on B's RESULT
+    (a computed flag) works since v36: the proof runs
+    B by `execQ_append`, `by_cases` on the flag, and
+    takes the concrete arm by direct simp or the `[eval]`
+    arm by a second append + mono lift. This needs a
+    SINGLE-VALUE quotation slot `[..R A -- B]` — a
+    bare uppercase value (not a rest) naming the one
+    value the quotation produces, in scope for the
+    `ensures` clause; other cases are undefined
+    behavior (the theorem is silent). `slip`, `dip`, `run`, `sip`,
+    `sipd`, `dipd`, `sort2`, `choose`, `branch`, `between?`, `bi`, `bi2`, `or_else`, `and_also` now prove
+    as `@effect` in core.ff (45 theorems — all non-recursive core words).
+    An output expression may refer to `<name>.length` — the
+    length of the named rest `..name`:
+    `/* @effect depth: ..R == ..R #R */`. `#R` is shorthand for
+    `R.length` (v27, Nov 21, 2026); both spellings emit
+    `(R.length : Int)`. The rest list
+    is bound as `(<name> : Stack)`; a `.length` base (or the
+    name after `#`) must be
+    that name, and `length` after a `.` is a field name, not a
+    variable. The old `rest.length` spelling is dropped (v20):
+    the anonymous rest has no name to write, so `rest` and
+    `rest.length` are clean problems now — name the rest with
+    `..R` and use `#R` (or `R.length`). Any other `.` form is rejected.
+  * An effect may carry a `when` condition on its inputs
+    (`requires` in the new syntax, v20 — the two spellings are
+    aliases):
+    `/* @effect A B % == A%B when B != 0 */`. It becomes A
+    hypothesis `(hw : ...)` in the theorem (the name `hw` is
+    reserved), and the proof ladder passes it to `simp`, which
+    is what discharges the div-by-zero guard in the `%` step.
+    `%` needs its `when`: the engine throws on division by
+    zero, so the effect is only true when `b != 0`. A `when`
+    may end in `else ERROR` (`/* @effect A B ^ == A^B when
+    0 <= b else ERROR */`): the word fails when the condition
+    does NOT hold. It desugars into two theorems (success with
+    `when <cond>`, error with `when` the negated condition,
+    `b < 0` from `0 <= b`), numbered `_1`/`_2` in order.
+    `else` with anything but `ERROR` is not supported.
+  * An effect may carry a `where` clause on its outputs
+    (`ensures` in the new syntax, v20 — the two spellings are
+    aliases):
+    `/* @effect depth: ..R == ..R N ensures N = #R */`.
+    Only equations `var = expr` are supported (the equational
+    case): the variable becomes an existential (`∃ n`), the
+    expression is its witness, and the theorem is
+    `∃ n, (n = <expr>) ∧ exec ... = some (...)`. Several
+    equations join with `∧` (`where n = b ∧ m = a`), one
+    witness and one `rfl` per equation. Each witness may only
+    mention the inputs (and the named rest, as `<name>.length`); a `where` cannot constrain
+    an input variable (that is what `when` is for), and every
+    output variable not in the inputs must be constrained by
+    the `where` clause. Inequalities (e.g. isqrt's
+    `r^2 <= n ∧ n < (r+1)^2`) are not supported yet -- there
+    is no witness to supply, so that is the full Phase 3.
+
+What the generator does:
+  1. Parses definitions and @effect comments.
+  2. For each effect, finds the program: a primitive is its own
+     single token; a defined word is inlined (non-recursive only).
+  3. Emits a Lean file: a fuel-free interpreter
+     (recursion on the program list only, no fuel), the inlined
+     program as data, and a theorem whose proof is tried as
+     `rfl`, then `simp` with `run`, the program (and any `when`
+     hypothesis) unfolded, then `omega` on whatever `simp`
+     leaves. The ladder is `first | rfl | (simp [run, exec, step,
+     <prog>, hw?{, hguard}]; try omega)`. The `try` is load-bearing:
+     `simp` sometimes closes the goal outright, and a bare
+     `omega` after that fails with "no goals to be solved".
+     There is deliberately NO bare `simp` alternative: `first`
+     takes the first tactic that does not fail, and a bare
+     `simp` that leaves a goal (e.g. `n + 1 + 1 = n + 2` for a
+     word computing `n+1+1` while the effect claims `n+2`)
+     counts as success and shadows the `omega` alternative,
+     leaving the theorem unproven. If Lean compiles it with
+     no errors, that is the definite "yes". A guarded primitive
+     (`%`, `^`) whose `when` is not the guard itself gets a
+     `have hguard : ¬ <guard> := by omega` before the ladder
+     (see GUARDS): simp cannot discharge an `if` that is the
+     scrutinee of a `match` from a merely-equivalent hypothesis.
+     Theorems are stated with `run` and `Outcome` (v16): the
+     `run` in the simp set is what unfolds the `run` wrapper
+     (without it, simp reports every argument unused and leaves
+     the goal -- verified). The axioms baseline is now
+     `[propext]` for every theorem (the `if` in the guarded
+     steps pulls it into `exec`), with `rand` also depending
+     on `Quot.sound` (from the `Int.emod` lemmas); no `sorryAx`.
+
+Phase B emission (v34, Nov 22, 2026): defined words instead emit
+a `Prog` composed with `++` over callee `Prog`s and a `Spec` /
+`SpecErr` theorem proved by uniform `by fbm_verify [...]`
+(`Fbm/Prover.lean`: `Spec` predicates, `Spec.*_head`
+continuation lemmas, `fbm_verify` tactic). The old `run`-ladder
+theorems above remain only for words touching
+non-frame-polymorphic primitives (`clr`, `depth`, `.`, `getc`,
+`rand`, `clock`, `exit`). Recursive words (v37) keep an opaque
+`Tok.call` boundary and compose the callee's proven lemma;
+self-recursive words need `@by-proof` or `@by-induction`
+(below) since `fbm_verify` cannot do induction.
+
+Generalized compositional boundary (v38): the inlining frontier is
+now every ANNOTATED word, not just recursive ones — the
+generalized frontier is computed once per run and every call to
+an annotated callee emits a `calleeProg ... ++` reference in the
+caller's `Prog` instead of flattening the callee (e.g.
+`clampProg := digProg ++ maxProg lit0 ++ minProg lit1`: no `?`
+at clamp's level; the `?`-prefix and literal threads of each
+callee boundary are checked at the callee's own level). The
+`Tok.call` path for recursive words is untouched, and
+unannotated callees still inline. Last-resort conditional
+splitting: when a full round makes zero progress on a `Prop`
+goal whose statement carries `if`s from applied callee lemmas,
+`fbm_verify` `by_cases`-splits one undecided `if` condition
+(atomic per split, hypotheses named `hsplit`), then resumes the
+round-robin — closer tactics (`simp_all`, `omega`, congr-closure)
+get first crack at each branch. Depth cap 3 per branch: beyond
+it the goal genuinely needs human tactics and fails clean as a
+`needs @by-proof` problem naming the condition (prove it by
+hand over the callee lemmas). The decided-check covers the
+condition itself, its negation, comparison duals (`simp`
+rewrites `¬(X < LO)` to `LO ≤ X` via `not_lt`, so duals are
+compared too), and `Eq`/`Ne` pairs. The step fires only after
+a zero-progress round, so proofs that close without it (all of
+`sort2`/`between?`, `abs`, `clamp`) never observe it.
+
+Pure-goal closers (v39, `Fbm/Prover.lean` `stepOnce`, non-`Spec`
+branch, tried in order, each atomic): `rfl`, `assumption`,
+`contradiction`, `intro`, conjunction-hypothesis split,
+`simp_all`, `tryArithUnfold` (rewrites current-file `Eq`
+theorems, e.g. `@lean` helper equations), `omega`,
+congr-closure-then-`omega`, `decide`, `ac_rfl`, conjunction-goal
+split, `Ne`-guard lemmas. `ac_rfl` closes
+associative-commutative-ordering leaves that `omega`/`simp_all`
+cannot see (`a * b = b * a` shapes, e.g. `nck`'s denominator
+order — its hand `Int.mul_comm` step is gone). The
+conjunction-goal split (`refine And.intro`, the goal-side twin
+of the hypothesis split) and the `Ne`-guard hook fire only
+after every generic closer fails: the hook `apply`s
+current-file `Ne`-shaped theorems (the mirror of
+`tryArithUnfold`, same discovery — e.g. an `@lean` positivity
+fact like `fact_ne_zero : ∀ M, fact M ≠ 0`) to `/`/`%`
+divisor-guard goals `e ≠ 0`, which `omega` can never derive
+when they need induction. Recipe: state the positivity fact
+once in the file's `@lean` block (hand proof, induction is
+fine there), and the word's clause goes fully plain
+(`fbm_verify [...]` with no `@by-proof`). Status: the hook
+is landed and scratch-verified (`nck` fully plain closes over
+an injected `fact_ne_zero`, full suite green), but NOT
+activated — activation needs the `@lean` lemma, a second
+`.ffp` edit beyond the `nck` clause, so `nck` keeps its
+positivity `have`s (minus the `mul_comm` step) until that
+lands. No new clause syntax was added: `@by-induction ...
+using <tactic>` does not exist, and a new clause would need
+generator changes — the `@lean`-theorem hook fits the
+existing `tryArithUnfold` pattern instead.
+
+Proof clauses (v37, at the tail of an `@effect`, at most one of
+the three; `sorry`/`admit`/`axiom` rejected up front):
+`@by-proof <tactic>` replaces the `fbm_verify [...]` proof
+with the given tactic body — an arithmetic bridge (`have` +
+`fbm_verify`), an explicit normalisation (`simp_all`) before
+it, or a hand-written induction. The `fbm_verify` list must then
+be written by hand; the tactic accepts it but does not use it
+(`FbmVerify.run (_deps : Array Term)`), so the plain-emission
+`[<word>Prog]` is what a hand list should normally repeat.
+`@by-induction <pattern>` generates an induction skeleton with
+`fbm_verify` discharging base and step
+goals: `N - 1` (strong induction on `N.toNat`, generalising the
+queue, rest, and other inputs; needs nonneg — `when 0 <= N`),
+`R.length` (List induction on the rest), division countdown
+(`X >> 1`, `X / 10`, single-Int-var words only), or the
+explicit-measure countdown-by-2 (`countdown by 2 on <measure>`
+for accumulator loops). The countdown skeletons are
+explicit-motive (`have key` + `Nat.strongRecOn` over the
+measure's `toNat`, no `generalizing`): `by_cases` on the guard,
+a pre-built `ih_call` for the recursive arm, and a fixed per-arm
+dep list — only that arm's own `branch` lemma (the dead arm's
+general conclusion unifies and walks a doomed path, so it is
+never listed). Countdown specs
+need split-free `@lean` helpers (`ilog2_base`/`ilog2_step`
+shape: base and step equations with strong side conditions for
+`tryArithUnfold`); the raw `if`-unfold refires and diverges.
+First users: `ilb`, `ilog`. Anything else is a clean problem.
+The countdown skeleton hands each arm an explicit `fbm_verify`
+list. Every arm list is syntactic rather than the call-graph
+walk (measured and applied Nov 29, 2026, `tdiv-countdown` 1.1;
+thin-generator 1.2 box 4 removed it from every rendering site
+and 1.3 deleted the walk itself): the recursive arm is `branch`'s true arm and the base
+arm its false arm, so the division skeletons emit `[<word>Prog,
+branch_effect_1, ih_call, ih]` (recursive) and `[<word>Prog,
+branch_effect_2]` (base). `ilog` proves 162/162 with exactly
+those lists -- every other transitive callee (`ge`/`not`/`zero_`
+and `choose`/`rot`/`bury`/`swapd`) is inert on both arms. The
+list is inert to the tactic (`FbmVerify.run` takes `_deps` and
+does not read it, `Fbm/Prover.lean`), so an arm list records
+which lemma that arm is expected to need; adding or omitting
+names cannot change whether a goal closes.
+Deriving the index: `branch_effect_1` is the true arm (`hf :
+F ≠ 0`, body `B1`), `branch_effect_2` the false arm (`hf : F =
+0`, body `C1`), and the skeleton's `by_cases h : 10 ≤ N` always
+puts recursion in the true case -- so this assumes, without
+checking, a body written `[rec] [base] branch`. The by-2 skeleton
+and the generic countdown fallback take `<word>Prog` plus
+`hbodies`; neither has a live word today, so those arm shapes are
+unexercised.
+`ilb` no longer uses the Python skeleton at all (it emits as
+`fbm_effect … @by-induction N >> 1`, no deps), so `ilog` is the
+last live user. The earlier leave-one-out still holds as the
+base-arm half: dropping `ge`/`not`/`zero_` or all of
+`choose`/`rot`/`bury`/`swapd` proved the base arm, and
+`fbm_verify [branch_effect_2]` alone closes it.
+
+The dep-free *tactic* route is parked: `fbm_verify`'s no-dep path
+cannot apply a branch lemma here (a branch lemma must leave a body
+`Spec`, so auto-application re-unifies with its own deferred body
+goal and loops), and the guard arithmetic is not the missing
+piece (`simp_all` derives `N < 10`, hence the flag, from
+`requires`). Four variants were measured and reverted -- see
+`openspec/changes/tdiv-countdown/design.md`. A truly dep-free base
+arm needs a one-shot / fixed-program discipline in
+`tryAutoCallee`, a `Fbm/Prover.lean` restructuring.
+The by-2 arm (deleted Python skeleton; the macro's `isShr`
+branch is the live equivalent) has motive `∀ (m) (<measure> <accumulators>...) (qq),
+<measure>.toNat = m → Spec ...` — measure FIRST, NO nonneg
+premise (a by-2 step goes negative: `ODD = 1` recurses at
+`-1`), and `ih_call := ih ((M - 2).toNat) h_lt (M - 2)`
+(measure ground so it cannot misfire at the top-level goal,
+accumulators free to unify from the call site; needs
+file-local `sub2_toNat`). Status (Nov 27, 2026): the arm is
+landed but unproven in the field — `__tail_loop` (atan core)
+parks on it: motive + WF model (`tailP`/`tailQ` +
+`tailP_base/step`, `tailQ_base/step` in `atan-core.ffp`'s
+`@lean`) elaborate, the base arm closes in isolation, but the
+recursive arm doom-loops (`iteration limit`, `Stack` goals,
+unassigned `S`/`defs'` midpoint metas) in the composer over
+the 3-level-nested dip quotations (the inlining the
+single-word-literal rule forces; quotation-manipulating
+helpers cannot take plain `@effect`s — the runQ path demands
+slots). Resume path: teach the composer the nested-dip case,
+or state the accumulator updates in the clause, then re-add
+`@effect __tail_loop: ... @by-induction countdown by 2 on ODD`. Single-line rule: `;` separates tactics, but a
+`by <tac>` block absorbs a following `;` into itself —
+parenthesise it (`:= (by omega); fbm_verify ...`).
+`@assume <justification>` records the word as an assumed lemma:
+the generator emits its `Spec` statement as a Lean `axiom`
+(statement-identical to the theorem it would have proven, with
+a `-- ASSUMED: <justification>` comment above it) instead of a
+`theorem ... := by fbm_verify`; `Prog` emission is unchanged and
+callers compose over the assumed lemma by `whnf` unfolding
+exactly as if it were proven (their `fbm_verify` list is their
+own `Prog` only, so nothing names `<word>_effect`). The
+justification is mandatory (empty `@assume` is a parse error); mixing `@assume` and proven clauses on one word
+is an error (the axiom and theorem would collide). Lifecycle:
+assume now → prove later → delete the clause; everything
+downstream recompiles unchanged when the assumption is
+discharged. Audit with `grep axiom` (open assumptions in
+generated Lean — Python path only) alongside `grep ASSUMED`
+(TAP + generator output, both paths) and `grep by-axiom`
+(macro-path assumptions: `fbm_effect ... @by-axiom` expands to
+an axiom only at elaboration, so `grep axiom` alone misses the
+macro path while both emission paths coexist);
+open assumptions are declared debt at archive review, not done.
+First users: `gcd` (assumed remainder-decrease) with `lcm`
+proved over it.
+
+Standing rule (lean-effect-macro 2.1c): the `fbm_effect` macro
+must never see F♭m syntax — the emitter passes pre-translated
+Lean stacks, and the macro assembles exactly the Python
+statement from them. Concretely: `requires` arrives as the
+already-translated `cond_lean` expression, equational `where`
+clauses arrive substituted into the output stacks (the emitter
+mirrors `_out_stack_lean(wit)`, so no `ensures` rides the
+macro declaration), and the `@by-proof` verbatim tactic then
+proves exactly that statement. The proof is `M = X/10^N`: the
+emitter substitutes the translated `X / 10 ^ N` witness into
+the output stack before emission, so the macro never parses
+`/`-vs-`//` or `^` from F♭m text — future emitter work must
+preserve this boundary (translate first, emit Lean, splice
+verbatim).
+
+Naming conventions carry semantic weight across the boundary
+(2.1c-vi-1 lesson, same class as the `is_recursive` trap:
+`is_recursive` means the word *reaches* the recursive frontier,
+not that it is self-recursive — annotated at its definition).
+The emitter's code-var choice is load-bearing for the macro:
+quotation/fun slots ride pre-mapped to UPPERCASE `Q` (loop-plain
+`rec_fun_slots` precedent), because the macro's `termElems`
+splits juxtaposed stack elements only for uppercase-led chains
+— a lowercase `q B` stays one function application and mistypes.
+The Python-side name (`runq_q = q`) stays for the parked Python
+path; the macro path rewrites whole-word (`\bq\b`, guarding
+`qq`) to `Q` everywhere (stacks + `hlookup`/`hbody`; `run`
+queues the code itself as `(Q) :: qq`). A collision with an
+effect variable parks the word (clean problem) rather than
+renaming silently — future grammar or macro-tokenizer changes
+must preserve this contract.
+
+The same rule covers output *values* (2.1c-vi-6/vi-7 lesson,
+third instance of the class): the compose outputs ride renamed
+to UPPERCASE (`s`->`S1`, `t`->`T1`) for the same reason — a
+lowercase `s t` stays one function application and mistypes.
+Only parenthesised stack occurrences rename (the `s'` lambda
+binder is untouched); a rename collision parks the word, same
+as code vars. The computed-flag outputs are the fourth instance
+(`b`->`B1`, `c`->`C1`, whole-word — the slot-output originals
+`B`/`C` map onto the same targets so the fresh `where`
+translation and the prepared body stacks converge). Rule of thumb: every stack element the macro sees
+must be uppercase-led (or a rest / `C`-var); a lowercase
+survivor is an emitter bug, not an inference the macro makes.
+
+Grammar limitation (permanent, not a TODO): the macro grammar
+cannot express a bare-arithmetic second output. `pred` (`N == N
+N-1`) and `succ` stay on the Python path: the second output
+`N-1` parses as the application `N (N-1)` ("Function expected
+at N"), and parenthesizing does not help (still one
+application). Lifting to a `C`-var is not a fix -- it changes
+binders versus the Python inline statement, i.e. a migrated
+statement with different binders is a different theorem wearing
+the same TAP name, and byte-identical output is non-negotiable.
+They migrate when the grammar learns bare-arithmetic outputs,
+or they go with the Python path under thin-generator. If an
+`@effect` with a bare-arithmetic second output fails with
+"Function expected", this is why: restate with a `where`
+equation or keep the word on the Python path.
+
+`fbm_effect` syntax (lean-effect-macro 2.3): one declaration per
+`@effect`, emitted by `emitter.py`, proved by bare `fbm_verify`
+(no dep list -- the tactic resolves callees itself; since
+thin-generator 1.2 this holds for the Python-path emitters too,
+whose `fbm_verify` lists carry the word's own `<word>Prog` only,
+and `FbmVerify.run` does not read a list either way -- no branch
+consumes the old transitive callee walk, and the walk itself is
+gone (thin-generator 1.3; see `@by-induction` above):
+
+  fbm_effect <word>_effect <word>Prog [lit...]
+    [requires (<cond>)] [ensures (<cond>)]
+    [error | exact | io | exit] [with (<binders>...)]
+    [@by-proof (<tac>) | @by-induction <pat> | @by-axiom "<just>" | @assume "<just>"]
+    : <ins> == <outs>
+
+Inputs read bottom-to-top (`A B` means B on top); `..R` / `...`
+frame the rest, `∅` the empty stack, `[Q => ...]` quotation
+slots (code vars ride UPPERCASE). `requires` carries the
+pre-translated `cond_lean`; `where` equations arrive already
+substituted into the outputs (never as `ensures`). Quotation
+shapes take no proof clause except `@by-axiom` / `@assume`
+(emitted as an axiom for per-file verification's imported
+words) and no `ensures`. Examples: `drop`
+(`: ... A == ...`), `clr` (`exact : ... == ∅`), `rand`
+(`requires (0 < M) ensures (0 <= N ∧ N < M) io : M == N`),
+`range` (`with (...) @by-proof (...) : A B == ...`). Full
+grammar is the `fbmEffect` syntax in `Fbm/EffectMacro.lean`;
+the boundary rules above apply (never F♭m syntax,
+uppercase-led elements, bare-arithmetic outputs
+unexpressible).
+
+### Uniform pipeline and the deletion order
+
+Emission converges on one shape per word: `Prog` in dependency
+order, then `fbm_effect <word>_effect <word>Prog` proved by bare
+`fbm_verify`. No proof strategy is chosen in Python and no
+dependency list is built: thin-generator 1.3 deleted the
+transitive-callee walk (`_transitive_words`, the
+`emitted_spec`/`was_spec` bookkeeping, `rec_deps_sorted`, and
+`emit(deps)`) after every rendering site stopped reading one
+(1.2 boxes 1-4). Regenerating both `test:lean` inputs with the
+walk gone produced byte-identical output.
+
+"Clean problem" now means a Lean error naming the word
+(`needs @by-proof`-style, tactic-raised), not a generator
+refusal: a shape the repertoire cannot prove parks the theorem
+red, it does not silently disappear. The Python path still
+validates its own shapes first and writes a `-- no theorem
+emitted` comment for a malformed effect; those are genuine
+input errors, not missing proof capability.
+
+Remaining Python shape code is retired one path at a time, each
+with the same gate: regenerate both `test:lean` inputs and
+require byte-identical output, then `chomp test:lean` green
+(parsed-equal TAP while a deletion may legitimately add a
+parked `not ok`).
+
+| Python path | Tactic equivalent | Status |
+|---|---|---|
+| straight-line `_prepare_*` | `fbm_verify` head-peeling (already uniform) | delete first |
+| cond / direct (`_prepare_runq_cond`, `_prepare_runq_direct`) | branch + cond backtracking | delete second |
+| recursive (`_prepare_recursive` + `_emit_spec_recursive`) | seq-split + induction | delete third |
+| compose / computed-flag / between | composer `ensures` (open) | delete last |
+| `where`-existential | statement shape, likely macro-side | delete last |
+
+Pins to respect. `atan_shared_abs_pair` alone keeps
+`_prepare_runq_cond` alive: it is the last `?`-on-literal lib
+word still consuming the Python cond tuple
+(`runq_in_stack`/`runq_out_stack`/`runq_cond_binders`/
+`runq_prog_app`/`spec_lit_bodies`), so migrating that word (or
+retiring the builder) unblocks the whole cond router. The
+`EmitCtx` flags the prepares set are still read by
+`_fbm_effect_migratable` and the `_emit_fbm_effect_*` tail, so a
+prepare cannot be deleted before that shared state is decoupled
+(`generate-decoupling` moved the emission readers off the
+prepare-computed fields, not the flags).
+
+`@lean` blocks (v37): `/* @lean ... */` is emitted verbatim
+in file order (same `sorry`/`admit`/`axiom` rejection).
+
+## Checking: check.py (v21)
+
+`emitter.py` is a pure translator — it never runs Lean. `check.py`
+is the driver that does: it runs the generator, passes the output
+to `lean --json`, and reports each failure against the `.ff`
+statement it came from:
+
+```sh
+python3 check.py ff/lib/core/core.ff
+```
+
+It works because every theorem the generator emits carries a
+`/-- word: @effect <effect> -/` doc comment above it, naming
+the word and the statement as written. For each Lean error,
+check.py finds the nearest theorem at or above the error's line
+in the generated file and emits a TAP version 13 test for that
+statement -- `not ok N - <effect text>`, with the Lean message
+and goal as `#` diagnostics under it. There are no file:line
+claims anywhere: the word name in the effect text is unique per
+suite, and `grep -rn` finds it in seconds. Errors from one
+theorem are grouped under its statement; generator problems
+become extra `not ok` tests. Assumed axioms report as passing
+tests with the assumption visible: `ok N - <effect text>` plus
+a `# ASSUMED: <justification>` diagnostic (the suite stays green
+while every open assumption is named). Each run also prints a
+`# proven N, assumed M` comment after its plan, so a per-file
+run's conditional nature is visible at a glance (a source
+`@by-axiom` word and an imported word are both assumed; paste-in
+`@lean` blocks are not theorems and are not counted). TAP is the
+only output (no flag, no friendly report); the chomp layer runs
+one such stream per source file. Exit 0 when every emitted
+theorem proves and the generator reported no problems, 1
+otherwise. The generated Lean is kept
+in a temp
+file (path printed to stderr on failure) so the failing theorem
+can be opened. Lean is resolved as `lean` on PATH, else
+`~/.elan/bin/lean`, else `--lean PATH`.
+
+One path, split across the chomp/Python boundary: the shell
+flattens (`shell/ff-preprocess.sh --pp node`, backend selectable:
+go|deno|bun|node — every file, `.ff` and `.ffp` alike, since the
+preprocessor walks directive-free files as a no-op), the pipe
+carries the flat text, and check.py verifies (`... | python3
+check.py --stdin --prove-file <file>`, which reads the program
+from stdin and forwards it via `emitter.py --stdin --prove-file`;
+provenance comments use the `<stdin>` marker). TAP names the
+effect text from the `/- word: @effect ... -/` doc comments and
+nothing names a file. check.py has NO `--pp` flag and spawns no
+preprocessor — an old check.py `--pp` once meant "use
+preprocessor", while the shell's `--pp` selects a backend; do not
+"restore compatibility" by adding one.
+
+### Per-file verification (the source file is the unit)
+
+The preprocessor delimits every source file's inlined content with
+`/* @ff-file-begin <path> */` ... `/* @ff-file-end <path> */` marks
+(ordinary block comments, so nothing downstream sees them).
+`emitter.py --prove-file <file>` reads those marks and: emits Prog
+definitions for every word in the flattened program, emits
+`fbm_effect` proof theorems only for the words whose `@effect`
+annotation sits in `<file>`, and emits every other annotated
+word's effect as a Lean `axiom` with the same name, binders and
+statement (`@by-axiom "imported from <path>"`; imported axioms are
+emitted before the local theorems so the prover's same-file callee
+lookup finds them). An annotated word with no definition, or a
+prove-file with no marks, is a loud problem — nothing is dropped
+silently. Primitives (`dup`, `+`, `?`, ...) need no ff definition
+and are handled by their Tok programs and Spec lemmas.
+
+The set of runs is the unit of trust. `test:lean` runs one `check`
+per annotated source file — 21 of them, in import order via a
+`./check-file.sh` loop (core before everything, `pred`
+before `arith` before `precision`, ...) that stops at the first
+failure, so each word is proven
+exactly once per full run, in its own file's run. Each run prints
+`# proven N, assumed M` and reports each assumed word with
+`# ASSUMED: <justification>`. A single-file run is CONDITIONAL: its
+imported words are axioms, so it can pass while a dependency is
+broken (and a failing file fails the whole gate, with its importers
+never running). A cyclic
+import is refused by the preprocessor itself
+(`Preprocessor: import cycle: a -> b -> a`), because a cycle would
+leave both sides assumed and neither proven. Single file by hand:
+`chomp check -- <file>` (from lean-proof/) pipes the file the same
+way, always reruns, and a failing proof fails the task; `:build`
+keeps the oleans fresh.
+
+## Contract system: the new checker (emitter.py, 2026-11-30)
+
+Effects are contracts embedded in the ff/ffp files. The Lean
+prover must not make assumptions about the state of the ff lib:
+Python only parses and translates; Lean checks token by token
+from the definition plus callee contracts. That is the whole
+tool boundary — the generator never proves anything itself, and
+it never simulates the program to decide what a word does.
+
+Gradual, opt-in: a word with no `@effect` is invisible to the
+checker (skipped silently). Adding an effect opts that word in;
+nothing else changes. An effect the checker cannot express is a
+clean problem, not a silent skip: check.py reports it as a
+`not ok` test with the reason, and the word parks with that
+reason recorded (see
+`openspec/changes/fbm-effects-contracts/covers-core.md` for the
+parked list).
+
+Escape hatches (explicit, auditable, in the effect itself):
+`@by-proof <tactic>` — verbatim proof text, with `XProg`
+tokens rewritten to the word's own `<word>Prog`;
+`@by-induction <pattern>` — the macro runs the induction
+skeleton the word names; `@by-axiom` / `@assume` — the
+statement is admitted and reported as `ok` with a `# ASSUMED:`
+diagnostic naming the justification. `@by-axiom` statements are
+fine: they let work continue on other lib words and come back to
+the assumptions later. A word that needs a proof no escape hatch
+can express ends in the terminal state `needs @by-proof` — the
+checker says so and stops, it never invents a proof.
+
+Primitives-only flags: the `exact` / `io` / `exit` kind flags
+exist only for primitives (`clr`, `depth`, `.`, `getc`, `rand`,
+`clock`, `exit`, `putc`, `putn`, `?`, `eval`, `cons`) — the
+words Interp.lean fixes. Lib-defined words take no flag, by
+name or by shape, and no per-word exception: the `__closer`
+Spec-theorem fallback that once routed one word around a macro
+timeout was removed 2026-11-30 (it named a lib word, which is
+exactly what this checker must not do), and `__closer` is
+parked at source until the generic path closes it.
+
+tdiv orientation is out of scope (Task 4.2): the checker assumes
+the orientation Interp.lean's `tdiv` implements and does not
+re-litigate it. The tdiv-countdown word `ilog` parks on the
+Python path by design — the macro rejects the pattern and the
+old induction skeleton is not rebuilt in the emitter; the fix
+belongs to the countdown thread (a macro extension), not to
+this change.
+
+Real definitions (real-definitions-transcendental change, option A,
+2026-12-05): an `opaque` spec name is a readable placeholder only — it
+proves nothing. A real definition replaces it from textbook mathematics,
+never from the ff word or its effect (math → spec → effect → word).
+`Fbm.gcd` (`Nat.gcd` on magnitudes), `Fbm.sqrt`/`isqrt` (`Nat.sqrt` on
+`toNat`, `floor_sqrt` bridge), and `Fbm.cbrt` (`cbrtNatAux`/`cbrtNat`
+bounded search, toward-zero on `Int`, `floor_cbrt` bridge) are real; the
+nine transcendental (`exp`, `cosh`, `sinh`, `atan`, `atan_ratio`, `atanh`,
+`atanh_ratio`, `ln`, `log10`) are real definitions from Mathlib's `Real`
+(`Real.exp`/`cosh`/`sinh`/`arctan`/`artanh`/`log`, `log10` by
+change-of-base `Real.log x / Real.log 10`; all `Int → Real`,
+`noncomputable`). `Fbm.floor` is `Real → Int` toward-zero, so the
+`⌊...⌋₀` boundary elaboration covers the scaled effects (`⌊10^N *
+exp(X)⌋₀`) with no `.ffp`/emitter change. π is the single constant
+`Fbm.pi : Real := Real.pi`; effects name it bare as `pi` (emitter
+`_FBM_SPECS` arity 0, e.g. `npi: N == ⌊10^N*pi⌋₀`). Halvings/quarters
+are integer ops outside the floor (`⌊10^N*pi⌋₀/2`, `⌊10^N*pi⌋₀/4`, sign
+via inline `if`) because effect `/` is integer `tdiv`, not Real division
+— the statements name `Fbm.pi` with the word's computed integer value.
+The 5 π words keep `@by-axiom` (still unproven) with reasons naming
+`Fbm.pi` instead of "no Lean spec".
