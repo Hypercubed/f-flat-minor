@@ -41,16 +41,17 @@ import Fbm.Interp
    math belongs here, sqrt-specific defs stay with sqrt). Bare
    `⌊e⌋` (floor toward -inf) is reserved. -/
 /-- Truncation at spec level: takes the toward-zero truncation of
-    a Rational spec value to `Int`. The transcendental spec
-    functions (`exp`, `cosh`, `sinh`, `atan`, `atanh`, `ln`,
-    `log10`, `cbrt`) are `Rat`-valued, so a scaled effect like
-    `⌊10^N * exp(X)⌋₀` truncates the rational scaled value —
+    a Rational spec value to `Int`. The nine transcendental spec
+    functions (`exp`, `cosh`, `sinh`, `atan`, `atan_ratio`, `atanh`,
+    `atanh_ratio`, `ln`, `log10`) are `Rat`-valued, so a scaled effect
+    like `⌊10^N * exp(X)⌋₀` truncates the rational scaled value —
     this is what makes `nexp(1, 1) = 27` expressible (`10 * e`
     is `27.18…` as a `Rat`, truncated toward zero to `27`).
     `Int` arguments coerce to `Rat`, so an integer-valued
-    `⌊sqrt(X)⌋₀` is still just `sqrt(X)`. Bare `⌊...⌋` (floor
+    `⌊sqrt(X)⌋₀` (and `⌊cbrt(X)⌋₀`, whose `Fbm.cbrt` is `Int`-valued)
+    is still just `sqrt(X)` (resp. `cbrt(X)`). Bare `⌊...⌋` (floor
     toward -inf) is reserved and rejected — always write
-    `⌊...⌋₀`. Not `@[simp]`; rewrite via `floor_sqrt`. -/
+    `⌊...⌋₀`. Not `@[simp]`; rewrite via `floor_sqrt` / `floor_cbrt`. -/
 def Fbm.floor (r : Rat) : Int := Int.tdiv r.num (r.den : Int)
 
 /-- Truncating an integer-valued `Rat` is the integer itself
@@ -68,17 +69,21 @@ namespace Fbm
     is an opaque spec function for assumed/proved lemmas, not
     computed by `step`. -/
 def gcd (a b : Int) : Int := (Nat.gcd a.natAbs b.natAbs : Int)
-/-- Opaque spec functions for the transcendental words (`exp`,
-    `cosh`/`sinh`, `atan`/`atanh`, `ln`/`log10`, `cbrt`). Each is
+/-- Opaque spec functions for the nine transcendental words (`exp`,
+    `cosh`/`sinh`, `atan`/`atanh`, `ln`/`log10`). Each is
     a placeholder name so effects can state the value they
     compute (`X == ⌊cosh(X)⌋₀`) instead of an opaque `M` — the
     effect is readable, but the `opaque` declares nothing, so it
     proves nothing about the word yet. They are `Rat`-valued:
-    the true exp / cosh / sinh / atan / atanh / ln / log10 /
-    cbrt are fractional, and an `Int`-valued spec cannot state
+    the true exp / cosh / sinh / atan / atanh / ln / log10
+    are fractional, and an `Int`-valued spec cannot state
     a scaled effect (`10 * exp(1)` is a multiple of 10, never
     27 for `nexp(1, 1)`); the word returns the toward-zero
     truncation `⌊10^N * f(X)⌋₀` of the rational scaled value.
+    `cbrt` is NOT opaque anymore: `Fbm.cbrt` below is the real
+    integer-cube-root specification (`Int → Int`), since the true
+    cube root is algebraic and its integer truncation is statable
+    in core Lean (unlike the transcendental nine, which need `Real`).
     `atan_ratio`/`atanh_ratio` take the ratio as two arguments
     (`atan_ratio(U, V)` is `atan(u/v)` as a real ratio); writing
     `atan(U / V)` would be integer `tdiv`, which truncates and
@@ -93,16 +98,52 @@ def gcd (a b : Int) : Int := (Nat.gcd a.natAbs b.natAbs : Int)
     itself) and could not catch a bad definition in the ff lib.
     The dependency is math → spec → effect → word, never
     word → spec. -/
-opaque exp (x : Int) : Rat
-opaque cosh (x : Int) : Rat
-opaque sinh (x : Int) : Rat
-opaque atan (x : Int) : Rat
-opaque atan_ratio (u v : Int) : Rat
-opaque atanh (x : Int) : Rat
-opaque atanh_ratio (u v : Int) : Rat
-opaque ln (x : Int) : Rat
-opaque log10 (x : Int) : Rat
-opaque cbrt (x : Int) : Rat
+-- Real-definition blocker (2026-12-05, real-definitions): the nine below are
+-- TRANSCENDENTAL and stay `opaque` until a Real foundation exists. Core Lean
+-- 4.36.0 (`Fbm/*` imports core only, no Mathlib per proposal) has no `Real`,
+-- no limits/series, so a true real definition is unstatable here. Each names
+-- the effect-level `@by-axiom` liability only; zero property axioms have
+-- accumulated against these placeholders as of 2026-12-05 (all transcendental
+-- words are `@by-axiom` at the effect level, e.g. `nexp`/`ncosh`/`nsinh`
+-- via unproven `__parts`, `_atan__scaled` family, `atanh`/`nln2` via unproven
+-- series callees), so 3.1 has nothing to discharge until 2.x lands.
+opaque exp (x : Int) : Rat -- blocked on Real; no property axioms yet (nexp unproven at effect level)
+opaque cosh (x : Int) : Rat -- blocked on Real; no property axioms yet (ncosh via unproven nexp)
+opaque sinh (x : Int) : Rat -- blocked on Real; no property axioms yet (nsinh via unproven nexp)
+opaque atan (x : Int) : Rat -- blocked on Real; no property axioms yet (_atan__scaled unproven)
+opaque atan_ratio (u v : Int) : Rat -- blocked on Real; no property axioms yet (range-reduction unproven)
+opaque atanh (x : Int) : Rat -- blocked on Real; no property axioms yet (series callee unproven)
+opaque atanh_ratio (u v : Int) : Rat -- blocked on Real; no property axioms yet (series callee unproven)
+opaque ln (x : Int) : Rat -- blocked on Real; no property axioms yet (nln2/atanh chain unproven)
+opaque log10 (x : Int) : Rat -- blocked on Real; no property axioms yet (ilog-based approximation, not true floor)
+/-- Integer cube root at spec level (F♭m effects write `⌊cbrt(X)⌋₀`).
+    The true real cube root is irrational (e.g. `cbrt 2`), so no `Rat`-valued
+    function equals it; the spec names the INTEGER result directly, from
+    textbook integer-root mathematics independent of the ff word (`cbrt.ffp`)
+    and its effect (anti-circularity gate: math → spec → effect → word):
+    for `X ≥ 0`, `cbrt X` is the unique `r ≥ 0` with `r^3 ≤ X < (r+1)^3`;
+    for `X < 0`, toward-zero truncation `cbrt X = -(cbrtNat |X|)` (so
+    `cbrt 2 = 1`, `cbrt (-2) = -1`, `cbrt (-8) = -2`, verified against the
+    runtime `icbrt`). Computed by bounded upward search (`cbrtNatAux`),
+    fuelled by `n` so core Lean accepts it without Mathlib/well-founded
+    machinery. The `⌊cbrt(X)⌋₀` effect form is unchanged: `Int` coerces to
+    `Rat` under `⌊·⌋₀` and `floor_cbrt` rewrites it to `cbrt X`. -/
+def cbrtNatAux (n guess fuel : Nat) : Nat :=
+  match fuel with
+  | 0 => guess
+  | fuel + 1 => if (guess + 1) ^ 3 ≤ n then cbrtNatAux n (guess + 1) fuel else guess
+/-- Bounded integer cube root on `Nat`: `cbrtNat n` is the greatest `r` with
+    `r^3 ≤ n` (uniqueness/inequality lemmas are future work; the definition
+    itself is the real specification). -/
+def cbrtNat (n : Nat) : Nat := cbrtNatAux n 0 n
+/-- Toward-zero integer cube root on `Int` (the `cbrt(X)` of effects). -/
+def cbrt (x : Int) : Int :=
+  if 0 ≤ x then (cbrtNat x.toNat : Int) else - (cbrtNat x.natAbs : Int)
+/-- Truncating the integer cube root is the integer root itself (mirror of
+    `floor_sqrt`). Marked `@[simp]` so the `fbm_verify` closer rewrites
+    stated `⌊cbrt X⌋₀` goals to the `cbrt X` form. Axioms: standard only. -/
+@[simp] theorem floor_cbrt (x : Int) : Fbm.floor (Fbm.cbrt x) = Fbm.cbrt x :=
+  Fbm.floor_intCast _
 /-- `⌊e⌋₀`: toward-zero truncation of a Rational spec
     expression to `Int` (F♭m effects write `⌊sqrt(X)⌋₀` for the
     integer root, `⌊10^N * exp(X)⌋₀` for the scaled exp).

@@ -800,3 +800,14 @@ Python path by design — the macro rejects the pattern and the
 old induction skeleton is not rebuilt in the emitter; the fix
 belongs to the countdown thread (a macro extension), not to
 this change.
+
+Real definitions (real-definitions change): an `opaque` spec name is a
+readable placeholder only — it proves nothing. A real definition replaces
+it from textbook mathematics, never from the ff word or its effect
+(math → spec → effect → word). `Fbm.gcd` (`Nat.gcd` on magnitudes),
+`Fbm.sqrt`/`isqrt` (`Nat.sqrt` on `toNat`, `floor_sqrt` bridge), and
+`Fbm.cbrt` (`cbrtNatAux`/`cbrtNat` bounded search, toward-zero on `Int`,
+`floor_cbrt` bridge) are real; the nine transcendental (`exp`, `cosh`,
+`sinh`, `atan`, `atan_ratio`, `atanh`, `atanh_ratio`, `ln`, `log10`) stay
+`opaque` until a Real foundation exists (no Mathlib, no new Real type
+here), and the 5 π words stay parked on the same gap.
