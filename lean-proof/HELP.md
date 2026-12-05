@@ -801,13 +801,24 @@ old induction skeleton is not rebuilt in the emitter; the fix
 belongs to the countdown thread (a macro extension), not to
 this change.
 
-Real definitions (real-definitions change): an `opaque` spec name is a
-readable placeholder only — it proves nothing. A real definition replaces
-it from textbook mathematics, never from the ff word or its effect
-(math → spec → effect → word). `Fbm.gcd` (`Nat.gcd` on magnitudes),
-`Fbm.sqrt`/`isqrt` (`Nat.sqrt` on `toNat`, `floor_sqrt` bridge), and
-`Fbm.cbrt` (`cbrtNatAux`/`cbrtNat` bounded search, toward-zero on `Int`,
-`floor_cbrt` bridge) are real; the nine transcendental (`exp`, `cosh`,
-`sinh`, `atan`, `atan_ratio`, `atanh`, `atanh_ratio`, `ln`, `log10`) stay
-`opaque` until a Real foundation exists (no Mathlib, no new Real type
-here), and the 5 π words stay parked on the same gap.
+Real definitions (real-definitions-transcendental change, option A,
+2026-12-05): an `opaque` spec name is a readable placeholder only — it
+proves nothing. A real definition replaces it from textbook mathematics,
+never from the ff word or its effect (math → spec → effect → word).
+`Fbm.gcd` (`Nat.gcd` on magnitudes), `Fbm.sqrt`/`isqrt` (`Nat.sqrt` on
+`toNat`, `floor_sqrt` bridge), and `Fbm.cbrt` (`cbrtNatAux`/`cbrtNat`
+bounded search, toward-zero on `Int`, `floor_cbrt` bridge) are real; the
+nine transcendental (`exp`, `cosh`, `sinh`, `atan`, `atan_ratio`, `atanh`,
+`atanh_ratio`, `ln`, `log10`) are real definitions from Mathlib's `Real`
+(`Real.exp`/`cosh`/`sinh`/`arctan`/`artanh`/`log`, `log10` by
+change-of-base `Real.log x / Real.log 10`; all `Int → Real`,
+`noncomputable`). `Fbm.floor` is `Real → Int` toward-zero, so the
+`⌊...⌋₀` boundary elaboration covers the scaled effects (`⌊10^N *
+exp(X)⌋₀`) with no `.ffp`/emitter change. π is the single constant
+`Fbm.pi : Real := Real.pi`; effects name it bare as `pi` (emitter
+`_FBM_SPECS` arity 0, e.g. `npi: N == ⌊10^N*pi⌋₀`). Halvings/quarters
+are integer ops outside the floor (`⌊10^N*pi⌋₀/2`, `⌊10^N*pi⌋₀/4`, sign
+via inline `if`) because effect `/` is integer `tdiv`, not Real division
+— the statements name `Fbm.pi` with the word's computed integer value.
+The 5 π words keep `@by-axiom` (still unproven) with reasons naming
+`Fbm.pi` instead of "no Lean spec".

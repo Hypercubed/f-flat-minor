@@ -73,7 +73,8 @@ _FBM_SPECS = {"gcd": ("Fbm.gcd", 2),
               "atanh_ratio": ("Fbm.atanh_ratio", 2),
               "ln": ("Fbm.ln", 1),
               "log10": ("Fbm.log10", 1),
-              "cbrt": ("Fbm.cbrt", 1)}
+              "cbrt": ("Fbm.cbrt", 1),
+              "pi": ("Fbm.pi", 0)}
 
 
 def _tokenize_expr(s):
@@ -212,7 +213,11 @@ def _parse_expr(s):
 
 def _emit_expr(ast, rest_name=None, in_floor=False, slot_lookup=None, rest_names=None):
     kind = ast[0]
-    if kind in ("num", "var"):
+    if kind == "num":
+        return ast[1]
+    if kind == "var":
+        if ast[1] in _FBM_SPECS and _FBM_SPECS[ast[1]][1] == 0:
+            return f"({_FBM_SPECS[ast[1]][0]})"
         return ast[1]
     if kind == "rest":
         raise ExprError(f"rest ..{ast[1]} can only be passed as a sequence argument")
@@ -278,6 +283,8 @@ def _emit_expr(ast, rest_name=None, in_floor=False, slot_lookup=None, rest_names
             rn = rest_name or "rest"
             return f"SpecHist2 {f_lean} {n_lean} {a_lean} {rn}"
         if not ast[2]:
+            if ast[1] in _FBM_SPECS and _FBM_SPECS[ast[1]][1] == 0:
+                return f"({_FBM_SPECS[ast[1]][0]})"
             return ast[1]
         if ast[1] in _FBM_SPECS:
             target, want = _FBM_SPECS[ast[1]]
@@ -404,7 +411,15 @@ PRIMS = {
 
 IO_PRIMS = {"putc", "putn", ".", "exit", "rand", "clock", "getc"}
 
-LEAN_HEADER = "import Fbm.Prover\nimport Fbm.Arith\nimport Fbm.EffectMacro\nopen scoped Fbm"
+# `attribute [-simp] Order.lt_two_iff` insulates every generated file from
+# simp-set pollution via the Mathlib import chain in Fbm.Arith: importing
+# Trigonometric.Arctan activates Order.lt_two_iff (`x < 2 <-> x <= 1`, needs
+# SuccAddOrder, newly provided for Int) in fbm_verify's bare `simp_all`,
+# rewriting `< 2` to `<= 1` and breaking log.ffp #97 (ilb). The erasure must
+# be same-module (an `attribute` in Fbm.Arith does not take effect in
+# importing files, verified); in green it never fires, so this is a no-op
+# there. See mathlib-import design.md for the full diagnosis.
+LEAN_HEADER = "import Fbm.Prover\nimport Fbm.Arith\nimport Fbm.EffectMacro\nopen scoped Fbm\nattribute [-simp] Order.lt_two_iff"
 
 # Line before the first emitted effect declaration; check.py counts from it.
 DECLARATIONS_MARKER = "-- @ff-effect-declarations"
@@ -1202,6 +1217,20 @@ def _compute_rec_frontier(defs, rec_words=None, succ=None):
     return {w for w in defs if _rec_deps_of(w, defs, rec_words, succ)}
 
 
+def _rebase_lit_block(block, base):
+    """Shift every ("lit", k) ref inside a hoisted literal-body block
+    by base. Each _inline_tokens recursion works in a fresh local
+    `lits` namespace, so every ref in the hoisted block indexes the
+    block itself and lands at base+k in the outer namespace.
+    (Without this, refs buried inside a hoisted body keep their
+    inner index and silently point at the wrong outer literal
+    whenever the hoist base is nonzero.)"""
+    return [[("lit", base + t[1])
+             if isinstance(t, tuple) and t[0] == "lit" else t
+             for t in body]
+            for body in block]
+
+
 def _inline_tokens(tokens, defs, seen, frontier=None):
     """Inline a token list. Returns (prog, lits, raw_lits): the flat
     token list, the literal-body programs (innermost-first), and the
@@ -1216,7 +1245,7 @@ def _inline_tokens(tokens, defs, seen, frontier=None):
             inner = _literal_inner_tokens(tok)
             body_prog, body_lits, body_raws = _inline_tokens(inner, defs, seen, frontier)
             base = len(lits)
-            lits.extend(body_lits)
+            lits.extend(_rebase_lit_block(body_lits, base))
             raw_lits.extend(body_raws)
             remapped = []
             for t in body_prog:
@@ -1235,7 +1264,7 @@ def _inline_tokens(tokens, defs, seen, frontier=None):
             else:
                 sub_prog, sub_lits, sub_raws = inline_word(tok, defs, seen, frontier)
                 base = len(lits)
-                lits.extend(sub_lits)
+                lits.extend(_rebase_lit_block(sub_lits, base))
                 raw_lits.extend(sub_raws)
                 for t in sub_prog:
                     if isinstance(t, tuple) and t[0] == "lit":

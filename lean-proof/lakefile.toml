@@ -3,8 +3,16 @@ version = "0.1.0"
 defaultTargets = ["Fbm", "fbm-interp"]
 edition = "2022-12-08"
 
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4.git"
+rev = "v4.36.0"
+
 [[lean_lib]]
 name = "Fbm"
+# Fbm files stay classic (no `module` header) but import Mathlib,
+# whose package sets `requiresModuleSystem`.
+allowNonModules = true
 
 [[lean_exe]]
 name = "fbm-interp"

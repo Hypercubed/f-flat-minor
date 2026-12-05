@@ -1,3 +1,4 @@
+.lake/
 examples
 outputs
 # Stray `python3 emitter.py --stdin out.lean` output lands at this root;

@@ -17,9 +17,9 @@ __den_zero:            /* n u v */
   sgn                  /* n sgn(u) */
   [ npi 2 / ] dip      /* ⌊π/2*10ⁿ⌋ sgn(u) */
 *                      /* ⌊π/2*10ⁿ⌋*sgn(u) */
-; /* @effect __den_zero: N U V == M @by-axiom "value sign(u)*⌊π/2*10ⁿ⌋; no atan spec; π/2 term via npi also unproven" */ /* n u v (v == 0) __den_zero == sign(u)*⌊π/2*10ⁿ⌋ */
+; /* @effect __den_zero: N U V == (if 0<U then 1 else if U<0 then -1 else 0)*(⌊10^N*pi⌋₀/2) @by-axiom "sign of U times half of ⌊10^N·π⌋ via Fbm.pi by integer tdiv matching word body; sign and npi callees unproven" */ /* n u v (v == 0) __den_zero == sign(u)*⌊π/2*10ⁿ⌋ */
 
-__quarter_pi: half_pi 2 / ; /* @effect __quarter_pi: N == M @by-axiom "value ⌊10ⁿ*π/4⌋; depends on half_pi/npi (π unproven)" */ /* n __quarter_pi == ⌊10ⁿ*π/4⌋ */
+__quarter_pi: half_pi 2 / ; /* @effect __quarter_pi: N == ⌊10^N*pi⌋₀/4 @by-axiom "quarter of ⌊10^N·π⌋ via Fbm.pi by integer tdiv matching word body half_pi then halve; half_pi callee unproven" */ /* n __quarter_pi == ⌊10ⁿ*π/4⌋ */
 __diff_sum: over over + bury - swap ; /* @effect __diff_sum: U V == U-V U+V */ /* u v __diff_sum == u-v u+v */
 
 __atan_pos_scaled:

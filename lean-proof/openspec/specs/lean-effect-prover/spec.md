@@ -431,6 +431,13 @@ as a build error rather than a silent pass.
 - **THEN** the pipeline fails with a cycle error instead of
   verifying either file against the other's assumed effects
 
+### Requirement: Real foundation decision gates all definitions
+The system SHALL record the Real foundation decision (options (a) Mathlib import, (b) in-project Cauchy Real, (c) axiomatized Real, (d) rational error bounds with no Real, (e) status quo opaque + property axioms, with tradeoffs and decision criteria) before any of the 9 transcendental functions is defined, and no function definition SHALL start until the decision is recorded.
+
+#### Scenario: Function work attempted before the decision
+- **WHEN** no Real foundation decision is recorded
+- **THEN** no `opaque` in `Fbm/Arith.lean` lines 110–118 is replaced
+
 ### Requirement: Real definitions replace opaque spec functions
 The system SHALL provide a real (non-opaque) definition in Lean for each transcendental spec function currently declared `opaque` in `Fbm/Arith.lean` (`exp`, `cosh`, `sinh`, `atan`, `atan_ratio`, `atanh`, `atanh_ratio`, `ln`, `log10`), where each definition comes from known-good mathematics independent of the ff code and the effect that names it, and the effects naming the function keep their stated form. (`Fbm.cbrt` is already a real definition and is out of scope.)
 
@@ -467,3 +474,31 @@ file's check is conditional on its dependencies' checks passing.
 - **WHEN** a file's own check fails
 - **THEN** `test:lean` fails, and the files that import it do not
   run (they would only be assuming its effects)
+
+### Requirement: Mathlib v4.36.0 is a lake dependency
+The system SHALL declare Mathlib v4.36.0 as a lake dependency (lean-proof/lakefile.toml require block, git https://github.com/leanprover-community/mathlib4.git, rev v4.36.0), fetched via lake exe cache get (prebuilt oleans), never built from source.
+
+#### Scenario: Mathlib available via cache
+- **WHEN** lake update and lake exe cache get run
+- **THEN** lean-proof/.lake/packages/mathlib is present with prebuilt oleans and lean-proof/lake-manifest.json records mathlib v4.36.0
+
+### Requirement: Real modules imported in the spec layer
+The system SHALL import the Mathlib Real modules in lean-proof/Fbm/Arith.lean (Mathlib.Basic.Real.Basic, Mathlib.Analysis.Complex.Exponential, Mathlib.Analysis.SpecialFunctions.Log.Basic, Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic, Mathlib.Analysis.SpecialFunctions.Trigonometric.Arctan) so Real plus Real.exp / Real.log / Real.pi / Real.arctan are available to the spec layer. The Arctan import carries insulation (attribute [-simp] Order.lt_two_iff in LEAN_HEADER, emitter.py): without it the import activates that simp lemma for Int and breaks `log.ffp` #97 (`ilb`).
+
+#### Scenario: Real available to spec definitions
+- **WHEN** Fbm/Arith.lean is elaborated
+- **THEN** Real, Real.exp, Real.log, Real.pi, and Real.arctan resolve, with no definition or effect changed by this import
+
+### Requirement: Fetched packages are not committed
+The system SHALL list .lake/ in lean-proof/.gitignore so the fetched Mathlib packages and oleans are not committed.
+
+#### Scenario: Clean tree without .lake
+- **WHEN** git status runs after the import
+- **THEN** .lake/ does not appear as an untracked or modified path
+
+### Requirement: Dependency-only change
+The system SHALL change no definitions and no effect annotations in this change; the 9 opaque transcendental functions stay opaque and all effects keep their form.
+
+#### Scenario: No effect or definition drift
+- **WHEN** the full 21-file gate runs
+- **THEN** Tests=1603 with the same proven/assumed counts as before the import (140 proven, 1463 assumed), and pins pass
