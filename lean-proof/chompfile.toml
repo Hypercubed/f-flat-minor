@@ -93,9 +93,9 @@ run = '''
 # Paths are relative to lean-proof/, e.g.:
 #   chomp check -- ../ff/__tests__/primitives.test.ffp
 #   chomp check -- ../ff/lib/math/pred.ffp
-# Single file: every input, .ff or .ffp alike, is flattened via
-# shell/ff-preprocess.sh and piped straight into `check.py --stdin
-# --prove-file` (the preprocessor walks directive-free files as a
+# Single file: every input, .ff or .ffp alike, goes through `ff prove`
+# (flatten via shell/ff-preprocess.sh, check via `check.py --stdin
+# --prove-file`; the preprocessor walks directive-free files as a
 # no-op, so there is no extension branching). --prove-file makes the
 # file the unit of verification: only its words are proven, imported
 # words' effects are axioms, and the run reports `# proven N, assumed
@@ -112,6 +112,8 @@ deps = [
   ':build',
   './check.py',
   './emitter.py',
+  '../shell/ff',
+  '../shell/ff-prove.sh',
   '../shell/ff-preprocess.sh',
   '../shell/_ff-common.sh',
 ]
@@ -119,8 +121,7 @@ invalidation = 'always'
 validation = 'ok-only'
 run = '''
   if [ -z "$FILE" ]; then echo "usage: chomp check -- <file.ff|file.ffp>"; exit 1; fi
-  set -o pipefail
-  ../shell/ff-preprocess.sh --pp node "$FILE" | python3 check.py --stdin --prove-file "$FILE"
+  ../shell/ff prove --quiet --pp node "$FILE"
 '''
 
 # Permanent regression pins for the new checker (Task 4.1):
@@ -146,11 +147,11 @@ run = '''
 '''
 
 # Per-file verification: the source file is the unit of verification.
-# :test:lean runs `prove --exec ./check-file.sh` over one annotated
+# :test:lean runs `prove --exec ../shell/ff-prove.sh` over one annotated
 # source file per arg, in dependency order (core before everything that
 # imports it, pred before arith before precision, and so on). Each run
-# flattens its file (the preprocessor inlines imports and marks every
-# file boundary) and `check.py --stdin --prove-file <file>` proves that
+# goes through `shell/ff-prove.sh` (the preprocessor inlines imports and
+# marks every file boundary; `check.py --stdin --prove-file <file>` proves that
 # file's own annotated words while emitting every imported word's effect
 # as a Lean axiom -- so a word is proven exactly once per full run,
 # instead of once per flat suite that inlines it. A cyclic import is
@@ -171,7 +172,8 @@ deps = [
   ':pins',
   './check.py',
   './emitter.py',
-  './check-file.sh',
+  '../shell/ff',
+  '../shell/ff-prove.sh',
   '../shell/ff-preprocess.sh',
   '../shell/_ff-common.sh',
   '../node/bin/ff-preprocess.ts',
@@ -202,5 +204,5 @@ serial = true
 invalidation = 'always'
 validation = 'ok-only'
 run = '''
-  prove --exec "./check-file.sh"  ../ff/__tests__/primitives.test.ffp ../ff/lib/core/core.ff ../ff/lib/math/num.ffp ../ff/lib/math/ack.ffp ../ff/lib/math/pred.ffp ../ff/lib/math/arith.ffp ../ff/lib/math/precision.ffp ../ff/lib/math/atan-shared.ffp ../ff/lib/math/atan-core.ffp ../ff/lib/math/pi.ffp ../ff/lib/math/atan.ffp ../ff/lib/math/atanh-core.ffp ../ff/lib/math/atanh.ffp ../ff/lib/math/cbrt.ffp ../ff/lib/math/gcd.ffp ../ff/lib/math/exp.ffp ../ff/lib/math/log.ffp ../ff/lib/math/primes.ffp ../ff/lib/math/prn.ffp ../ff/lib/math/sqrt.ffp ../ff/lib/seq/seq.ffp
+  FF_SHELL_TRACE=0 prove --exec "../shell/ff-prove.sh"  ../ff/__tests__/primitives.test.ffp ../ff/lib/core/core.ff ../ff/lib/math/num.ffp ../ff/lib/math/ack.ffp ../ff/lib/math/pred.ffp ../ff/lib/math/arith.ffp ../ff/lib/math/precision.ffp ../ff/lib/math/atan-shared.ffp ../ff/lib/math/atan-core.ffp ../ff/lib/math/pi.ffp ../ff/lib/math/atan.ffp ../ff/lib/math/atanh-core.ffp ../ff/lib/math/atanh.ffp ../ff/lib/math/cbrt.ffp ../ff/lib/math/gcd.ffp ../ff/lib/math/exp.ffp ../ff/lib/math/log.ffp ../ff/lib/math/primes.ffp ../ff/lib/math/prn.ffp ../ff/lib/math/sqrt.ffp ../ff/lib/seq/seq.ffp
 '''

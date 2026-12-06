@@ -60,7 +60,7 @@ default task, so bare `chomp` works there). The shell flattens
 (`... | python3 check.py --stdin --prove-file <file>`), and
 check.py verifies — TAP names the effect text, nothing names a
 file. The source file is the unit of verification: `test:lean`
-runs `prove --exec ./check-file.sh` over the 21 annotated source
+runs `prove --exec ../shell/ff-prove.sh` over the 21 annotated source
 files, in import-dependency order, and each run proves only that
 file's own words while every imported word's effect becomes a Lean
 axiom with the same name and statement. Each word is therefore

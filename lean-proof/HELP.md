@@ -737,7 +737,7 @@ and are handled by their Tok programs and Spec lemmas.
 
 The set of runs is the unit of trust. `test:lean` runs one `check`
 per annotated source file — 21 of them, in import order via a
-`./check-file.sh` loop (core before everything, `pred`
+`../shell/ff-prove.sh` loop (core before everything, `pred`
 before `arith` before `precision`, ...) that stops at the first
 failure, so each word is proven
 exactly once per full run, in its own file's run. Each run prints
