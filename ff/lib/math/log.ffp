@@ -11,35 +11,16 @@ def ilbNat (n : Nat) : Nat :=
 termination_by n
 decreasing_by simp_wf; omega
 
-/-- Decimal log on Nat by countdown (`ilog` spec): `ilog10Nat n = 0`
-    for `n < 10`, else `ilog10Nat (n/10)+1`. Mirrors the F♭m `ilog`
-    recursion (`10 / ilog ++`) on `toNat` (see `tdiv_toNat` below).
-    Axioms: standard only. -/
-def ilog10Nat (n : Nat) : Nat :=
-  if n < 10 then 0 else ilog10Nat (n / 10) + 1
-termination_by n
-decreasing_by simp_wf; omega
-
 /-- Binary log on Int (F♭m `ilog2(X)` in effects). Defined from
     `ilbNat` on `toNat`; callers require `0 ≤ X` so the conversion
     is exact. Same pattern as `isqrt`/`igcd`. -/
 def ilog2 (a : Int) : Int := (ilbNat a.toNat : Int)
-
-/-- Decimal log on Int (F♭m `ilog10(X)` in effects). Defined from
-    `ilog10Nat` on `toNat`; callers require `0 ≤ X`. -/
-def ilog10 (a : Int) : Int := (ilog10Nat a.toNat : Int)
 
 /-- Unfold for `ilbNat`: mirrors the program branch. -/
 theorem ilbNat_unfold (n : Nat) :
     ilbNat n = if n < 2 then 0 else ilbNat (n / 2) + 1 := by
   unfold ilbNat
   rw [ilbNat.eq_def]
-
-/-- Unfold for `ilog10Nat`. -/
-theorem ilog10Nat_unfold (n : Nat) :
-    ilog10Nat n = if n < 10 then 0 else ilog10Nat (n / 10) + 1 := by
-  unfold ilog10Nat
-  rw [ilog10Nat.eq_def]
 
 /-- `shr a 1` on `toNat` is `a.toNat / 2` for `0 ≤ a` (program
     `1 >>` meets spec `n/2`). Via `shiftRight_eq_div_pow` + the
@@ -56,46 +37,6 @@ theorem ilog10Nat_unfold (n : Nat) :
   have ha : a = (a.toNat : Int) := (Int.toNat_of_nonneg h).symm
   rw [ha, ← Int.natCast_ediv, Int.toNat_natCast, Int.toNat_natCast]
 
-/-- `tmod a 10 = a % 10` (emod) for `0 ≤ a`: trunc mod meets
-    Euclidean mod on nonneg. Via `natCast_emod`. Axioms: standard. -/
-theorem tmod10_eq (a : Int) (h : 0 ≤ a) :
-    tmod a 10 = a % 10 := by
-  unfold tmod
-  have hn : ¬ a < 0 := by omega
-  simp only [hn, ite_false]
-  have ha : ((a.natAbs : Nat) : Int) = a := Int.natAbs_of_nonneg h
-  have h10 : (10 : Int).natAbs = 10 := rfl
-  rw [h10]
-  have hcast : ((Nat.mod a.natAbs 10 : Nat) : Int)
-      = ((a.natAbs : Int) % ((10 : Nat) : Int)) := by
-    show ((a.natAbs % 10 : Nat) : Int) = _
-    rw [Int.natCast_emod]
-  rw [hcast, ha]
-  norm_cast
-
-/-- Our `tdiv a 10 = a / 10` (ediv) for `0 ≤ a`. Via `tmod10_eq`
-    + the `emod_add_mul_ediv` roundtrip. Axioms: standard only. -/
-theorem tdiv10_eq (a : Int) (h : 0 ≤ a) :
-    tdiv a 10 = a / 10 := by
-  unfold tdiv
-  simp only [show (10 : Int) ≠ 0 by decide, ite_false]
-  rw [tmod10_eq a h]
-  have hround : a % 10 + 10 * (a / 10) = a := Int.emod_add_mul_ediv a 10
-  have hsub : a - a % 10 = 10 * (a / 10) := by omega
-  rw [hsub, Int.mul_comm]
-  exact Int.mul_ediv_cancel _ (by decide : (10 : Int) ≠ 0)
-
-/-- `tdiv a 10` on `toNat` is `a.toNat / 10` for `0 ≤ a` (program
-    `10 /` meets spec `n/10`). Via `tdiv10_eq` + the `natCast_ediv`
-    bridge. Axioms: standard only. -/
-@[simp] theorem tdiv10_toNat (a : Int) (h : 0 ≤ a) :
-    (tdiv a 10).toNat = a.toNat / 10 := by
-  rw [tdiv10_eq a h]
-  have ha : a = (a.toNat : Int) := (Int.toNat_of_nonneg h).symm
-  rw [ha]
-  have h10 : (10 : Int) = ((10 : Nat) : Int) := by norm_cast
-  rw [h10, ← Int.natCast_ediv, Int.toNat_natCast, Int.toNat_natCast]
-
 /-- `0 ≤ shr a 1` for `0 ≤ a`: the countdown stays nonneg. `@[simp]`
     so `simp_all` discharges the `shr_toNat` side condition in
     decrease goals. -/
@@ -105,29 +46,6 @@ theorem tdiv10_eq (a : Int) (h : 0 ≤ a) :
   have h1 : (1 : Int).toNat = 1 := rfl
   rw [h1]
   exact Int.le_shiftRight_of_nonneg h
-
-/-- `0 ≤ tdiv a 10` for `0 ≤ a`. -/
-@[simp] theorem tdiv10_nonneg (a : Int) (h : 0 ≤ a) : 0 ≤ tdiv a 10 := by
-  rw [tdiv10_eq a h]
-  exact Int.ediv_nonneg h (by decide : (0 : Int) ≤ 10)
-
-/-- Decrease for the `ilb` countdown: `shr a 1` shrinks `toNat`
-    for `2 ≤ a`. Via `shr_toNat` + `Nat.div_lt_self`. -/
-theorem shr_toNat_lt (a : Int) (h0 : 0 ≤ a) (h2 : 2 ≤ a) :
-    (shr a 1).toNat < a.toNat := by
-  rw [shr_toNat a h0]
-  have hpos : 0 < a.toNat := by omega
-  have := Nat.div_lt_self hpos (by decide : 1 < 2)
-  omega
-
-/-- Decrease for the `ilog` countdown: `tdiv a 10` shrinks `toNat`
-    for `10 ≤ a`. -/
-theorem tdiv10_toNat_lt (a : Int) (h0 : 0 ≤ a) (h10 : 10 ≤ a) :
-    (tdiv a 10).toNat < a.toNat := by
-  rw [tdiv10_toNat a h0]
-  have hpos : 0 < a.toNat := by omega
-  have := Nat.div_lt_self hpos (by decide : 1 < 10)
-  omega
 
 /-- `ilog2` unfold on Int (for `fbm_verify` `tryArithUnfold`):
     pushes the `if` through `toNat`. -/
@@ -141,16 +59,6 @@ theorem ilog2_unfold (a : Int) (h0 : 0 ≤ a) :
   · have hcond : ¬ a < 2 := by omega
     simp [hcond, hc, shr_toNat a h0]
 
-/-- `ilog10` unfold on Int. -/
-theorem ilog10_unfold (a : Int) (h0 : 0 ≤ a) :
-    ilog10 a = if a < 10 then 0 else ilog10 (tdiv a 10) + 1 := by
-  unfold ilog10
-  rw [ilog10Nat_unfold]
-  by_cases hc : a.toNat < 10
-  · have hcond : a < 10 := by omega
-    simp [hcond, hc]
-  · have hcond : ¬ a < 10 := by omega
-    simp [hcond, hc, tdiv10_toNat a h0]
 theorem ilog2_base (N : Int) (h0 : 0 <= N) (h : N < 2) : ilog2 N = 0 := by
   rw [ilog2_unfold N h0]
   simp [h]
@@ -158,26 +66,138 @@ theorem ilog2_step (N : Int) (h0 : 0 <= N) (h : 1 < N) : ilog2 N = ilog2 (shr N 
   rw [ilog2_unfold N h0]
   have hc : ¬ N < 2 := by omega
   simp [hc]
-theorem ilog10_base (N : Int) (h0 : 0 <= N) (h : N < 10) : ilog10 N = 0 := by
-  rw [ilog10_unfold N h0]
-  simp [h]
-theorem ilog10_step (N : Int) (h0 : 0 <= N) (h : 10 <= N) : ilog10 N = ilog10 (tdiv N 10) + 1 := by
-  rw [ilog10_unfold N h0]
-  have hc : ¬ N < 10 := by omega
-  simp [hc]
+/-- Bounds for the countdown: `2 ^ ilbNat n ≤ n < 2 ^ (ilbNat n + 1)`
+    for `1 ≤ n`. Proved by strong induction following the `n/2`
+    countdown; the arithmetic closes by `omega` once the powers
+    are factored with `ring`. Core Lean only. -/
+theorem ilbNat_bounds (n : Nat) (h1 : 1 ≤ n) :
+    2 ^ ilbNat n ≤ n ∧ n < 2 ^ (ilbNat n + 1) := by
+  induction n using Nat.strong_induction_on with
+  | _ n ih =>
+    by_cases h2 : n < 2
+    · have hn : n = 1 := by omega
+      subst hn
+      rw [ilbNat_unfold]
+      simp
+    · have h2le : 2 ≤ n := by omega
+      have hhalf1 : 1 ≤ n / 2 := by omega
+      have hhalf_lt : n / 2 < n := by
+        have hpos : 0 < n := by omega
+        have := Nat.div_lt_self hpos (by decide : 1 < 2)
+        omega
+      obtain ⟨lo, hi⟩ := ih (n / 2) hhalf_lt hhalf1
+      rw [ilbNat_unfold]
+      simp only [show ¬ n < 2 from by omega, ite_false]
+      have e1 : 2 ^ (ilbNat (n / 2) + 1) = 2 * 2 ^ ilbNat (n / 2) := by ring
+      have e2 : 2 ^ (ilbNat (n / 2) + 1 + 1) = 2 * 2 ^ (ilbNat (n / 2) + 1) := by
+        ring
+      rw [e2, e1]
+      constructor <;> omega
+
+/-- Bridge (`log2-real-spec`, the priced spike): the `ilb` countdown
+    equals the real floor, `ilog2 N = ⌊log2 N⌋₀` for `0 ≤ N`.
+    Via `ilbNat_bounds` (powers of two pin the countdown) plus
+    `Real.log` monotonicity (`Real.log_le_log`,
+    `Real.log_lt_log_iff`), change-of-base ordering
+    (`le_div_iff₀`, `div_lt_iff₀` at `Real.log 2 > 0`), and
+    `Int.floor_eq_iff` at the `Fbm.floor` boundary. -/
+theorem ilog2_eq_floor_log2 (N : Int) (h0 : 0 ≤ N) :
+    ilog2 N = Fbm.floor (Fbm.log2 N) := by
+  unfold ilog2
+  by_cases h2 : N < 2
+  · have hblog : ilbNat N.toNat = 0 := by
+      rw [ilbNat_unfold]
+      have hc : N.toNat < 2 := by omega
+      simp [hc]
+    rw [hblog]
+    simp only [Nat.cast_zero]
+    have hN01 : N = 0 ∨ N = 1 := by omega
+    rcases hN01 with rfl | rfl
+    · unfold Fbm.log2 Fbm.floor
+      simp [Real.log_zero]
+    · unfold Fbm.log2 Fbm.floor
+      simp [Real.log_one]
+  · have h2le : 2 ≤ N := by omega
+    have hN1 : 1 ≤ N.toNat := by omega
+    obtain ⟨lo, hi⟩ := ilbNat_bounds N.toNat hN1
+    have hNreal : (N.toNat : Real) = (N : Real) := by
+      have h : ((N.toNat : Int)) = N := Int.toNat_of_nonneg h0
+      calc (N.toNat : Real) = (((N.toNat : Int)) : Real) :=
+            (Int.cast_natCast _).symm
+        _ = (N : Real) := by rw [h]
+    have h2k : ((2 ^ ilbNat N.toNat : Nat) : Real) = (2 : Real) ^ ilbNat N.toNat := by
+      norm_cast
+    have h2k1 : ((2 ^ (ilbNat N.toNat + 1) : Nat) : Real)
+        = (2 : Real) ^ (ilbNat N.toNat + 1) := by
+      norm_cast
+    have hlo : (2 : Real) ^ ilbNat N.toNat ≤ (N : Real) := by
+      rw [← hNreal, ← h2k]
+      exact Nat.cast_le.mpr lo
+    have hhi : (N : Real) < (2 : Real) ^ (ilbNat N.toNat + 1) := by
+      rw [← hNreal, ← h2k1]
+      exact Nat.cast_lt.mpr hi
+    have hL2 : (0 : Real) < Real.log 2 := Real.log_pos (by norm_num)
+    have hNpos : (0 : Real) < (N : Real) := by
+      have : (2 : Real) ≤ (N : Real) := by exact_mod_cast h2le
+      linarith
+    have hlogN_nonneg : (0 : Real) ≤ Real.log (N : Real) := by
+      have h1N : (1 : Real) ≤ (N : Real) := by
+        have : (2 : Real) ≤ (N : Real) := by exact_mod_cast h2le
+        linarith
+      exact Real.log_nonneg h1N
+    have hlog2_nonneg : (0 : Real) ≤ Fbm.log2 N := by
+      unfold Fbm.log2
+      exact div_nonneg hlogN_nonneg (le_of_lt hL2)
+    have hfloor : Fbm.floor (Fbm.log2 N) = Int.floor (Fbm.log2 N) := by
+      simp [Fbm.floor, hlog2_nonneg]
+    rw [hfloor, eq_comm, Int.floor_eq_iff]
+    have hcast : (((ilbNat N.toNat : Nat) : Int) : Real)
+        = ((ilbNat N.toNat : Nat) : Real) := by
+      norm_cast
+    rw [hcast]
+    unfold Fbm.log2
+    constructor
+    · rw [le_div_iff₀ hL2]
+      have hpow : Real.log ((2 : Real) ^ ilbNat N.toNat)
+          = ((ilbNat N.toNat : Nat) : Real) * Real.log 2 := Real.log_pow _ _
+      rw [← hpow]
+      exact Real.log_le_log (by positivity) hlo
+    · rw [div_lt_iff₀ hL2]
+      have hpow1 : Real.log ((2 : Real) ^ (ilbNat N.toNat + 1))
+          = (((ilbNat N.toNat + 1 : Nat)) : Real) * Real.log 2 := Real.log_pow _ _
+      have hlt : Real.log (N : Real)
+          < Real.log ((2 : Real) ^ (ilbNat N.toNat + 1)) :=
+        (Real.log_lt_log_iff hNpos (by positivity)).mpr hhi
+      have hkk : ((((ilbNat N.toNat : Nat) : Real)) + 1)
+          = ((((ilbNat N.toNat + 1 : Nat))) : Real) := by
+        norm_cast
+      rw [hkk, ← hpow1]
+      exact hlt
+
+/-- Floor base/step mirrors of `ilog2_base`/`ilog2_step`, for the
+    `@by-induction N >> 1` closer on the floor-form `ilb` effect. -/
+theorem floor_log2_base (N : Int) (h0 : 0 ≤ N) (h : N < 2) :
+    Fbm.floor (Fbm.log2 N) = 0 := by
+  rw [← ilog2_eq_floor_log2 N h0]
+  exact ilog2_base N h0 h
+theorem floor_log2_step (N : Int) (h0 : 0 ≤ N) (h : 1 < N) :
+    Fbm.floor (Fbm.log2 N) = Fbm.floor (Fbm.log2 (shr N 1)) + 1 := by
+  rw [← ilog2_eq_floor_log2 N h0,
+    ← ilog2_eq_floor_log2 (shr N 1) (shr_nonneg N h0)]
+  exact ilog2_step N h0 h
 */
 
-__n: 20 ; /* @effect __n: == 20 */ /* number of digits to use for fixed-point calculations */
-__s: 100000000000000000000 ; /* @effect __s: == 100000000000000000000 */ /* 10^n */
-__ln2: 69314718055994530941 ; /* @effect __ln2: == 69314718055994530941 */ /* ⌊ln(2)*10^n⌋ */
+__n: 20 ; /* number of digits to use for fixed-point calculations */
+__s: 100000000000000000000 ; /* @effect __s: == 10^20 */
+__ln2: 69314718055994530941 ; /* @effect __ln2: == ⌊10^20 * ln(2)⌋₀ @by-axiom "literal equals real floor unproven" */
 
 nln2:
   ++
   3 atanh-inv
   2 *
   10 /
-; /* @effect nln2: N == ⌊10^N * ln(2)⌋₀ @by-axiom "atanh-series value unproven (callee atanh-inv also unproven)" */ /* n nln2 == ⌊10^n*ln(2)⌋ */
+; /* @effect nln2: N == ⌊10^N * ln(2)⌋₀ @by-axiom "atanh-series value unproven (callee atanh-inv also unproven)" */
 
-ilb: dup 1 > [ 1 >> ilb ++ ] [ drop 0 ] branch ; /* x ilb == ⌊log2(x)⌋ */ /* @effect ilb: N == ilog2(N) requires 0 <= N @by-induction N >> 1 */
-ilog: dup 10 >= [ 10 / ilog ++ ] [ drop 0 ] branch ; /* x ilog == ⌊log10(x)⌋ */ /* @effect ilog: N == ⌊log10(N)⌋₀ requires 0 <= N @by-axiom "tdiv countdown: checker cannot yet close composed-cond + recursion; revisit after checker grows" */
-iln: ilb __ln2 * __s / ; /* @effect iln: X == ilog2(X)*69314718055994530941/100000000000000000000 requires 0 <= X @by-axiom "ilb-based approximation (ilog2 * ln2 / 10^20), not the true floor of ln; ilog2 value unproven via lift" */ /* x iln == ilog2(x) * ln2 / 10^20; approximation, not the true floor of ln */
+ilb: dup 1 > [ 1 >> ilb ++ ] [ drop 0 ] branch ; /* x ilb == ⌊log2(x)⌋ */ /* @effect ilb: N == ⌊log2(N)⌋₀ requires 0 <= N @by-induction N >> 1 */
+ilog: dup 10 >= [ 10 / ilog ++ ] [ drop 0 ] branch ; /* @effect ilog: N == ⌊log10(N)⌋₀ requires 0 <= N @by-axiom "tdiv countdown: checker cannot yet close composed-cond + recursion; revisit after checker grows" */
+iln: ilb __ln2 * __s / ; /* @effect iln: X == ⌊log2(X)⌋₀*⌊10^20 * ln(2)⌋₀/10^20 requires 0 <= X @by-axiom "ilb-based approximation (floor-log2 * floor-ln2 / 10^20), not the true floor of ln" */

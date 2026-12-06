@@ -129,6 +129,7 @@ noncomputable def atanh (x : Int) : Real := Real.artanh (x : Real)
 noncomputable def atanh_ratio (u v : Int) : Real := Real.artanh ((u : Real) / (v : Real))
 noncomputable def ln (x : Int) : Real := Real.log (x : Real)
 noncomputable def log10 (x : Int) : Real := Real.log (x : Real) / Real.log 10
+noncomputable def log2 (x : Int) : Real := Real.log (x : Real) / Real.log 2
 /-- The π representation (task 3, user-approved 2026-12-05): Mathlib's
     `Real.pi`, the textbook circle constant. The 5 π words scale this
     single constant at the effect boundary (`npi` → `⌊10^N·π⌋`, `tau` →

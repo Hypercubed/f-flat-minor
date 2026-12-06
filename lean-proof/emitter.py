@@ -73,6 +73,7 @@ _FBM_SPECS = {"gcd": ("Fbm.gcd", 2),
               "atanh_ratio": ("Fbm.atanh_ratio", 2),
               "ln": ("Fbm.ln", 1),
               "log10": ("Fbm.log10", 1),
+              "log2": ("Fbm.log2", 1),
               "cbrt": ("Fbm.cbrt", 1),
               "pi": ("Fbm.pi", 0)}
 
