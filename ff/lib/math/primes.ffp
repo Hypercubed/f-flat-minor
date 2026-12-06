@@ -12,11 +12,11 @@ __(factor_by_2):
   over 1 & zero?
   [ [ 1 >> ] dip ++ __(factor_by_2) ]
   ? ;
-__factor_by_2: 0 __(factor_by_2) ; /* n -> d s */ /* @effect __factor_by_2: N == D S @by-axiom "recursive factor-out loop; __(factor_by_2) is a parenthesized internal word with no effect" */
+__factor_by_2: 0 __(factor_by_2) ; /* @effect __factor_by_2: N == D S @by-axiom "recursive factor-out loop; __(factor_by_2) is a parenthesized internal word with no effect" */
 
 __nrand: over - rand + ; /* @effect __nrand: LO HI == R @by-shape "inlines rand oracle primitive; IO word inside a defined word" */
 
-__(powmod_loop): /* acc a d -> acc, with n on queue */ /* @effect __(powmod_loop): ACC A D == ACC2 @by-axiom "modular exponentiation loop step; n lives on the queue (unmodeled); result not provable" */
+__(powmod_loop): /* @effect __(powmod_loop): ACC A D == ACC2 @by-axiom "modular exponentiation loop step; n lives on the queue (unmodeled); result not provable" */
   dup zero?
   [drop2]
   [
@@ -28,7 +28,7 @@ __(powmod_loop): /* acc a d -> acc, with n on queue */ /* @effect __(powmod_loop
 
 __powmod:
   rot [ swap 1 rot __(powmod_loop) ] dip swap
-;  /* n d a -> n a^d%n */ /* @effect __powmod: N D A == N R @by-axiom "modular exponentiation loop; __(powmod_loop) is a parenthesized internal word with no effect" */
+;  /* @effect __powmod: N D A == N R @by-axiom "modular exponentiation loop; __(powmod_loop) is a parenthesized internal word with no effect" */
 
 __(inner_witness_loop): /* s n x -> */
   dup2 swap %  /* s n x x%n */
@@ -41,7 +41,7 @@ __(inner_witness_loop): /* s n x -> */
   ]
   branch ;
 
-__inner_witness: /* s n x -> */
+__inner_witness:
   rot -- dup
   zero?
   [true]
@@ -57,19 +57,19 @@ __witness_seed: /* n __witness_seed == s n a^d%n */
   __powmod
 ; /* @effect __witness_seed: N == S N R @by-shape "inlines rand oracle via __nrand; IO word inside a defined word" */
 
-__witness_trivial?: /* s n x __witness_trivial? == s n x b */
+__witness_trivial?:
   dup 1 = swap over -- = or
 ; /* @effect __witness_trivial?: S N X == S N B @by-shape "or-of-prim-=-flags rewrite; fbm_verify stalls on split goals" */
 
-__witness_composite: /* s n x __witness_composite == b */
+__witness_composite:
   __(inner_witness_loop) nip nip nip
 ; /* @effect __witness_composite: S N X == B @by-axiom "__(inner_witness_loop) is a parenthesized internal word; composite flag not provable" */
 
-__witness_probable: /* s n x __witness_probable == false */
+__witness_probable:
   drop2 drop false
 ; /* @effect __witness_probable: S N X == 0 */
 
-__witness_loop: /* n -> n */
+__witness_loop:
   __witness_seed
   __witness_trivial?
   [ __witness_probable ]

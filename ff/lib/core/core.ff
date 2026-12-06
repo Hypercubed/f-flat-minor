@@ -60,7 +60,7 @@ falsey?: zero? ; .inline /* @effect falsey?: N == N=0 */
 
 sort2: dup2 > [swap] ? ; .inline /* @effect sort2: A B == X Y ensures X = if A < B then A else B ∧ Y = if A < B then B else A */
 /* @effect between?: LO HI N == F ensures F = if LO < HI then (if LO < N ∧ N < HI then 1 else 0) else (if HI < N ∧ N < LO then 1 else 0) */
-between?: [sort2] dip swap dupd < bury < and ; .inline /* lo hi n between? == flag */
+between?: [sort2] dip swap dupd < bury < and ; .inline
 
 /* binary operators */
 bxor: dup2 ~ & rot ~ & | ; /* @effect bxor: A B == A⊕B */

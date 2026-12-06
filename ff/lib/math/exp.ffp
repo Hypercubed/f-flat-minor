@@ -27,7 +27,7 @@ __reduce:
   [ dup 2 * nip q> ++ __reduce ]
   [ q> ]
   branch
-; .unsafe /* u v m __reduce == u' v' m' */ /* @effect __reduce: U V M == U2 V2 M2 @by-axiom "recursive halving with queue ops q</q> unmodeled; no spec for the halving loop" */
+; .unsafe /* @effect __reduce: U V M == U2 V2 M2 @by-axiom "recursive halving with queue ops q</q> unmodeled; no spec for the halving loop" */
 
 /* Reduce p/q by gcd so repeated squaring stays manageable. */
 __frac_reduce:
@@ -36,20 +36,20 @@ __frac_reduce:
   dupd / nip
   q> swapd /
   swap
-; /* p q __frac_reduce == p' q' */ /* @effect __frac_reduce: P Q == P2 Q2 @by-axiom "queue ops q</q> unmodeled; gcd-reduced fraction not provable" */
+; /* @effect __frac_reduce: P Q == P2 Q2 @by-axiom "queue ops q</q> unmodeled; gcd-reduced fraction not provable" */
 
 __square_step:
   dup * q<
   dup * q>
   __frac_reduce
-; /* p q __square_step == p' q' */ /* @effect __square_step: P Q == P2 Q2 @by-axiom "squaring with queue ops unmodeled; __frac_reduce callee is unproven" */
+; /* @effect __square_step: P Q == P2 Q2 @by-axiom "squaring with queue ops unmodeled; __frac_reduce callee is unproven" */
 
 __square_loop:
   dup
   [ -- bury __square_step dig __square_loop ]
   [ drop ]
   branch
-; /* p q m __square_loop == p' q' */ /* @effect __square_loop: P Q M == P2 Q2 @by-axiom "recursive squaring loop; __square_step callee is unproven" */
+; /* @effect __square_loop: P Q M == P2 Q2 @by-axiom "recursive squaring loop; __square_step callee is unproven" */
 
 /*
  * Queue layout during the series loop is rem? u v, with v at the top.
@@ -66,7 +66,7 @@ __series_step:
   ] dip ] dip *
   ] dip ] dip ] dip q> dup q< swap q< swap [*]
   dip ++
-; .unsafe /* p q t k __series_step == p' q' t' k' */ /* @effect __series_step: P Q T K == P2 Q2 T2 K2 @by-axiom "nested literal-evals with .unsafe queue layout; series step not provable" */
+; .unsafe /* @effect __series_step: P Q T K == P2 Q2 T2 K2 @by-axiom "nested literal-evals with .unsafe queue layout; series step not provable" */
 
 __series_loop:
   dup
@@ -79,7 +79,7 @@ __series_loop:
   ]
   [drop]
   branch
-; .unsafe /* p q t k rem __series_loop == p q t k */ /* @effect __series_loop: P Q T K R == P2 Q2 T2 K2 @by-axiom "recursive series loop with .unsafe queue layout; __series_step is parked" */
+; .unsafe /* @effect __series_loop: P Q T K R == P2 Q2 T2 K2 @by-axiom "recursive series loop with .unsafe queue layout; __series_step is parked" */
 
 __series:
   rot
@@ -88,7 +88,7 @@ __series:
   __series_loop
   drop2
   ] dip ] dip drop2
-; /* u v K __series == p q */ /* @effect __series: U V K == P Q @by-axiom "__series_loop callee is unproven; series sum not provable" */
+; /* @effect __series: U V K == P Q @by-axiom "__series_loop callee is unproven; series sum not provable" */
 
 __parts:
   [ __terms ] dipd
@@ -99,7 +99,7 @@ __parts:
   __series
   ] dip
   __square_loop
-; /* n u v __parts == p q */ /* @effect __parts: N U V == P Q @by-axiom "__reduce/__series/__square_loop callees are unproven; exponential parts not provable" */
+; /* @effect __parts: N U V == P Q @by-axiom "__reduce/__series/__square_loop callees are unproven; exponential parts not provable" */
 
 /*
  * fixed-precision fast path for floored exponentials
@@ -115,19 +115,19 @@ nexp:
   swap dup q< swap
   1 __parts
   q> p/q*S
-; /* @effect nexp: N X == ⌊10^N * exp(X)⌋₀ @by-axiom "__parts callee is unproven" */ /* n x nexp == ⌊10ⁿ*eˣ⌋ */
+; /* @effect nexp: N X == ⌊10^N * exp(X)⌋₀ @by-axiom "__parts callee is unproven" */
 
 ncosh:
   [ nexp ] [ -1 * nexp ] bi2
   +
   2 /
-; /* @effect ncosh: N X == (⌊10^N*exp(X)⌋₀+⌊10^N*exp(-X)⌋₀)/2 @by-axiom "formula average of the two floored nexp terms, final /2 toward-zero; nexp callee is unproven" */ /* n x ncosh == ⌊(nexp(n,x)+nexp(n,-x))/2⌋ */
+; /* @effect ncosh: N X == (⌊10^N*exp(X)⌋₀+⌊10^N*exp(-X)⌋₀)/2 @by-axiom "formula average of the two floored nexp terms, final /2 toward-zero; nexp callee is unproven" */
 
 nsinh:
   [ nexp ] [ -1 * nexp ] bi2
   -
   2 /
-; /* @effect nsinh: N X == (⌊10^N*exp(X)⌋₀-⌊10^N*exp(-X)⌋₀)/2 @by-axiom "formula difference of the two floored nexp terms, final /2 toward-zero; nexp callee is unproven" */ /* n x nsinh == ⌊(nexp(n,x)-nexp(n,-x))/2⌋ */
+; /* @effect nsinh: N X == (⌊10^N*exp(X)⌋₀-⌊10^N*exp(-X)⌋₀)/2 @by-axiom "formula difference of the two floored nexp terms, final /2 toward-zero; nexp callee is unproven" */
 
-icosh: 0 swap ncosh ; /* @effect icosh: X == ⌊cosh(X)⌋₀ @by-axiom "ncosh callee is unproven" */ /* x icosh == ⌊cosh(x)⌋ via first-pass nexp wrapper */
-isinh: 0 swap nsinh ; /* @effect isinh: X == ⌊sinh(X)⌋₀ @by-axiom "nsinh callee is unproven" */ /* x isinh == ⌊sinh(x)⌋ via first-pass nexp wrapper */
+icosh: 0 swap ncosh ; /* @effect icosh: X == ⌊cosh(X)⌋₀ @by-axiom "ncosh callee is unproven" */
+isinh: 0 swap nsinh ; /* @effect isinh: X == ⌊sinh(X)⌋₀ @by-axiom "nsinh callee is unproven" */
