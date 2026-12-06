@@ -204,8 +204,9 @@ out of scope: they need human induction (`@rec-effect` /
   `requires`, the proof ladder). Moved out of the module docstring
   (v19); the docstring is now a short pointer.
 - `PLAN.md` — the design, phases, and open decisions.
-- `queue-syntax-decision.md` — the queue-syntax decision
-  note (2026-11-19/20).
+- `docs/` — design / research notes (non-normative; specs live in
+  `openspec/specs/`): `queue-syntax-decision.md` (2026-11-19/20),
+  `law-design.md` (draft), `test-notation-research.md` (research).
 - `examples/` — `.ff` inputs; `outputs/generated-*.lean` are
   the outputs (regenerate with `emitter.py` into `outputs/`).
 
