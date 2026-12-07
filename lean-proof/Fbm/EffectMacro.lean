@@ -1345,10 +1345,48 @@ def FbmEff.elabInduction (stx thmStx progStx patStx : Syntax) : CommandElabM Uni
       let elseDeps := baseDeps
       let recDeps := baseDeps.push ihCallT |>.push ihT
       `(tacticSeq| have hnn : 0 ≤ $tI := (by omega); have key : ∀ (m : Nat) ($tI : Int) ($qqI : Stack), 0 ≤ $tI → ($tI).toNat = m → Spec ($prog) $pre $post := (by intro m; induction m using $strongRecOn with | ind m $ihB => (intro $tI $qqI hnn0 $eB; if h : 1 < $tI then (have h_lt : ($shrI $tI 1).toNat < m := (by have h1 : ($shrI $tI 1).toNat = ($tI).toNat / 2 := $shrToNat $tI hnn0; omega); have h_nn2 : 0 ≤ $shrI $tI 1 := $shrNonneg $tI hnn0; have $ihCallB := $ihT (($shrI $tI 1).toNat) h_lt ($shrI $tI 1) $qqI h_nn2 rfl; fbm_verify [$[$recDeps],*]) else fbm_verify [$[$elseDeps],*])); exact key ($tI).toNat $tI $qqI hnn rfl)
-    else if isTdiv then
-      throwError m!"fbm_effect: tdiv countdown induction stays on the Python path (vii; ilog parked)"
+    else if isTdiv && !isList then
+      if req?.isNone then
+        throwError m!"fbm_effect: countdown induction needs `requires 0 <= N`"
+      if vars.length != 1 then
+        throwError m!"fbm_effect: countdown induction needs a single Int var (vii)"
+      if !hbodyTs.isEmpty then
+        throwError m!"fbm_effect: countdown induction takes no fun slots (vii)"
+      let target ← FbmEff.indTarget low vars
+      let tI := mkIdent target
+      let mut gens : Array (TSyntax `ident) := #[tI, qqI]
+      for v in vars do
+        if v != target && v != restName && !mentioned v then
+          gens := gens.push (mkIdent v)
+      -- tdiv-countdown (`ilog`, `N / 10`): mirrors the `isShr` branch
+      -- with `tdiv $tI 10` as the recursive argument, split on
+      -- `10 ≤ $tI`, and the file-local `tdiv10_toNat` / `tdiv10_nonneg`
+      -- helpers spliced scope-free (same macro-scope rationale as `shr`).
+      -- One deliberate difference (`ilog`'s guard is the composed
+      -- `10 >=` = `lt` + `not`, not a single `gt`): the branch flag is
+      -- the nested if `if (if N < 10 then 1 else 0) = 0 then 1 else 0`,
+      -- which `branchOk`/`condOk` decline (they reject `ite` flags up
+      -- front) and `splitSingle`/`omega` cannot decide (probed: omega
+      -- abstracts the inner if as an opaque atom). Each arm therefore
+      -- (a) pins the INNER-if value as `hinner`/`hinner0` (closed by
+      -- `simp` over the arm hypothesis) and `simp only` rewrites it into
+      -- the pre, collapsing the flag to a literal `1`/`0` so the cond is
+      -- decided with no case split, and (b) peels the 7-token guard
+      -- prefix explicitly (`dup`, `push 10`, `lt`, `push 0`, `eq`, `push
+      -- lit0`, `push lit1` via `Spec.*_head` refines, which unify
+      -- through the `Prog` defs and `++` — probed) so the typeclass-free
+      -- `fbm_verify` below only searches the branch/call/post. Both are
+      -- required: dropping (b) makes the search re-derive the composed
+      -- guard and burn the heartbeat budget in `whnf`/`isDefEq`.
+      let tdiv10ToNat : TSyntax `ident := mkIdent `tdiv10_toNat
+      let tdiv10Nonneg : TSyntax `ident := mkIdent `tdiv10_nonneg
+      let tdivI : TSyntax `ident := mkIdent `tdiv
+      let strongRecOn : TSyntax `ident := mkIdent `Nat.strongRecOn
+      let elseDeps := baseDeps
+      let recDeps := baseDeps.push ihCallT |>.push ihT
+      `(tacticSeq| have hnn : 0 ≤ $tI := (by omega); have key : ∀ (m : Nat) ($tI : Int) ($qqI : Stack), 0 ≤ $tI → ($tI).toNat = m → Spec ($prog) $pre $post := (by intro m; induction m using $strongRecOn with | ind m $ihB => (intro $tI $qqI hnn0 $eB; if h : 10 ≤ $tI then (have h_lt : ($tdivI $tI 10).toNat < m := (by have h1 : ($tdivI $tI 10).toNat = ($tI).toNat / 10 := $tdiv10ToNat $tI hnn0; omega); have h_nn2 : 0 ≤ $tdivI $tI 10 := $tdiv10Nonneg $tI hnn0; have $ihCallB := $ihT (($tdivI $tI 10).toNat) h_lt ($tdivI $tI 10) $qqI h_nn2 rfl; have hinner : (if $tI < 10 then (1:Int) else (0:Int)) = 0 := (by have h10 : ¬ $tI < 10 := (by omega); simp [h10]); refine Spec.dup_head ?_; refine Spec.push_head ?_; refine Spec.lt_head ?_; refine Spec.push_head ?_; refine Spec.eq_head ?_; refine Spec.push_head ?_; refine Spec.push_head ?_; simp only [hinner]; fbm_verify [$[$recDeps],*]) else (have hinner0 : (if $tI < 10 then (1:Int) else (0:Int)) = 1 := (by have h10 : $tI < 10 := (by omega); simp [h10]); refine Spec.dup_head ?_; refine Spec.push_head ?_; refine Spec.lt_head ?_; refine Spec.push_head ?_; refine Spec.eq_head ?_; refine Spec.push_head ?_; refine Spec.push_head ?_; simp only [hinner0]; fbm_verify [$[$elseDeps],*]))); exact key ($tI).toNat $tI $qqI hnn rfl)
     else
-      throwError m!"fbm_effect: @by-induction pattern not recognised (expected R.length / N - 1 / N >> 1)"
+      throwError m!"fbm_effect: @by-induction pattern not recognised (expected R.length / N - 1 / N >> 1 / N / 10)"
   let cmd ← `(command| theorem $thm:ident $bnds:bracketedBinder* : $ty := by $proofTac)
   elabCommand cmd
 
