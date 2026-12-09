@@ -1,14 +1,14 @@
 .import ./num.ffp
 
-/* Buck's F0–F5: n __F_M -- F(M,n) */
-__F_0: 1 + ;
-__F_1: 2 + ;
-__F_2: 2 * ;
-__F_3: 2 swap ^ ;
-__F_4: 2 swap ^^ ;
-__F_5: 2 swap ^^^ ;
+/* Buck’s 0 through F5 Equations */
+__F_0: 1 + ; /* @effect __F_0: N == N+1 */
+__F_1: 2 + ; /* @effect __F_1: N == N+2 */
+__F_2: 2 * ; /* @effect __F_2: N == 2*N */
+__F_3: 2 swap ^ ; /* @effect __F_3: N == 2^N requires 0 <= N */
+__F_4: 2 swap ^^ ; /* @effect __F_4: N == M @by-shape "tetration 2^^N; hyperoperation spec inexpressible" */
+__F_5: 2 swap ^^^ ; /* @effect __F_5: N == M @by-shape "pentation 2^^^N; hyperoperation spec inexpressible" */
 
-/* m n -- F(m,n) */
+/* m n -- F(m,n) */ /* @effect __F: M N == F @by-shape "nested branch-of-literals on computed flags; no generator path for internal multi-way dispatch" */
 __F:
   over 3 <
   [ over zero? [ nip __F_0 ] [ swap 1 = [ __F_1 ] [ __F_2 ] branch ] branch ]
@@ -19,7 +19,7 @@ __F:
 /* Recursive function for m > 5 */
 __ackn: over [ dup
   [ [ pred swap ] dip -- ack ack ]
-  [ drop -- 1 ack ] branch ] [ nip ++ ] branch ;
+  [ drop -- 1 ack ] branch ] [ nip ++ ] branch ; /* @effect __ackn: M N == F @by-axiom "Ackermann recursion is unproven; no Lean spec" */
 
 /* Ackermann function */
-ack: over 6 < [ 3 + __F 3 - ] [ __ackn ] branch ;
+ack: over 6 < [ 3 + __F 3 - ] [ __ackn ] branch ; /* @effect ack: M N == F @by-axiom "Ackermann recursion is unproven; no Lean spec" */

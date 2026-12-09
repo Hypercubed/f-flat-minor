@@ -1,0 +1,2997 @@
+#!/usr/bin/env python3
+"""The new minimal emitter (alongside-checker plan, Task 1.1).
+
+Parses `@effect` annotations + definitions from flat ff text and emits
+Lean `fbm_effect` declarations plus compositional `Prog` definitions --
+the same CLI and output contract as the old generator (file arg / --stdin,
+Lean on stdout, `N theorem(s) emitted, M problem(s)` on stderr) so
+check.py can drive it unchanged.
+
+The difference from the old generator is the division of labour. This file
+only parses and translates: it never simulates a program, never routes
+by word name, shape, or flag, and never searches for a proof. Every
+quotation slot becomes a GENERIC body hypothesis -- `forall` over the
+frame and queue, with the slot's declared inputs on top -- and Lean's
+unifier derives the dispatch stack at each eval point (the (B) rule,
+ported into Fbm/Prover.lean). A word either emits with zero framework
+knowledge about it, or it is a clean problem (never a silent park).
+
+Scope: plain/stack effects, single-`?` cond effects with `ensures`,
+loop-plain `requires` + verbatim `@by-proof`, branch/between/compose
+(two quot slots), and computed-flag (two single-value slots). `where`
++ `eval`, 3+-`eval`, IO, and `requires`-on-`?` expand during migration.
+"""
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+# ---------------------------------------------------------------------------
+# Expression translator (effect expressions -> Lean). Pure translation:
+# tokenize, Pratt-parse, emit. `%`/`&` are Fbm operators (tmod/land),
+# `!=`/`==` become propositions, comparisons coerce to 0/1 in outputs.
+# ---------------------------------------------------------------------------
+
+class ExprError(Exception):
+    """An effect expression the translator cannot handle."""
+
+
+_EXPR_TOKEN_RE = re.compile(r"""
+    \s*(?:
+      (?P<num>\d+)
+    | (?P<ident>[A-Za-z_][A-Za-z0-9_']*)
+    | (?P<hash>\#[A-Za-z_][A-Za-z0-9_']*)
+    | (?P<op>!=|==|<=|>=|&&&|\|\|\||\^\^\^|<<<|>>>|~~~|<<|>>|\+|-|/|\*|%|&|<|=|>|\||∧|∨|¬|~|\^|⊕)
+    | (?P<lpar>\()
+    | (?P<rpar>\))
+    | (?P<comma>,)
+    | (?P<rest>\.\.[A-Za-z_][A-Za-z0-9_']*)
+    | (?P<dot>\.)
+    | (?P<lfloor>⌊)
+    | (?P<rfloor0>⌋₀)
+    | (?P<rfloor>⌋)
+    )""", re.VERBOSE)
+
+_BINPREC = {"^": 80, "*": 70, "/": 70, "%": 70, "&": 70, "&&&": 70,
+            "<<": 70, "<<<": 70, ">>": 70, ">>>": 70,
+            "+": 65, "-": 65, "⊕": 65, "^^^": 65, "|": 60, "|||": 60,
+            "<": 50, "=": 50, ">": 50, "<=": 50, ">=": 50,
+            "!=": 50, "==": 50,
+            "∧": 35, "∨": 30}
+
+_CMP_OPS = {"=", "==", "!=", "<", "<=", ">", ">="}
+
+_FBM_SPECS = {"gcd": ("Fbm.gcd", 2),
+              "sqrt": ("Fbm.sqrt", 1),
+              "exp": ("Fbm.exp", 1),
+              "cosh": ("Fbm.cosh", 1),
+              "sinh": ("Fbm.sinh", 1),
+              "atan": ("Fbm.atan", 1),
+              "atan_ratio": ("Fbm.atan_ratio", 2),
+              "atanh": ("Fbm.atanh", 1),
+              "atanh_ratio": ("Fbm.atanh_ratio", 2),
+              "ln": ("Fbm.ln", 1),
+              "log10": ("Fbm.log10", 1),
+              "log2": ("Fbm.log2", 1),
+              "cbrt": ("Fbm.cbrt", 1),
+              "pi": ("Fbm.pi", 0)}
+
+
+def _tokenize_expr(s):
+    toks = []
+    i = 0
+    while i < len(s):
+        while i < len(s) and s[i].isspace():
+            i += 1
+        if i >= len(s):
+            break
+        if s[i] == "[":
+            depth = 0
+            j = i
+            while j < len(s):
+                if s[j] == "[":
+                    depth += 1
+                elif s[j] == "]":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            if depth != 0:
+                raise ExprError(f"unclosed '[' in {s!r}")
+            toks.append(("quot", s[i:j + 1]))
+            i = j + 1
+            continue
+        m = _EXPR_TOKEN_RE.match(s, i)
+        if not m or m.end() == i:
+            raise ExprError(f"cannot parse {s!r} at {s[i:]!r}")
+        i = m.end()
+        toks.append((m.lastgroup, m.group(m.lastgroup)))
+    return toks
+
+
+def _parse_expr(s):
+    """Pratt parser: atoms, calls, parens, unary - / ¬ / ~, binary ops,
+    if-then-else. AST: ("num"/"var", text), ("call", name, [args]),
+    ("neg"/"not"/"lnot", e), ("bin", op, l, r), ("if", c, t, e),
+    ("restlen", name), ("tonat", name), ("floorn", e)."""
+    toks = _tokenize_expr(s)
+    pos = [0]
+
+    def peek():
+        return toks[pos[0]] if pos[0] < len(toks) else (None, None)
+
+    def next_tok():
+        t = peek()
+        pos[0] += 1
+        return t
+
+    def parse(min_prec):
+        kind, val = next_tok()
+        if kind == "num":
+            left = ("num", val)
+        elif kind == "rest":
+            left = ("rest", val[2:])
+        elif kind == "quot":
+            left = ("quot", val)
+        elif kind == "hash":
+            left = ("restlen", val[1:])
+        elif kind == "ident":
+            if val == "if":
+                cond = parse(0)
+                k2, v2 = next_tok()
+                if k2 != "ident" or v2 != "then":
+                    raise ExprError(f"expected 'then' in {s!r}")
+                t = parse(0)
+                k3, v3 = next_tok()
+                if k3 != "ident" or v3 != "else":
+                    raise ExprError(f"expected 'else' in {s!r}")
+                e = parse(0)
+                left = ("if", cond, t, e)
+            elif peek() == ("lpar", "("):
+                next_tok()
+                args = []
+                if peek() != ("rpar", ")"):
+                    args.append(parse(0))
+                    while peek() == ("comma", ","):
+                        next_tok()
+                        args.append(parse(0))
+                k2, v2 = next_tok()
+                if k2 != "rpar":
+                    raise ExprError(f"expected ')' in {s!r}")
+                left = ("call", val, args)
+            else:
+                left = ("var", val)
+                if peek() == ("dot", "."):
+                    next_tok()
+                    k2, v2 = next_tok()
+                    if k2 == "ident" and v2 == "toNat":
+                        left = ("tonat", val)
+                    else:
+                        if k2 != "ident" or v2 != "length":
+                            raise ExprError(f"unsupported field access in {s!r}")
+                        left = ("restlen", val)
+        elif kind == "op" and val == "-":
+            left = ("neg", parse(80))
+        elif kind == "op" and val == "¬":
+            left = ("not", parse(80))
+        elif kind == "op" and val in ("~", "~~~"):
+            left = ("lnot", parse(80))
+        elif kind == "lfloor":
+            inner = parse(0)
+            k2, v2 = next_tok()
+            if k2 == "rfloor":
+                raise ExprError(
+                    "bare ⌊...⌋ without the ₀ subscript is not an effect spelling: "
+                    "write ⌊...⌋₀ for the toward-zero truncation")
+            if k2 != "rfloor0":
+                raise ExprError(f"expected '⌋₀' in {s!r}")
+            left = ("floorn", inner)
+        elif kind == "lpar":
+            left = parse(0)
+            k2, v2 = next_tok()
+            if k2 != "rpar":
+                raise ExprError(f"expected ')' in {s!r}")
+        else:
+            raise ExprError(f"unexpected {val!r} in {s!r}")
+        while True:
+            kind, val = peek()
+            if kind != "op" or val not in _BINPREC:
+                break
+            prec = _BINPREC[val]
+            if prec < min_prec:
+                break
+            next_tok()
+            right = parse(prec + 1)
+            left = ("bin", val, left, right)
+        return left
+
+    ast = parse(0)
+    if pos[0] != len(toks):
+        raise ExprError(f"trailing tokens in {s!r}")
+    return ast
+
+
+def _emit_expr(ast, rest_name=None, in_floor=False, slot_lookup=None, rest_names=None):
+    kind = ast[0]
+    if kind == "num":
+        return ast[1]
+    if kind == "var":
+        if ast[1] in _FBM_SPECS and _FBM_SPECS[ast[1]][1] == 0:
+            return f"({_FBM_SPECS[ast[1]][0]})"
+        return ast[1]
+    if kind == "rest":
+        raise ExprError(f"rest ..{ast[1]} can only be passed as a sequence argument")
+    if kind == "quot":
+        raise ExprError(f"quotation {ast[1]!r} can only be passed as a fold operator argument")
+    if kind == "restlen":
+        return f"({ast[1]}.length : Int)"
+    if kind == "tonat":
+        return f"({ast[1]}.toNat)"
+    if kind == "floorn":
+        return f"⌊{_emit_expr(ast[1], rest_name=rest_name, in_floor=True, slot_lookup=slot_lookup, rest_names=rest_names)}⌋₀"
+    if kind == "call":
+        if ast[1] in ("sum", "product"):
+            if len(ast[2]) != 1 or ast[2][0][0] != "rest":
+                raise ExprError(
+                    f"{ast[1]}(...) takes a single rest argument like ..R")
+            xs_name = ast[2][0][1]
+            if rest_names is not None and xs_name not in rest_names:
+                raise ExprError(f"unknown rest ..{xs_name} in {ast[1]}(...)")
+            lean_fn = "List.sum" if ast[1] == "sum" else "List.prod"
+            return f"({lean_fn} {xs_name})"
+        if ast[1] in ("foldr", "foldl", "reduce", "reduceL"):
+            want = 3 if ast[1] in ("foldr", "foldl") else 2
+            if len(ast[2]) != want:
+                raise ExprError(
+                    f"{ast[1]}(...) takes {want} arguments, got {len(ast[2])}")
+            q_arg, xs_arg = ast[2][0], ast[2][1]
+            if q_arg[0] != "quot":
+                raise ExprError(
+                    f"{ast[1]}(...) first argument must be a quotation like [A B -- C]")
+            q_body = slot_lookup(q_arg[1]) if slot_lookup is not None else None
+            if q_body is None:
+                raise ExprError(
+                    f"fold quotation {q_arg[1]!r} does not match any input quotation slot")
+            if xs_arg[0] != "rest":
+                raise ExprError(
+                    f"{ast[1]}(...) second argument must be a rest like ..R")
+            xs_name = xs_arg[1]
+            if rest_names is not None and xs_name not in rest_names:
+                raise ExprError(f"unknown rest ..{xs_name} in {ast[1]}(...)")
+            fold_fn = {
+                "foldr": "Fbm.foldrFn",
+                "foldl": "Fbm.foldlFn",
+                "reduce": "Fbm.reduceFn",
+                "reduceL": "Fbm.reduceLFn",
+            }[ast[1]]
+            if want == 2:
+                return f"({fold_fn} {q_body} defs {xs_name})"
+            z_lean = _emit_expr(ast[2][2], rest_name=rest_name, in_floor=in_floor,
+                                slot_lookup=slot_lookup, rest_names=rest_names)
+            return f"({fold_fn} {q_body} defs {xs_name} ({z_lean}))"
+        if ast[1] == "iterates":
+            if len(ast[2]) != 3:
+                raise ExprError(f"iterates(F,N,A) takes exactly 3 arguments, got {len(ast[2])}")
+            f_ast, n_ast, a_ast = ast[2]
+            f_lean = _emit_expr(f_ast, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)
+            if n_ast[0] == "tonat":
+                n_lean = f"{n_ast[1]}.toNat"
+            else:
+                n_raw = _emit_expr(n_ast, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)
+                n_lean = f"{n_raw}.toNat"
+            a_lean = _emit_expr(a_ast, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)
+            rn = rest_name or "rest"
+            return f"SpecHist2 {f_lean} {n_lean} {a_lean} {rn}"
+        if not ast[2]:
+            if ast[1] in _FBM_SPECS and _FBM_SPECS[ast[1]][1] == 0:
+                return f"({_FBM_SPECS[ast[1]][0]})"
+            return ast[1]
+        if ast[1] in _FBM_SPECS:
+            target, want = _FBM_SPECS[ast[1]]
+            if len(ast[2]) != want:
+                raise ExprError(
+                    f"{ast[1]} takes exactly {want} argument(s), "
+                    f"got {len(ast[2])}")
+            if ast[1] == "sqrt" and not in_floor:
+                raise ExprError(
+                    "bare sqrt(...) without an enclosing ⌊...⌋₀: "
+                    "wrap in ⌊...⌋₀ or document exact-root intent")
+            return (f"({target} "
+                    + " ".join(f"({_emit_expr(a, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)})"
+                                 for a in ast[2]) + ")")
+        if ast[1] in ("isqrt", "fsqrt"):
+            raise ExprError(
+                f"{ast[1]}(...) is not an effect spelling: "
+                "write ⌊sqrt(...)⌋₀ for the integer root")
+        if ast[1] in ("igcd",):
+            raise ExprError(
+                "igcd(...) is not an effect spelling: "
+                "write gcd(...) for the spec helper")
+        if ast[1] in ("floor",):
+            raise ExprError(
+                "floor(...) is not an effect spelling: "
+                "write ⌊...⌋₀ for the truncated form")
+        return ast[1] + " " + " ".join(_emit_expr(a, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names) for a in ast[2])
+    if kind == "neg":
+        return f"(-{_emit_expr(ast[1], rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)})"
+    if kind == "not":
+        return f"(¬ {_emit_expr(ast[1], rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)})"
+    if kind == "lnot":
+        return f"(lnot ({_emit_expr(ast[1], rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)}))"
+    if kind == "if":
+        return (f"(if {_emit_expr(ast[1], rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)} then {_emit_expr(ast[2], rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)} "
+                f"else {_emit_expr(ast[3], rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)})")
+    if kind == "bin":
+        op, l, r = ast[1], ast[2], ast[3]
+        le = _emit_expr(l, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)
+        re_ = _emit_expr(r, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)
+        if op == "%":
+            return f"(tmod ({le}) ({re_}))"
+        if op == "/":
+            return f"(tdiv ({le}) ({re_}))"
+        if op in ("&", "&&&"):
+            return f"(land ({le}) ({re_}))"
+        if op == "!=":
+            return f"({le} ≠ {re_})"
+        if op == "==":
+            return f"({le} = {re_})"
+        if op in ("|", "|||"):
+            return f"(lor ({le}) ({re_}))"
+        if op in ("⊕", "^^^"):
+            return f"(xor ({le}) ({re_}))"
+        if op == "^":
+            if r[0] == "num":
+                return f"({le} ^ {re_})"
+            return f"({le} ^ ({re_}).toNat)"
+        if op in ("<<", "<<<"):
+            return f"(shl ({le}) ({re_}))"
+        if op in (">>", ">>>"):
+            return f"(shr ({le}) ({re_}))"
+        return f"({le} {op} {re_})"
+    raise ExprError(f"bad AST node {ast!r}")
+
+
+def translate_expr(s, coerce_cmp=False, rest_name=None, in_floor=False,
+                   slot_lookup=None, rest_names=None):
+    """Translate an effect expression to Lean. When `coerce_cmp` is
+    True (whole output elements), a top-level comparison becomes
+    `(if <cond> then 1 else 0)`."""
+    ast = _parse_expr(s)
+    lean = _emit_expr(ast, rest_name=rest_name, in_floor=in_floor,
+                      slot_lookup=slot_lookup, rest_names=rest_names)
+    if coerce_cmp and ast[0] == "bin" and ast[1] in _CMP_OPS:
+        return f"(if {lean} then 1 else 0)"
+    return lean
+
+
+_NEGATE_OP = {"!=": "==", "==": "!=", "<": ">=", "<=": ">",
+              ">": "<=", ">=": "<"}
+
+
+def _negate_ast(ast):
+    kind = ast[0]
+    if kind == "bin" and ast[1] in _NEGATE_OP:
+        new_op = _NEGATE_OP[ast[1]]
+        l, r = ast[2], ast[3]
+        if new_op == ">":
+            return ("bin", "<", r, l)
+        if new_op == ">=":
+            return ("bin", "<=", r, l)
+        return ("bin", new_op, l, r)
+    if kind == "not":
+        return ast[1]
+    return ("not", ast)
+
+
+def negate_cond(cond):
+    """Negate a `when` condition, for the `else ERROR` error case."""
+    return _emit_expr(_negate_ast(_parse_expr(cond)))
+
+# ---------------------------------------------------------------------------
+# Effect parsing. Pure translation: comments -> effects + @lean blocks,
+# `name: body ;` -> token lists, `@effect` text -> (ins, outs, cond,
+# where, else_error). No routing, no word knowledge.
+# ---------------------------------------------------------------------------
+
+PRIMS = {
+    "nop": "Tok.nop", "clr": "Tok.clr",
+    "dup": "Tok.dup", "swap": "Tok.swap", "drop": "Tok.drop",
+    "q<": "Tok.qpush", "q>": "Tok.qpull",
+    "+": "Tok.add", "-": "Tok.sub", "*": "Tok.mul",
+    "%": "Tok.mod", "&": "Tok.land", "depth": "Tok.depth",
+    "/": "Tok.div",
+    "<": "Tok.lt", "=": "Tok.eq", ">": "Tok.gt",
+    "|": "Tok.lor", "~": "Tok.lnot", "^": "Tok.pow",
+    "putc": "Tok.putc", "putn": "Tok.putn", ".": "Tok.print",
+    "exit": "Tok.exit", "rand": "Tok.rand", "clock": "Tok.clock",
+    "getc": "Tok.getc",
+    "<<": "Tok.shl", ">>": "Tok.shr",
+    "eval": "Tok.eval", "?": "Tok.cond", "cons": "Tok.cons",
+}
+
+IO_PRIMS = {"putc", "putn", ".", "exit", "rand", "clock", "getc"}
+
+# `attribute [-simp] Order.lt_two_iff` insulates every generated file from
+# simp-set pollution via the Mathlib import chain in Fbm.Arith: importing
+# Trigonometric.Arctan activates Order.lt_two_iff (`x < 2 <-> x <= 1`, needs
+# SuccAddOrder, newly provided for Int) in fbm_verify's bare `simp_all`,
+# rewriting `< 2` to `<= 1` and breaking log.ffp #97 (ilb). The erasure must
+# be same-module (an `attribute` in Fbm.Arith does not take effect in
+# importing files, verified); in green it never fires, so this is a no-op
+# there. See mathlib-import design.md for the full diagnosis.
+LEAN_HEADER = "import Fbm.Prover\nimport Fbm.Arith\nimport Fbm.EffectMacro\nopen scoped Fbm\nattribute [-simp] Order.lt_two_iff"
+
+# Line before the first emitted effect declaration; check.py counts from it.
+DECLARATIONS_MARKER = "-- @ff-effect-declarations"
+
+# Calls returning a Stack (list splice) in @effect outputs.
+KNOWN_LIST_FUNCS = {"intRange", "SpecIter", "SpecHist2", "iterates"}
+
+
+def lean_name(word):
+    # Name for a word's Lean definitions (Prog def, effect lemma, ...).
+    # A primitive (a key of PRIMS, the language's Tok vocabulary) is
+    # named after its Tok, because the macro identifies primitives by
+    # that name (e.g. `cond` for `?`, `print` for `.`). PRIMS is the
+    # language's core vocabulary, which the emitter needs anyway to
+    # generate Prog bodies — reusing it here adds no lib knowledge.
+    # Every other word (a defined lib word) goes through a generic,
+    # injective sanitiser, so no word list is consulted for the lib.
+    if word in PRIMS:
+        return PRIMS[word][len("Tok."):]
+    # Generic, injective sanitisation to a valid Lean identifier:
+    #   * ASCII alphanumerics and ' pass through unchanged
+    #   * _ is doubled (__) so the encoding stays reversible, EXCEPT a
+    #     leading _ is encoded as _x5f: the ff preprocessor mangles any
+    #     token starting with `__` (imported private token, prefix
+    #     `__<path>_<hash>__`), so a sanitised name must never start
+    #     with `__` — otherwise every @by-proof reference to that
+    #     word's effect is rewritten to a module-qualified name that
+    #     does not exist (range/count broke on exactly this).
+    #   * every other character is encoded byte-wise as _xHH per
+    #     UTF-8 byte (so _xHH is always exactly two hex digits)
+    # The encoding is reversible (scan for __ and _xHH, with a leading
+    # _x5f read as _), hence injective: distinct defined words always
+    # produce distinct Lean names.
+    out = []
+    for i, ch in enumerate(word):
+        if ch.isascii() and (ch.isalnum() or ch == "'"):
+            out.append(ch)
+        elif ch == "_":
+            out.append("_x5f" if i == 0 else "__")
+        else:
+            for b in ch.encode("utf-8"):
+                out.append("_x%02x" % b)
+    name = "".join(out)
+    if not name or not (name[0].isalpha() or name[0] == "_"):
+        name = "w_" + name
+    return name
+
+
+def _rest(tok):
+    return "..." if tok in ("…", "...") else tok
+
+
+def _strip_brace_note(text):
+    out = []
+    i = 0
+    while True:
+        j = text.find("{", i)
+        if j < 0:
+            out.append(text[i:])
+            break
+        k = text.find("}", j + 1)
+        if k < 0:
+            raise ValueError(f"unclosed '{{' in @effect: {text!r}")
+        out.append(text[i:j])
+        i = k + 1
+    cleaned = "".join(out)
+    if "}" in cleaned:
+        raise ValueError(f"stray '}}' in @effect: {text!r}")
+    return cleaned
+
+
+def _split_bracketed(text):
+    """Split on whitespace, keeping `[...]` groups, `(...)` calls,
+    and `⌊...⌋₀` floors as single tokens (depth-counted, so nested
+    quotations, literals, and spaced expressions stay one token).
+    Paren depth is tracked alongside `[`/`]` and `⌊`/`⌋` so fold calls
+    like `foldr([A B -- C], ..A, Z)` remain one output element.
+    A floor may start a token or sit mid-token (`2*⌊sqrt(N>>2)⌋₀`);
+    either way the `⌊...⌋₀` span is kept whole, including spaces
+    inside it, and arithmetic following a leading floor (e.g.
+    `⌊sqrt(X)⌋₀^2`) stays in the same token — there is no special
+    leading-floor branch; the general branch handles it.
+    (Floor-awareness added 2026-12-02: opaque spec effects write
+    floors with spaced expressions, e.g. `⌊10^N * atan_ratio(U, V)⌋₀`
+    — without it the split broke them at the spaces.)"""
+    def _bracket_end(j):
+        depth = 0
+        k = j
+        while k < n:
+            if text[k] == "[":
+                depth += 1
+            elif text[k] == "]":
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        if depth != 0:
+            raise ValueError(f"unclosed '[' in: {text!r}")
+        return k + 1
+
+    def _floor_end(j):
+        depth = 0
+        k = j
+        while k < n:
+            if text[k] == "⌊":
+                depth += 1
+            elif text[k] == "⌋":
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        if depth != 0:
+            raise ValueError(f"unclosed '⌊' in: {text!r}")
+        end = k + 1
+        if end < n and text[end] == "₀":
+            end += 1
+        return end
+
+    def _quote_end(j):
+        k = j + 1
+        while k < n:
+            if text[k] == "\\" and k + 1 < n:
+                k += 2
+                continue
+            if text[k] == "'":
+                return k + 1
+            k += 1
+        return k
+
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        while i < n and text[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        if text[i] == "[":
+            end = _bracket_end(i)
+            out.append(text[i:end])
+            i = end
+        else:
+            j = i
+            paren_depth = 0
+            while j < n:
+                ch = text[j]
+                if paren_depth == 0 and (ch.isspace() or ch == "["):
+                    break
+                if ch == "'":
+                    # An apostrophe only starts a quoted literal at a
+                    # literal boundary: at the start of the token being
+                    # scanned, or after a non-identifier character.
+                    # After an identifier character (alphanumeric, `_`,
+                    # or `'`) it is part of the identifier (e.g. `id'`),
+                    # not a quote -- otherwise `id'` would swallow the
+                    # rest of the token.
+                    if j == i or not (text[j - 1].isalnum()
+                                      or text[j - 1] in "_'"):
+                        j = _quote_end(j)
+                    else:
+                        j += 1
+                elif ch == "(":
+                    paren_depth += 1
+                    j += 1
+                elif ch == ")":
+                    if paren_depth == 0:
+                        raise ValueError(f"unmatched ')' in: {text!r}")
+                    paren_depth -= 1
+                    j += 1
+                elif ch == "[":
+                    j = _bracket_end(j)
+                elif ch == "⌊":
+                    j = _floor_end(j)
+                else:
+                    j += 1
+            if paren_depth != 0:
+                raise ValueError(f"unclosed '(' in: {text!r}")
+            out.append(text[i:j])
+            i = j
+    return out
+
+def _literal_inner_tokens(tok):
+    inner = tok[1:-1].strip()
+    out = []
+    for t in _split_bracketed(inner):
+        if re.fullmatch(r"-?\d+", t):
+            out.append(int(t))
+        else:
+            out.append(t)
+    return out
+
+
+def _parse_quot_slot(elem):
+    """Parse a bracketed quotation element. Returns:
+    ("ptr", in_side, out_side) for `[..r vals -- ..s]` / `[..r vals -- ..r outs]`;
+    ("ptr_val", in_side, value) for `[..r vals -- B]`;
+    ("ptr_short", left, right) for `[A -- C]` (shorthand for
+    `[..R A -- ..R C]`, expanded by parse_effect using the effect's rest);
+    ("var", name) for `[B]`;
+    ("cons_out", a, b) for `[a B]`;
+    ("fun", x, f) for `[X -- F X]`;
+    None when not bracketed; ("bad", inner) when unrecognised."""
+    if not (elem.startswith("[") and elem.endswith("]")):
+        return None
+    inner = elem[1:-1].strip()
+    if "--" in inner:
+        left, right = inner.split("--", 1)
+        left, right = left.strip(), right.strip()
+        if re.fullmatch(r"[A-Z][A-Za-z0-9_]*", right):
+            # A single-value right side with a rest on the left
+            # (`[..R A -- B]`) is ptr_val. With no rest on the left
+            # (`[A -- C]`) it is the shorthand for `[..R A -- ..R C]`.
+            left_first = left.split()[0] if left.split() else ""
+            if not re.fullmatch(r"\.\.[A-Za-z_][A-Za-z0-9_']*", left_first):
+                return ("ptr_short", left, right)
+            return ("ptr_val", left, right)
+        mfun = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_']*)\s+([A-Za-z_][A-Za-z0-9_']*)", right)
+        if mfun and mfun.group(2) == left.strip() and re.fullmatch(
+                r"[A-Za-z_][A-Za-z0-9_']*", left.strip()):
+            return ("fun", left.strip(), mfun.group(1))
+        return ("ptr", left, right)
+    parts = inner.split()
+    if len(parts) == 1:
+        r = _quot_rest_name(parts[0])
+        if r is not None:
+            return ("list", r)
+        return ("var", parts[0])
+    if len(parts) == 2:
+        return ("cons_out", parts[0], parts[1])
+    return ("bad", inner)
+
+
+def _expand_quot_shorthand(elem, rest_name):
+    """Expand a quotation shorthand `[A -- C]` to `[..R A -- ..R C]`
+    using the effect's rest name. Returns the element unchanged when
+    it is not a shorthand."""
+    s = _parse_quot_slot(elem)
+    if s is None or s[0] != "ptr_short":
+        return elem
+    return f"[..{rest_name} {s[1]} -- ..{rest_name} {s[2]}]"
+
+
+def parse_effect(text, word=None):
+    """'a b c rot == c b a' -> (['a','b','c'], ['c','b','a'], None, None, False).
+    `requires`/`ensures` are aliases for `when`/`where`. A trailing
+    ` when <cond>` is the condition; ` where <prop>` follows it; a
+    trailing ` else ERROR` on the condition marks the error case."""
+    text = _strip_brace_note(text)
+    text = re.sub(r"\brequires\b", "when", text)
+    text = re.sub(r"\bensures\b", "where", text)
+    # Grammar gate (W3): clause order is canonical -- `when` must
+    # precede `where`. A `where` before a `when` is a clean problem,
+    # not a silent reordering.
+    wi = text.find(" where ")
+    hi = text.find(" when ")
+    if wi >= 0 and hi >= 0 and wi < hi:
+        raise ValueError("@effect clause order: `when` must precede `where`")
+    if "==" not in text:
+        raise ValueError(f"@effect needs '==': {text!r}")
+    left, right = text.split("==", 1)
+    if " where " in right:
+        right, where_text = right.split(" where ", 1)
+        where_text = where_text.strip()
+    else:
+        where_text = None
+    if " when " in right:
+        right, cond = right.split(" when ", 1)
+        cond = cond.strip()
+    else:
+        cond = None
+    else_error = False
+    if cond is not None:
+        m = re.search(r"\s+else\s+ERROR\s*$", cond)
+        if m:
+            else_error = True
+            cond = cond[:m.start()].strip()
+            if not cond:
+                raise ValueError("@effect needs a condition before 'else ERROR'")
+    ins = [_rest(t) for t in _split_bracketed(left)]
+    outs = [_rest(t) for t in _split_bracketed(right)]
+    if word is not None and ins and ins[-1] == word:
+        ins = ins[:-1]
+    elif ins and ins[-1] in ("--", "++"):
+        ins = ins[:-1]
+    # Quotation shorthand: `[A -- C]` == `[..R A -- ..R C]`. Expand
+    # using the effect's rest name (first named rest in the inputs,
+    # else in the outputs, else the anonymous `rest`).
+    rest_name = None
+    for e in ins + outs:
+        r = _quot_rest_name(e)
+        if r is not None:
+            rest_name = r
+            break
+    if rest_name is None:
+        rest_name = "rest"
+    ins = [_expand_quot_shorthand(e, rest_name) for e in ins]
+    outs = [_expand_quot_shorthand(e, rest_name) for e in outs]
+    return ins, outs, cond, where_text, else_error
+
+
+def _effect_vars(elems):
+    seen = []
+    for e in elems:
+        for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*", e):
+            v = m.group(0)
+            if e[m.end():].lstrip().startswith("("):
+                continue
+            if m.start() > 0 and e[m.start() - 1] == ".":
+                continue
+            if v not in ("ERROR", "hw", "rest", "hguard", "if", "then", "else") and v not in seen:
+                seen.append(v)
+    return seen
+
+
+def parse_where_clauses(text):
+    """'n = rest.length ∧ m = a+b' -> [('n', 'rest.length'), ('m', 'a+b')].
+    Only equations `var = expr` are supported. The `∧` separator is
+    split at paren depth 0 only: an equation's right-hand side may
+    contain `∧` inside an `if` (between_?s `if ((LO < N) ∧ (N < HI))`)."""
+    out = []
+    parts = []
+    depth = 0
+    cur = []
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "∧" and depth == 0:
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    parts.append("".join(cur))
+    for part in parts:
+        part = part.strip()
+        if not part:
+            raise ValueError("empty conjunct in where clause")
+        m = re.split(r"(?<![=!<>])=(?![=])", part, maxsplit=1)
+        if len(m) != 2:
+            raise ValueError(
+                f"where clause must be equations var = expr; {part!r} is not "
+                f"an equation (inequalities are not supported yet)")
+        lhs, rhs = m[0].strip(), m[1].strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", lhs):
+            raise ValueError(
+                f"where left-hand side must be a variable; {lhs!r} is not one")
+        if not rhs:
+            raise ValueError(f"where equation for {lhs!r} has no right-hand side")
+        out.append((lhs, rhs))
+    return out
+
+
+_FORBIDDEN_LEAN_RE = re.compile(r"\b(sorry|admit|axiom)\b")
+
+
+def _check_lean_safe(body, where):
+    m = _FORBIDDEN_LEAN_RE.search(body)
+    if m:
+        raise ValueError(
+            f"{where} contains forbidden token {m.group(1)!r} "
+            f"(no sorry / admit / axiom in verbatim Lean)")
+
+
+def _split_proof_clauses(body):
+    """Split trailing `@by-proof` / `@by-induction` / `@by-axiom` /
+    `@assume` / `@by-shape` off an `@effect` body. Returns
+    `(core, by_proof, by_induction, assume, by_shape)`. At most one clause.
+    `@by-shape` is a shape-only axiom: it is NOT folded into `assume`
+    (the emitter generates a bare declaration for it)."""
+    marks = [(m.start(), m.end(), m.group(1))
+             for m in re.finditer(r"\s@(by-proof|by-induction|assume|by-axiom|by-shape)\b", body)]
+    if not marks:
+        return body, None, None, None, None
+    marks.sort()
+    core = body[:marks[0][0]].strip()
+    clauses = {}
+    for i, (s, e, kind) in enumerate(marks):
+        nxt = marks[i + 1][0] if i + 1 < len(marks) else len(body)
+        text = body[e:nxt].strip()
+        if not text:
+            raise ValueError(f"@{kind} clause has no body")
+        if kind in clauses:
+            raise ValueError(f"duplicate @{kind} clause")
+        clauses[kind] = text
+    if len(clauses) > 1:
+        raise ValueError("at most one of @by-proof / @by-induction / @by-axiom / @assume / @by-shape per @effect")
+    by_proof = clauses.get("by-proof")
+    by_ind = clauses.get("by-induction")
+    assume = clauses.get("assume")
+    by_axiom = clauses.get("by-axiom")
+    by_shape = clauses.get("by-shape")
+    if assume is not None and by_axiom is not None:
+        raise ValueError("at most one of @by-axiom / @assume per @effect")
+    if by_axiom is not None:
+        assume = by_axiom
+    if by_proof is not None:
+        by_proof = re.sub(r"\s*\n\s*", " ", by_proof)
+    if by_ind is not None:
+        by_ind = re.sub(r"\s*\n\s*", " ", by_ind)
+    if assume is not None:
+        assume = re.sub(r"\s*\n\s*", " ", assume)
+    if by_shape is not None:
+        by_shape = re.sub(r"\s*\n\s*", " ", by_shape)
+    if by_proof is not None:
+        _check_lean_safe(by_proof, "@by-proof clause")
+    if by_ind is not None:
+        _check_lean_safe(by_ind, "@by-induction clause")
+    if assume is not None:
+        _check_lean_safe(assume, "@assume / @by-axiom clause")
+    if by_shape is not None:
+        _check_lean_safe(by_shape, "@by-shape clause")
+    if not core:
+        raise ValueError("@effect has no effect before @by-proof / @by-induction / @by-axiom / @assume / @by-shape")
+    return core, by_proof, by_ind, assume, by_shape
+
+
+def extract_effects(text):
+    """Strip ordinary /* */ comments, keeping @effect bodies.
+    Returns (effects_list, lean_blocks, text_without_comments); each
+    effects_list entry is `(line, body, offset)` so the caller can
+    attribute the annotation to a source file via the boundary marks."""
+    effects_list = []
+    lean_blocks = []
+    for m in re.finditer(r"/\*(.*?)\*/", text, flags=re.S):
+        body = m.group(1).strip()
+        if body.startswith("@effect"):
+            line = text.count("\n", 0, m.start()) + 1
+            effects_list.append((line, body[len("@effect"):].strip(),
+                                 m.start()))
+        elif body.startswith("@lean"):
+            line = text.count("\n", 0, m.start()) + 1
+            lean_body = body[len("@lean"):].strip()
+            try:
+                _check_lean_safe(lean_body, f"@lean block (line {line})")
+            except ValueError as ex:
+                lean_blocks.append((line, f"-- ERROR: {ex}"))
+                continue
+            lean_blocks.append((line, lean_body))
+    text2 = re.sub(r"/\*(.*?)\*/", " ", text, flags=re.S)
+    return effects_list, lean_blocks, text2
+
+
+# ---------------------------------------------------------------------------
+# File boundary marks (per-file verification). The TypeScript
+# preprocessor delimits every source file's inlined content with
+# `/* @ff-file-begin <path> */` ... `/* @ff-file-end <path> */`. Marks are
+# ordinary block comments, so they cost nothing downstream; here they
+# let the emitter say which file defines each word and owns each
+# `@effect` annotation.
+# ---------------------------------------------------------------------------
+
+FILE_MARK_RE = re.compile(r"^/\*\s*@ff-file-(begin|end) (.*?)\s*\*/$", re.M)
+
+
+def _file_segments(text):
+    """Split flattened text into `[(path, start, end)]` by file boundary
+    marks, outer file first at each nesting level: each file's own content
+    is the runs between its children's regions. `path` is the file's path
+    as the preprocessor saw it (realpath for files on disk). Raises
+    ValueError on unbalanced or mismatched marks."""
+    segments = []
+    stack = []
+    pos = 0
+    for m in FILE_MARK_RE.finditer(text):
+        if m.start() > pos and stack:
+            segments.append((stack[-1], pos, m.start()))
+        kind, path = m.group(1), m.group(2).strip()
+        if kind == "begin":
+            stack.append(path)
+        else:
+            if not stack:
+                raise ValueError(
+                    f"file boundary end without a begin: {path}")
+            opened = stack.pop()
+            if opened != path:
+                raise ValueError(
+                    f"file boundary mismatch: begin {opened}, end {path}")
+        pos = m.end()
+    if stack:
+        raise ValueError(f"unterminated file boundary: {stack[-1]}")
+    if pos < len(text) and text[pos:].strip() and stack:
+        segments.append((stack[-1], pos, len(text)))
+    return segments
+
+
+def _strip_comments(text):
+    return re.sub(r"/\*(.*?)\*/", " ", text, flags=re.S)
+
+
+def _segment_at(segments, offset):
+    """The path owning `offset`, or None when the offset is outside any
+    marked region (markerless input)."""
+    for path, start, end in segments:
+        if start <= offset <= end:
+            return path
+    return None
+
+
+def _def_files(text, segments):
+    """{word: defining path} for every definition in the flattened text,
+    using the boundary marks. `None` for markerless input."""
+    if not segments:
+        return {}
+    owners = {}
+    for path, start, end in segments:
+        for name in parse_definitions(_strip_comments(text[start:end])):
+            owners[name] = path
+    return owners
+
+
+def _short_path(path, root=None):
+    """A readable path for messages: relative to the prove file's
+    directory when possible, else the raw path."""
+    if path is None:
+        return "<unmarked>"
+    if root is not None:
+        try:
+            return str(Path(path).resolve().relative_to(root))
+        except ValueError:
+            pass
+    return path
+
+
+def _char_literal_ints(tok):
+    """A single-quoted ff token ('.' / '\\t' / 'Hello') -> list of int
+    code points, mirroring the compiler (typescript/core/src/strings.ts
+    `unescapeString` + one push per character after unescaping).
+    Returns None when tok is not a complete single-quoted literal."""
+    if len(tok) < 2 or tok[0] != "'" or tok[-1] != "'":
+        return None
+    inner = tok[1:-1]
+    if not inner:
+        return None
+    out = []
+    i = 0
+    while i < len(inner):
+        c = inner[i]
+        if c == "\\" and i + 1 < len(inner):
+            nxt = inner[i + 1]
+            esc = {"0": 0, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12,
+                   "r": 13, "'": 39, '"': 34, "s": 32, "\\": 92}
+            if nxt in esc:
+                out.append(esc[nxt])
+                i += 2
+                continue
+            if nxt == "u" and i + 6 <= len(inner):
+                try:
+                    out.append(int(inner[i + 2:i + 6], 16))
+                    i += 6
+                    continue
+                except ValueError:
+                    pass
+            if nxt == "U" and i + 10 <= len(inner):
+                try:
+                    out.append(int(inner[i + 2:i + 10], 16))
+                    i += 10
+                    continue
+                except ValueError:
+                    pass
+            out.append(ord(nxt))
+            i += 2
+            continue
+        out.append(ord(c))
+        i += 1
+    return out
+
+
+def parse_definitions(text):
+    """Parse `name: body ;` definitions. Returns {name: [tokens]}
+    where integers are int and everything else is a str. Single-quoted
+    char/string literals decode to their integer code points (one int
+    per character, as the compiler pushes them)."""
+    defs = {}
+    for m in re.finditer(r"([^\s:;]+)\s*:\s*([^;]*);", text):
+        name, body = m.group(1), m.group(2)
+        toks = []
+        for tok in _split_bracketed(body):
+            if re.fullmatch(r"-?\d+", tok):
+                toks.append(int(tok))
+            else:
+                ints = _char_literal_ints(tok)
+                if ints is not None:
+                    toks.extend(ints)
+                else:
+                    toks.append(tok)
+        defs[name] = toks
+    return defs
+
+
+def _is_list_splice_elem(elem):
+    e = elem.strip()
+    if re.fullmatch(r"[a-z][A-Za-z0-9_']*", e):
+        return True
+    m = re.match(r"^([A-Za-z_][A-Za-z0-9_']*)\s*\(", e)
+    if m and m.group(1) in KNOWN_LIST_FUNCS:
+        return True
+    m = re.match(r"^([A-Za-z_][A-Za-z0-9_']*)\s+\S", e)
+    if m and m.group(1) in KNOWN_LIST_FUNCS:
+        return True
+    return False
+
+
+def _splice_consumes_rest(elem, rest_name):
+    if not rest_name:
+        return False
+    e = elem.strip().lstrip("(").rstrip(")")
+    m = re.match(r"^([A-Za-z_][A-Za-z0-9_']*)\b", e)
+    if m and m.group(1) in ("SpecHist2", "iterates"):
+        return True
+    return False
+
+
+def _cons_chain(exprs, tail):
+    if not exprs:
+        return tail
+    return " :: ".join(exprs) + " :: " + tail
+
+
+def lean_list_bottom_to_top(elems, rest_var):
+    exprs = list(reversed(elems))
+    if rest_var is None:
+        if not exprs:
+            return "[]"
+        return _cons_chain(exprs, "[]")
+    return _cons_chain(exprs, rest_var)
+
+
+def _is_compound_out_elem(e):
+    """A bare identifier, a cons-out bracket, or a list splice is a
+    single element the macro's termElems splits cleanly; anything else
+    (an application, a parenthesised expression, an if) is compound
+    and glues onto its neighbours in the plain form."""
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", e):
+        return False
+    if e.startswith("[") and e.endswith("]"):
+        return False
+    if _is_list_splice_elem(e):
+        return False
+    return True
+
+
+def lean_output_stack(out_elems, rest_name):
+    """Output stack (bottom-to-top, possibly with `..R` and list
+    splices) -> Lean top-first list expression (`++`-chain)."""
+    rest_tok = f"..{rest_name}" if rest_name else None
+    if rest_tok and rest_tok in out_elems:
+        idx = out_elems.index(rest_tok)
+        bottom = out_elems[:idx]
+        top = out_elems[idx + 1:]
+    else:
+        bottom, top = [], list(out_elems)
+    for b in bottom:
+        if _is_list_splice_elem(b):
+            raise ValueError(
+                f"list splice {b!r} below the rest is not supported "
+                f"(put list outputs above `..{rest_name}`)")
+    segs = []
+    for e in reversed(top):
+        if _is_list_splice_elem(e):
+            segs.append(f"({e})")
+        else:
+            segs.append(f"[({e})]")
+    rest_consumed = bool(top) and _splice_consumes_rest(top[0], rest_name)
+    if rest_name and not rest_consumed:
+        segs.append(f"({rest_name})")
+    for e in reversed(bottom):
+        segs.append(f"[({e})]")
+    if not segs:
+        return "[]"
+    if len(segs) == 1:
+        return segs[0]
+    return " ++ ".join(segs)
+
+
+def _cons_elem(e):
+    """One stack value as a Lean term for a cons-chain: always
+    parenthesised, matching the old generator's cons rendering
+    (`((tdiv ...))` for an already-parenthesised term). Quotation
+    values (`[A B]`) have no cons-chain form -- the caller must
+    problem, not guess."""
+    if e.startswith("["):
+        raise ValueError(f"quotation value {e!r} has no cons-chain form")
+    return f"({e})"
+
+
+def _stack_lean(elems, rest):
+    return lean_list_bottom_to_top(elems, rest)
+
+# ---------------------------------------------------------------------------
+# Program machinery. Translation only: inline a definition into its flat
+# token list (literals -> ("lit", k) markers, recursive calls -> ("call",
+# word) markers) and render the compositional Prog expression (`++` over
+# callee Prog defs). The recursion frontier is structural -- a call to a
+# word that can reach itself stays opaque (`Tok.call self_*`) so the
+# callee's own induction is composed, never re-peeled -- not a
+# per-word decision.
+# ---------------------------------------------------------------------------
+
+def _self_var(word):
+    return f"self_{lean_name(word)}"
+
+
+def _tok_lean(tok):
+    if isinstance(tok, int):
+        if tok < 0:
+            return f"Tok.push ({tok})"
+        return f"Tok.push {tok}"
+    if isinstance(tok, tuple) and tok[0] == "lit":
+        return f"Tok.push lit{tok[1]}"
+    if isinstance(tok, tuple) and tok[0] == "call":
+        return f"Tok.call {_self_var(tok[1])}"
+    return PRIMS[tok]
+
+
+def _tok_lean_renamed(tok, lit_prefix):
+    if isinstance(tok, tuple) and tok[0] == "lit":
+        return f"Tok.push {lit_prefix}{tok[1]}"
+    return _tok_lean(tok)
+
+
+def _direct_callees_of_tokens(tokens, defs):
+    out = set()
+    for tok in tokens:
+        if isinstance(tok, str) and tok.startswith("["):
+            try:
+                inner = _literal_inner_tokens(tok)
+            except ValueError:
+                continue
+            for t in inner:
+                if isinstance(t, str) and t in defs:
+                    out.add(t)
+                if isinstance(t, str) and t.startswith("["):
+                    out |= _direct_callees_of_tokens([t], defs)
+        elif isinstance(tok, str) and tok in defs:
+            out.add(tok)
+    return out
+
+
+def _succ_map(defs):
+    succ = {}
+    for w, toks in defs.items():
+        succ[w] = _direct_callees_of_tokens(toks, defs)
+    return succ
+
+
+def _compute_rec_words(defs, succ=None):
+    """Words that can reach themselves through the raw call graph."""
+    if succ is None:
+        succ = _succ_map(defs)
+    rec = set()
+    for w in defs:
+        stack = list(succ.get(w, ()))
+        seen_dfs = set()
+        while stack:
+            v = stack.pop()
+            if v == w:
+                rec.add(w)
+                break
+            if v in seen_dfs:
+                continue
+            seen_dfs.add(v)
+            stack.extend(succ.get(v, ()))
+    return rec
+
+
+def _rec_deps_of(word, defs, rec_words=None, succ=None):
+    """Recursive words reachable from `word` (including itself)."""
+    if rec_words is None or succ is None:
+        if succ is None:
+            succ = _succ_map(defs)
+        if rec_words is None:
+            rec_words = _compute_rec_words(defs, succ)
+    out = set()
+    stack = [word]
+    seen_dfs = set()
+    while stack:
+        v = stack.pop()
+        if v in seen_dfs:
+            continue
+        seen_dfs.add(v)
+        if v in rec_words:
+            out.add(v)
+        stack.extend(succ.get(v, ()))
+    return out
+
+
+def _compute_rec_frontier(defs, rec_words=None, succ=None):
+    """Words that can reach a recursive word (including recursive
+    words themselves). Calls to these stay opaque in Prog emission."""
+    if rec_words is None or succ is None:
+        if succ is None:
+            succ = _succ_map(defs)
+        if rec_words is None:
+            rec_words = _compute_rec_words(defs, succ)
+    return {w for w in defs if _rec_deps_of(w, defs, rec_words, succ)}
+
+
+def _rebase_lit_block(block, base):
+    """Shift every ("lit", k) ref inside a hoisted literal-body block
+    by base. Each _inline_tokens recursion works in a fresh local
+    `lits` namespace, so every ref in the hoisted block indexes the
+    block itself and lands at base+k in the outer namespace.
+    (Without this, refs buried inside a hoisted body keep their
+    inner index and silently point at the wrong outer literal
+    whenever the hoist base is nonzero.)"""
+    return [[("lit", base + t[1])
+             if isinstance(t, tuple) and t[0] == "lit" else t
+             for t in body]
+            for body in block]
+
+
+def _inline_tokens(tokens, defs, seen, frontier=None):
+    """Inline a token list. Returns (prog, lits, raw_lits): the flat
+    token list, the literal-body programs (innermost-first), and the
+    raw inner-token lists parallel to them."""
+    if frontier is None:
+        frontier = _compute_rec_frontier(defs)
+    out = []
+    lits = []
+    raw_lits = []
+    for tok in tokens:
+        if isinstance(tok, str) and tok.startswith("["):
+            inner = _literal_inner_tokens(tok)
+            body_prog, body_lits, body_raws = _inline_tokens(inner, defs, seen, frontier)
+            base = len(lits)
+            lits.extend(_rebase_lit_block(body_lits, base))
+            raw_lits.extend(body_raws)
+            remapped = []
+            for t in body_prog:
+                if isinstance(t, tuple) and t[0] == "lit":
+                    remapped.append(("lit", base + t[1]))
+                else:
+                    remapped.append(t)
+            lits.append(remapped)
+            raw_lits.append(inner)
+            out.append(("lit", len(lits) - 1))
+        elif isinstance(tok, int) or tok in PRIMS:
+            out.append(tok)
+        elif isinstance(tok, str) and tok in defs:
+            if tok in seen or tok in frontier:
+                out.append(("call", tok))
+            else:
+                sub_prog, sub_lits, sub_raws = inline_word(tok, defs, seen, frontier)
+                base = len(lits)
+                lits.extend(_rebase_lit_block(sub_lits, base))
+                raw_lits.extend(sub_raws)
+                for t in sub_prog:
+                    if isinstance(t, tuple) and t[0] == "lit":
+                        out.append(("lit", base + t[1]))
+                    else:
+                        out.append(t)
+        else:
+            raise ValueError(f"unsupported token {tok!r}")
+    return out, lits, raw_lits
+
+
+def inline_word(name, defs, seen=(), frontier=None):
+    if frontier is None:
+        frontier = _compute_rec_frontier(defs)
+    if name in seen:
+        return [("call", name)], [], []
+    if name not in defs:
+        raise ValueError(f"unknown word {name!r}")
+    return _inline_tokens(defs[name], defs, seen + (name,), frontier)
+
+
+def _is_rec_single_word(raw, body_prog, defs, frontier=None):
+    """True when a single-word literal `[W]` is a bare recursive call
+    (W on the frontier): its body renders as the inlined token list
+    (with `Tok.call self_W`), not a `WProg` reference."""
+    if len(raw) != 1 or not isinstance(raw[0], str):
+        return False
+    w = raw[0]
+    if w not in defs or w in PRIMS:
+        return False
+    if frontier is None:
+        frontier = _compute_rec_frontier(defs)
+    return w in frontier
+
+
+def _word_prog_app(w, gen, outer_raw_lits):
+    """A literal naming a defined word W renders as W's Prog def,
+    applied to the outer lit vars whose bodies match W's own lit
+    bodies (a literal naming W shares W's literals with the caller:
+    between_'s [sort2] rides `sort2Prog lit0`). Parenthesised when
+    applied, bare otherwise (`some sort2Prog lit0` misparses without
+    the parens). Returns the body string."""
+    _prog_w, lits_w, raw_lits_w = gen.compute_prog(w)
+    self_args = " ".join(gen.prog_self_vars.get(w, []))
+    if not lits_w and not self_args:
+        return f"{lean_name(w)}Prog"
+    args = []
+    if self_args:
+        args.append(self_args)
+    used = set()
+    for k, raw_w in enumerate(raw_lits_w):
+        j = None
+        for oj, oraw in enumerate(outer_raw_lits):
+            if oj in used:
+                continue
+            if oraw == raw_w:
+                j = oj
+                break
+        if j is None:
+            raise ValueError(
+                f"a literal naming {w!r}, whose literal {k} has no "
+                f"matching outer literal, is not supported yet")
+        used.add(j)
+        args.append(f"lit{j}")
+    return f"({lean_name(w)}Prog {' '.join(args)})"
+
+
+def _lit_body_lean(raw, body_prog, defs, frontier, compute_prog, outer_raw_lits=None, gen=None):
+    """A literal's Lean list body: a single defined word W is W's Prog def
+    (applied to the matching outer lit vars when W takes lit params);
+    a single primitive is a one-element list; anything else is the
+    inlined body as a literal list. Returns (body_lean, prog_def_or_None)."""
+    if (len(raw) == 1 and isinstance(raw[0], str)
+            and raw[0] in defs and raw[0] not in PRIMS):
+        w = raw[0]
+        if _is_rec_single_word(raw, body_prog, defs, frontier):
+            compute_prog(w)
+            return "[" + ", ".join(_tok_lean(t) for t in body_prog) + "]", None
+        if gen is not None and outer_raw_lits is not None:
+            body = _word_prog_app(w, gen, outer_raw_lits)
+            compute_prog(w)
+            return body, body
+        if any(isinstance(t, tuple) and t[0] == "lit" for t in body_prog):
+            raise ValueError(
+                f"a literal naming {w!r}, which itself contains a literal, "
+                f"is not supported yet")
+        compute_prog(w)
+        return f"{lean_name(w)}Prog", f"{lean_name(w)}Prog"
+    if len(raw) == 1 and isinstance(raw[0], str) and raw[0] in PRIMS:
+        return f"[{PRIMS[raw[0]]}]", None
+    return "[" + ", ".join(_tok_lean(t) for t in body_prog) + "]", None
+
+# ---------------------------------------------------------------------------
+# The new Effect: one @effect entry -> one `fbm_effect` declaration.
+# Generic by construction: quotation slots become `forall` body
+# hypotheses over the frame (R0) and queue (qq0); the statement is a
+# direct translation of the effect text. No simulation, no per-word
+# knowledge, no silent parks -- anything unhandled is a clean problem.
+# ---------------------------------------------------------------------------
+
+_SLOT_LETTERS = "BCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def _quot_rest_name(tok):
+    """`..R` -> "R"; `...`/`∅` -> None (anonymous rest)."""
+    if tok in ("...", "∅"):
+        return None
+    m = re.fullmatch(r"\.\.([A-Za-z_][A-Za-z0-9_']*)", tok)
+    return m.group(1) if m else None
+
+
+def _parse_slot_side(side):
+    """A slot side (`..r`, `..r a`, `..r a b`) -> (rest, [values]).
+    The first element must be a named rest."""
+    parts = side.split()
+    if not parts:
+        return None, None
+    r = _quot_rest_name(parts[0])
+    if r is None:
+        return None, None
+    return r, parts[1:]
+
+
+_BARE_TEST_RE = re.compile(
+    r"\(if \(([A-Za-z_][A-Za-z0-9_']*) (≠|=) 0\) "
+    r"then (.*) else (.*)\)", re.DOTALL)
+
+
+def _is_bare_test_if(ite):
+    """A bare-variable-test `if` (`if (V ≠ 0) then X else Y` with
+    `if`-free branches) stays inline: the `cond` flag is the free
+    variable itself. Any other `if` lifts to a fresh C-var."""
+    m = _BARE_TEST_RE.fullmatch(ite)
+    if m is None:
+        return False
+    return "(if " not in m.group(3) and "(if " not in m.group(4)
+
+
+class Gen:
+    """Shared per-run state: definitions, the recursion frontier, and
+    the cached Prog computations."""
+
+    def __init__(self, defs):
+        self.defs = defs
+        self.succ = _succ_map(defs)
+        self.rec_words = _compute_rec_words(defs, self.succ)
+        self.frontier = _compute_rec_frontier(defs, self.rec_words, self.succ)
+        self.progs = {}
+        self.prog_tokens = {}
+        self.prog_lits = {}
+        self.prog_raw_lits = {}
+        self.prog_lit_params = {}
+        self.prog_self_vars = {}
+        self.failed = set()
+
+    def compute_prog(self, name):
+        """(prog, lits, raw_lits) for a word, cached. Raises
+        ValueError when the program cannot be built."""
+        if name in self.prog_tokens:
+            return (self.prog_tokens[name], self.prog_lits[name],
+                    self.prog_raw_lits[name])
+        if name in self.defs:
+            prog, lits, raw_lits = inline_word(name, self.defs, frontier=self.frontier)
+        elif name in PRIMS:
+            prog, lits, raw_lits = [name], [], []
+        else:
+            raise ValueError(
+                "unknown word -- no definition in this file and not a primitive")
+        self.prog_tokens[name] = prog
+        self.prog_lits[name] = lits
+        self.prog_raw_lits[name] = raw_lits
+        comp = self.comp_prog_lean(name)
+        self.progs[name] = comp
+        self_vars = sorted(set(re.findall(r"self_[A-Za-z0-9_']+", comp)))
+        self_part = "".join(f" ({v} : Int)" for v in self_vars)
+        self.prog_self_vars[name] = self_vars
+        self.prog_lit_params[name] = self_part + (
+            f" ({' '.join(f'lit{i}' for i in range(len(lits)))} : Int)"
+            if lits else "")
+        return prog, lits, raw_lits
+
+    def comp_prog_lean(self, name):
+        """Compositional Prog expression: `++` over callee Prog defs.
+        Each raw definition token becomes one segment; a call to a
+        frontier word stays opaque (`Tok.call self_*`)."""
+        if name in PRIMS:
+            return f"[{PRIMS[name]}]"
+        parts = []
+        next_lit = 0
+        for tok in self.defs[name]:
+            if isinstance(tok, str) and tok.startswith("["):
+                inner = _literal_inner_tokens(tok)
+                _, inner_lits, _ = _inline_tokens(inner, self.defs, (name,), self.frontier)
+                m = len(inner_lits)
+                parts.append(f"[Tok.push lit{next_lit + m}]")
+                next_lit += m + 1
+            elif isinstance(tok, int) or tok in PRIMS:
+                parts.append(f"[{_tok_lean(tok)}]")
+            elif isinstance(tok, str) and tok in self.defs:
+                if tok == name or tok in self.frontier:
+                    parts.append(f"[Tok.call {_self_var(tok)}]")
+                    continue
+                got_w = self.compute_prog(tok)
+                _, wlits, _ = got_w
+                m = len(wlits)
+                wln = lean_name(tok)
+                wself = " ".join(self.prog_self_vars.get(tok, []))
+                if m:
+                    args = " ".join(f"lit{next_lit + k}" for k in range(m))
+                    parts.append(f"{wln}Prog" + (f" {wself}" if wself else "") + f" {args}")
+                else:
+                    parts.append(f"{wln}Prog" + (f" {wself}" if wself else ""))
+                next_lit += m
+            else:
+                raise ValueError(f"unsupported token {tok!r}")
+        if next_lit != len(self.prog_lits[name]):
+            raise ValueError(
+                f"literal count mismatch for {name!r}: "
+                f"{next_lit} walked vs {len(self.prog_lits[name])} inlined")
+        return " ++ ".join(parts)
+
+    def frontier_deps(self, name):
+        """Frontier words reachable from `name` (including itself),
+        sorted by self-var name -- the `self_*` params its Prog
+        needs, each pinned by an `hself` hypothesis."""
+        deps = set()
+        stack = [name]
+        seen = set()
+        while stack:
+            v = stack.pop()
+            if v in seen:
+                continue
+            seen.add(v)
+            if v in self.frontier:
+                deps.add(v)
+            stack.extend(self.succ.get(v, ()))
+        return sorted(deps, key=lambda w: _self_var(w))
+
+
+class Slot:
+    """One quotation slot from an input element, with its generic
+    contract. `kind` is "ptr" / "ptr_val" / "fun" / "list" / "var"."""
+
+    def __init__(self, parsed):
+        self.parsed = parsed
+        self.kind = parsed[0]
+        self.code = None
+        self.body = None
+        self.letter = None
+        self.form = "value"
+        self.pos = None
+        self.in_rest = None
+        self.in_vals = []
+        self.out_rest = None
+        self.out_vals = []
+        self.out_val = None
+        self.x = None
+        self.f = None
+        self.name = None
+        self.list_name = None
+
+
+class Effect:
+    def __init__(self, gen, name, idx, n_effects, in_elems, out_elems,
+                 cond, where_text, else_error, by_proof, by_ind, by_assume,
+                 effect_body, src_line, out_lines, problems, by_shape=None):
+        self.gen = gen
+        self.name = name
+        self.ln = lean_name(name)
+        self.idx = idx
+        self.n_effects = n_effects
+        self.suffix = "" if n_effects == 1 else f"_{idx + 1}"
+        self.in_elems = in_elems
+        self.out_elems = out_elems
+        self.cond = cond
+        self.where_text = where_text
+        self.is_error = (len(out_elems) == 1 and out_elems[0] == "ERROR")
+        self.by_proof = by_proof
+        self.by_induction = by_ind
+        self.by_assume = by_assume
+        self.by_shape = by_shape
+        self.effect_body = effect_body
+        self.src_line = src_line
+        self.out_lines = out_lines
+        self.problems = problems
+        self.slots = []
+        self.where_eqs = []
+        self.ensures_lean = None
+        self.cond_lean = None
+        self.head = "Spec"
+
+    def problem(self, msg):
+        self.problems.append(f"{self.name}: {msg}")
+        self.out_lines.append(
+            f"-- {self.ln}: no theorem emitted (src line {self.src_line}): {msg}")
+        self.out_lines.append("")
+        return False
+
+    # -- prepare -----------------------------------------------------------
+
+    def prepare(self):
+        gen = self.gen
+        try:
+            prog, lits, raw_lits = gen.compute_prog(self.name)
+        except ValueError as ex:
+            return self.problem(str(ex))
+        self.prog, self.lits, self.raw_lits = prog, lits, raw_lits
+        if self.by_shape is not None:
+            # Shape-only axiom: only the Prog is needed. Skip the
+            # head/IO/literal-body computation and the slot processing
+            # (no body processing, no callee hypotheses, no requires).
+            # The Prog must still typecheck (compute_prog already
+            # built it); if it failed, the word is a problem above.
+            return True
+        flat = [t for t in prog if isinstance(t, str)]
+        self.head = ("SpecExact" if any(
+            t in ("clr", "depth", ".", "getc", "rand", "clock", "exit")
+            for t in flat) else "Spec")
+        # (2.1c-B3) Stack-observing words (flat program observes the
+        # stack via `depth`, no proof clause, no cond/where/slots):
+        # they keep comparison outputs inline (no C-lift) and take
+        # the `exact` flag, exactly as `_emit_spec_exact` leaves them
+        # (`empty?` proves with the `(if ...)` in the post). `depth`
+        # is deliberately NOT in the exclusion set; `clr` is (it takes
+        # `exact` by name).
+        self._stackobs = (
+            self.head == "SpecExact" and not self.is_error
+            and self.cond is None and self.where_text is None
+            and not any(sl.kind in ("ptr", "ptr_val", "fun")
+                        for sl in self.slots)
+            and not any(t in ("clr", ".", "getc", "rand", "clock",
+                              "exit", "putc", "putn", "?", "eval", "cons")
+                        for t in flat))
+        # IO inside a defined word is refused (the trace is not computed)
+        # -- but only for words that are actually proved. An assumed
+        # word (@by-axiom / @assume) emits an axiom, so no trace is
+        # ever computed for it; the IO rule would only block the
+        # shape the callers need.
+        io_used = [t for t in prog if isinstance(t, str) and t in IO_PRIMS]
+        if io_used and self.name not in IO_PRIMS and self.by_assume is None:
+            return self.problem(
+                f"IO word {io_used[0]!r} cannot be used inside a defined "
+                f"word yet (only a bare @effect on the IO primitive itself)")
+        # Literal lookup bodies.
+        self.spec_lit_bodies = []
+        for k, raw in enumerate(raw_lits):
+            try:
+                body, _ = _lit_body_lean(raw, lits[k], gen.defs, gen.frontier,
+                                         gen.compute_prog,
+                                         outer_raw_lits=raw_lits, gen=gen)
+            except ValueError as ex:
+                return self.problem(str(ex))
+            self.spec_lit_bodies.append(body)
+        # Quotation slots in the inputs, in order. Naming: a functional
+        # slot is Q/body; other slots are QB/B_body, QC/C_body, ... by
+        # index. The names are collision-free against effect variables.
+        # Quotation primitives (eval/cons/?) skip this: `_emit_quot`
+        # parses the effect itself, and cons's `[B]` is a quot value,
+        # not a slot needing a contract.
+        used = set(_effect_vars(self.in_elems + self.out_elems))
+        top_vars = {
+            e for e in self.in_elems + self.out_elems
+            if _parse_quot_slot(e) is None and _quot_rest_name(e) is None
+            and e not in ("...", "∅", "ERROR")
+            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", e)
+        }
+        top_vars.update(
+            r for r in (_quot_rest_name(e) for e in self.in_elems + self.out_elems)
+            if r is not None
+        )
+        slot_i = 0
+        for i, e in enumerate(self.in_elems):
+            if self.name in ("eval", "cons", "?"):
+                break
+            s = _parse_quot_slot(e)
+            if s is None:
+                continue
+            if s[0] == "bad":
+                return self.problem(f"unrecognised quotation element {e!r}")
+            if s[0] == "cons_out":
+                return self.problem(
+                    f"a cons output {e!r} cannot appear in the inputs")
+            slot = Slot(s)
+            slot.pos = i
+            if s[0] == "fun":
+                slot.code, slot.body = "Q", "body"
+                slot.x, slot.f = s[1], s[2]
+            elif s[0] == "var":
+                slot.name = s[1]
+                return self.problem(
+                    f"quotation variable [{slot.name}] carries no effect; "
+                    f"the slot needs a declared `[..r -- ..s]` contract")
+            else:
+                if slot_i >= len(_SLOT_LETTERS):
+                    return self.problem("too many quotation slots")
+                letter = _SLOT_LETTERS[slot_i]
+                slot.letter = letter
+                slot.code, slot.body = f"Q{letter}", f"{letter}_body"
+                slot_i += 1
+                for v in (slot.code, slot.body):
+                    if v in used:
+                        return self.problem(
+                            f"slot variable {v!r} collides with an effect variable")
+                    used.add(v)
+                if s[0] == "list":
+                    slot.list_name = s[1]
+                    slot.form = "list"
+                    if slot.list_name in top_vars:
+                        return self.problem(
+                            f"list variable {slot.list_name!r} collides with an effect variable")
+                    top_vars.add(slot.list_name)
+                    used.add(slot.list_name)
+                elif s[0] == "ptr":
+                    slot.in_rest, slot.in_vals = _parse_slot_side(s[1])
+                    slot.out_rest, slot.out_vals = _parse_slot_side(s[2])
+                    for v in slot.out_vals:
+                        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", v):
+                            raise ValueError(
+                                f"{self.name}: quotation output {v!r} in "
+                                f"{e!r} is not a plain identifier")
+                    if slot.in_rest is None:
+                        return self.problem(
+                            f"the quotation slot {e!r} must start its input "
+                            f"side with a named rest")
+                    if slot.out_rest is None:
+                        return self.problem(
+                            f"the quotation slot {e!r} must have a bare rest "
+                            f"`..x` or `..x <values>` as its output side")
+                else:  # ptr_val
+                    slot.in_rest, slot.in_vals = _parse_slot_side(s[1])
+                    slot.out_val = s[2]
+                    if slot.in_rest is None:
+                        return self.problem(
+                            f"the quotation slot {e!r} must start its input "
+                            f"side with a named rest")
+            self.slots.append(slot)
+        fun_slots = [sl for sl in self.slots if sl.kind == "fun"]
+        if len(fun_slots) > 1:
+            return self.problem("an effect takes at most one functional slot yet")
+        # Slot output forms. A bare-rest slot output `..S` is a VALUE
+        # (S1) exactly when the output elements are the slot output
+        # rests, one per slot, in order, with at least two slots
+        # (the compose shape: bi/bi2). Otherwise it is a STACK: the
+        # rest is the statement's output rest and the body produces a
+        # whole stack (slip/dip/sip/run/branch). Rest+values and
+        # single-value outputs are always values.
+        ptr_slots = [sl for sl in self.slots if sl.kind == "ptr"]
+        out_rest_names = [e[2:] for e in self.out_elems
+                          if _quot_rest_name(e) is not None]
+        value_form = (len(ptr_slots) >= 2
+                      and out_rest_names == [sl.out_rest for sl in ptr_slots]
+                      and len(self.out_elems) == len(ptr_slots))
+        for sl in self.slots:
+            if sl.kind == "list":
+                sl.form = "list"
+            elif sl.kind == "ptr" and not sl.out_vals:
+                sl.form = "value" if value_form else "stack"
+            else:
+                sl.form = "value"
+        self.value_form = value_form
+        self.scalar_in_vars = {
+            e for e in self.in_elems
+            if _parse_quot_slot(e) is None and _quot_rest_name(e) is None
+            and e not in ("...", "∅")
+        }
+        # `where` / `ensures`: equational clauses only. Grammar gate
+        # (W3): an ensures LHS must not be an input variable.
+        # `rand`/`getc` keep their `where` range as an `ensures`
+        # condition (an inequality, not equations): it rides the
+        # macro statement verbatim, translated.
+        if self.where_text is not None and self.name in ("rand", "getc"):
+            try:
+                self.ensures_lean = translate_expr(self.where_text)
+            except ExprError as ex:
+                return self.problem(str(ex))
+            self.where_eqs = []
+        elif self.where_text is not None:
+            try:
+                self.where_eqs = parse_where_clauses(self.where_text)
+            except ValueError as ex:
+                return self.problem(str(ex))
+            in_vars = set()
+            for e in self.in_elems:
+                if _parse_quot_slot(e) is None and _quot_rest_name(e) is None:
+                    in_vars.add(e)
+            for lhs, _rhs in self.where_eqs:
+                if lhs in in_vars:
+                    return self.problem(
+                        f"where cannot constrain {lhs!r}, which is an input")
+        # `when` / `requires` condition.
+        if self.cond is not None:
+            try:
+                self.cond_lean = translate_expr(self.cond)
+            except ExprError as ex:
+                return self.problem(str(ex))
+        # Recursive frontier deps (self code vars + hself hyps).
+        self.deps = gen.frontier_deps(self.name)
+        return True
+
+    # -- statement building ------------------------------------------------
+
+    def _slot_out_value(self, slot):
+        """The slot's output value name(s) at the statement level, for
+        a value-form slot. A bare-rest output `..S` is a single value,
+        named by uppercasing the rest + "1" (S1, T1 -- the macro's
+        termElems splits juxtaposed elements only for uppercase-led
+        chains). A rest+values output `..R C` names its values
+        directly. A single-value output names it directly (a single
+        letter uppercases + "1": B -> B1)."""
+        if slot.kind == "ptr":
+            if slot.out_vals:
+                return list(slot.out_vals)
+            return [slot.out_rest.upper() + "1"]
+        if slot.kind == "ptr_val":
+            v = slot.out_val
+            if re.fullmatch(r"[A-Za-z]", v):
+                return [v.upper() + "1"]
+            return [v]
+        return []
+
+    def _value_rename_map(self):
+        """Slot output names as written in the effect -> their
+        statement-level value names. Applied (whole-word) when
+        translating `where` right-hand sides and output elements, so
+        a where-eq over a slot output (or_else's `B`, `C`) names the
+        renamed values (B1, C1)."""
+        ren = {}
+        for sl in self.slots:
+            if sl.kind == "ptr" and not sl.out_vals:
+                ren[sl.out_rest] = sl.out_rest.upper() + "1"
+                ren[sl.out_rest.lower()] = sl.out_rest.upper() + "1"
+            elif sl.kind == "ptr_val":
+                v = sl.out_val
+                if re.fullmatch(r"[A-Za-z]", v):
+                    ren[v] = v.upper() + "1"
+                    ren[v.lower()] = v.upper() + "1"
+        return ren
+
+    def _rest_names_in_scope(self):
+        """Named rests available on input (`..R`, `..E`) plus `[..A]` list slots."""
+        names = set()
+        for e in self.in_elems:
+            r = _quot_rest_name(e)
+            if r is not None:
+                names.add(r)
+        for sl in self.slots:
+            if sl.kind == "list" and sl.list_name:
+                names.add(sl.list_name)
+        return names
+
+    def _find_slot(self, q_text):
+        """Find the input quotation slot matching `q_text` (handling shorthand
+        `[A B -- C]` against expanded `[..R A B -- ..R C]`)."""
+        s = _parse_quot_slot(q_text)
+        if s is None:
+            return None
+        if s[0] == "ptr":
+            in_r, in_vs = _parse_slot_side(s[1])
+            out_r, out_vs = _parse_slot_side(s[2])
+            for sl in self.slots:
+                if (sl.kind == "ptr"
+                        and sl.in_rest == in_r
+                        and sl.in_vals == in_vs
+                        and sl.out_rest == out_r
+                        and sl.out_vals == out_vs):
+                    return sl
+        elif s[0] == "ptr_val":
+            in_r, in_vs = _parse_slot_side(s[1])
+            for sl in self.slots:
+                if (sl.kind == "ptr_val"
+                        and sl.in_rest == in_r
+                        and sl.in_vals == in_vs
+                        and sl.out_val == s[2]):
+                    return sl
+        elif s[0] == "ptr_short":
+            in_vs = s[1].split()
+            out_v = s[2]
+            for sl in self.slots:
+                if (sl.kind == "ptr"
+                        and sl.in_rest == sl.out_rest
+                        and sl.in_vals == in_vs
+                        and sl.out_vals == [out_v]):
+                    return sl
+                if (sl.kind == "ptr_val"
+                        and sl.in_vals == in_vs
+                        and sl.out_val == out_v):
+                    return sl
+        return None
+
+    def _resolve_fold_quot(self, q_text):
+        """Resolve a fold operator quotation `[A B -- C]` to its input slot's
+        body variable and mark the slot as a fold operator."""
+        sl = self._find_slot(q_text)
+        if sl is None:
+            return None
+        sl.is_fold_op = True
+        return sl.body
+
+    def _generic_body_hyp(self, slot):
+        """The generic body contract for a value-form quot slot:
+        `forall` over the frame R0 and queue qq0, the slot's declared
+        inputs on top of the frame, the slot's outputs on top of the
+        frame. No dispatch stack is computed -- the unifier derives it.
+        When the slot's input vars are local pattern variables (e.g.,
+        `[A B -- C]` in a fold), bind them locally (`∀` inputs, `∃` output)
+        instead of referencing outer stack variables."""
+        in_vals = [f"({translate_expr(v)})" for v in reversed(slot.in_vals)]
+        in_stack = " :: ".join(in_vals + ["R0"]) if in_vals else "R0"
+        out_val_names = self._slot_out_value(slot)
+        out_vals = [f"({v})" for v in reversed(out_val_names)]
+        out_stack = " :: ".join(out_vals + ["R0"]) if out_vals else "R0"
+        local_vars = [v for v in slot.in_vals
+                      if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", v)
+                      and (getattr(slot, "is_fold_op", False)
+                           or v not in getattr(self, "scalar_in_vars", set()))]
+        if local_vars:
+            local_in = f"({' '.join(local_vars)} : Int) "
+            # Only genuinely fresh outputs are existentially bound:
+            # an output that coincides with a quotation input (bound
+            # by the ∀ above) or a captured outer variable is
+            # referenced directly in out_stack, not shadowed by a
+            # fresh ∃.
+            fresh_outs = [v for v in out_val_names
+                          if v not in local_vars
+                          and v not in getattr(self, "scalar_in_vars", set())]
+            out_ex = (f"∃ ({' '.join(fresh_outs)} : Int), "
+                      if fresh_outs else "")
+        else:
+            local_in = ""
+            out_ex = ""
+        return (f"(hbody{slot.letter} : ∀ {local_in}(R0 qq0 : Stack), {out_ex}Spec {slot.body} "
+                f"(fun st qu _ _ acts d => st = {in_stack} ∧ qu = qq0 ∧ "
+                f"acts = [] ∧ d = defs) "
+                f"(fun s' q' acts' d' => s' = {out_stack} ∧ q' = qq0 ∧ "
+                f"acts' = [] ∧ d' = defs))")
+
+    def _generic_list_hyp(self, slot):
+        """The generic body contract for a `[..A]` list-quotation slot:
+        evaluating the quotation pushes `A : Stack` onto the frame."""
+        return (f"(hbody{slot.letter} : ∀ (R0 qq0 : Stack), Spec {slot.body} "
+                f"(fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ "
+                f"acts = [] ∧ d = defs) "
+                f"(fun s' q' acts' d' => s' = {slot.list_name} ++ R0 ∧ q' = qq0 ∧ "
+                f"acts' = [] ∧ d' = defs))")
+
+    def _slot_with_items(self, active_stack_slot, stack_rests):
+        """Return (slot_binders, slot_hyps) for ptr/ptr_val/list slots."""
+        binders = []
+        hyps = []
+        list_names = [sl.list_name for sl in self.slots if sl.kind == "list"]
+        if list_names:
+            binders.append(f"({' '.join(list_names)} : Stack)")
+        body_binders = [sl.body for sl in self.slots
+                        if sl.kind in ("ptr", "ptr_val", "list")]
+        if body_binders:
+            binders.append(f"({' '.join(body_binders)} : List Tok)")
+        if stack_rests:
+            binders.append(f"({' '.join(stack_rests)} : Stack)")
+        for sl in self.slots:
+            if sl.kind in ("ptr", "ptr_val", "list"):
+                hyps.append(
+                    f"(hlookup{sl.code} : lookup defs {sl.code} = some {sl.body})")
+        for sl in self.slots:
+            if sl.kind not in ("ptr", "ptr_val", "list"):
+                continue
+            if sl.kind == "list":
+                hyps.append(self._generic_list_hyp(sl))
+            elif sl.form == "stack":
+                if sl is active_stack_slot:
+                    hyps.append(self._generic_stack_hyp(sl))
+            else:
+                hyps.append(self._generic_body_hyp(sl))
+        return binders, hyps
+
+    def _generic_stack_hyp(self, slot):
+        """The generic body contract for a stack-form quot slot (its
+        output rest is the statement's output rest): `forall` over
+        the frame R0, the output stack S0, and the queue qq0. The
+        body produces a whole stack, not values on the frame."""
+        in_vals = [f"({translate_expr(v)})" for v in reversed(slot.in_vals)]
+        in_stack = " :: ".join(in_vals + ["R0"]) if in_vals else "R0"
+        return (f"(hbody : ∀ (R0 S0 qq0 : Stack), Spec {slot.body} "
+                f"(fun st qu _ _ acts d => st = {in_stack} ∧ qu = qq0 ∧ "
+                f"acts = [] ∧ d = defs) "
+                f"(fun s' q' acts' d' => s' = S0 ∧ q' = qq0 ∧ "
+                f"acts' = [] ∧ d' = defs))")
+
+    def _fun_slot_items(self):
+        """Per-fun-slot `(binder, hbody, hlookup)` strings: the body
+        contract is already generic (forall over X, frame, queue)."""
+        items = []
+        for slot in self.slots:
+            if slot.kind != "fun":
+                continue
+            items.append((
+                f"({slot.f} : Int → Int) ({slot.body} : List Tok)",
+                f"(hbody{slot.code} : ∀ (X : Int) (R qr : Stack), {self.head} {slot.body} "
+                f"(fun st q0 _ _ acts d => st = X :: R ∧ q0 = qr ∧ "
+                f"acts = [] ∧ d = defs) "
+                f"(fun s' q' acts' d' => s' = ({slot.f} X) :: X :: R ∧ q' = qr ∧ "
+                f"acts' = [] ∧ d' = defs))",
+                f"(hlookup{slot.code} : lookup defs {slot.code} = some {slot.body})"))
+        return items
+
+    def _rec_prog_parts(self):
+        """Recursive Prog assembly: self code binders, lit code
+        binders, `hself`/`hlookup` hypotheses, and the Prog
+        application. Returns (binder_items, hself_hyps, hlit_hyps,
+        prog_app), or None after recording a problem."""
+        gen = self.gen
+        binder_items = [f"({v} : Int)" for v in
+                        [f"self_{lean_name(r)}" for r in self.deps]]
+        prog_app = self._prog_app()
+        hself_hyps = []
+        hlit_hyps = []
+        for k, b in enumerate(self._rec_lit_bodies()):
+            hlit_hyps.append(f"(hlookupLit{k} : lookup defs lit{k} = some {b})")
+        n_lits = len(self._rec_lit_bodies())
+        if n_lits:
+            binder_items.append(
+                f"({' '.join(f'lit{k}' for k in range(n_lits))} : Int)")
+        for r in self.deps:
+            rln = lean_name(r)
+            try:
+                got_r = gen.compute_prog(r)
+            except ValueError as ex:
+                return self.problem(str(ex))
+            _r_prog, r_lits, r_raw_lits = got_r
+            r_self_args = "".join(f" {s}" for s in gen.prog_self_vars.get(r, []))
+            if r == self.name:
+                lit_args = "".join(f" lit{k}" for k in range(n_lits))
+                hself_hyps.append(
+                    f"(hself_{rln} : lookup defs {_self_var(r)} = some ({rln}Prog{r_self_args}{lit_args}))")
+                continue
+            r_prefix = f"{rln}_lit"
+            r_bodies = []
+            for k, raw in enumerate(r_raw_lits):
+                body_prog = r_lits[k]
+                if (len(raw) == 1 and isinstance(raw[0], str)
+                        and raw[0] in gen.defs and raw[0] not in PRIMS):
+                    w = raw[0]
+                    if _is_rec_single_word(raw, body_prog, gen.defs, gen.frontier):
+                        r_bodies.append(
+                            "[" + ", ".join(_tok_lean(t) for t in body_prog) + "]")
+                        try:
+                            gen.compute_prog(w)
+                        except ValueError as ex:
+                            return self.problem(str(ex))
+                        continue
+                    try:
+                        r_bodies.append(_word_prog_app(w, gen, r_raw_lits))
+                    except ValueError as ex:
+                        return self.problem(str(ex))
+                    try:
+                        gen.compute_prog(w)
+                    except ValueError as ex:
+                        return self.problem(str(ex))
+                    continue
+                elif len(raw) == 1 and isinstance(raw[0], str) and raw[0] in PRIMS:
+                    r_bodies.append(f"[{PRIMS[raw[0]]}]")
+                else:
+                    r_bodies.append(
+                        "[" + ", ".join(_tok_lean_renamed(t, r_prefix)
+                                        for t in body_prog) + "]")
+            r_args = "".join(f" {r_prefix}{k}" for k in range(len(r_bodies)))
+            hself_hyps.append(
+                f"(hself_{rln} : lookup defs {_self_var(r)} = some ({rln}Prog{r_self_args}{r_args}))")
+            for k, b in enumerate(r_bodies):
+                hlit_hyps.append(
+                    f"(hlookup{rln}Lit{k} : lookup defs {r_prefix}{k} = some {b})")
+            if r_bodies:
+                binder_items.append(
+                    f"({' '.join(f'{r_prefix}{k}' for k in range(len(r_bodies)))} : Int)")
+        return (binder_items, hself_hyps, hlit_hyps, prog_app)
+
+    def _rec_lit_bodies(self):
+        """The word's own literal bodies, as rendered for the rec
+        path (same bodies as the plain path)."""
+        return self.spec_lit_bodies
+
+    def _prog_app(self):
+        lits = self.gen.prog_lits.get(self.name, [])
+        self_args = "".join(f" {v}" for v in self.gen.prog_self_vars.get(self.name, []))
+        lit_args = "".join(f" lit{i}" for i in range(len(lits)))
+        return f"{self.ln}Prog{self_args}{lit_args}"
+
+    def _needs_peel_guide(self, out_vals_btt):
+        """A where-eq substituted a compound (non-if) term into the
+        output (closer): the macro's bare `fbm_verify` thrashes, so
+        the word's own Prog rides as the dep list. If-exprs are
+        C-lifted (or stay inline for bare tests), so they never
+        trigger this. Never for a recursive word: unfolding a self
+        Prog loops in whnf."""
+        if not self.where_eqs:
+            return False
+        if self.deps:
+            return False
+        return any(_is_compound_out_elem(e) and not e.startswith("(if ")
+                   for e in out_vals_btt)
+
+    def _spec_lit_hyps(self):
+        return [f"(hlookupLit{k} : lookup defs lit{k} = some {b})"
+                for k, b in enumerate(self.spec_lit_bodies)]
+
+    # -- emission ----------------------------------------------------------
+
+    def emit(self):
+        """Write the doc comment and the `fbm_effect` declaration.
+        Returns True when a declaration was emitted."""
+        if self.by_shape is not None:
+            return self._emit_shape()
+        if self.name in ("eval", "cons", "?"):
+            return self._emit_quot()
+        return self._emit_general()
+
+    def _emit_shape(self):
+        """Bare `fbm_effect` for a @by-shape word: a shape-only axiom.
+        Emits the Prog (with a minimal `with` clause binding only the
+        Prog's own args) and the stack shape, with every quotation
+        rendered as an opaque variable (so the macro sees no slots and
+        takes the straight-line path). No requires, no ensures, and no
+        callee/`hself` hypotheses -- the statement is just the shape."""
+        name = self.name
+        prog = self._prog_app()
+        suffix = self.suffix
+        # Minimal `with` clause: only the Prog's own args (self/lit
+        # vars), already rendered as `(name : Int)` binders.
+        with_items = self.gen.prog_lit_params.get(name, "").strip()
+        # Render the shape: rests as `.. R`, quotations as opaque
+        # variables (the same quotation text reuses the same variable,
+        # preserving a pass-through), anything else via translate_expr.
+        used = set(_effect_vars(self.in_elems + self.out_elems))
+        opaque = {}
+        counter = [0]
+
+        def render(e):
+            if e.startswith(".."):
+                return f".. {e[2:]}"
+            if e.startswith("[") and e.endswith("]"):
+                if e not in opaque:
+                    while True:
+                        v = f"Qshape{counter[0]}"
+                        counter[0] += 1
+                        if v not in used:
+                            break
+                    opaque[e] = v
+                    used.add(v)
+                return opaque[e]
+            if e in ("...", "∅"):
+                return e
+            return translate_expr(e)
+
+        try:
+            ins = " ".join(render(e) for e in self.in_elems)
+            outs = " ".join(render(e) for e in self.out_elems)
+        except (ExprError, ValueError) as ex:
+            return self.problem(str(ex))
+        just = self.by_shape.replace("\\", "\\\\").replace('"', '\\"')
+        parts = [f"fbm_effect {self.ln}_effect{suffix}", prog]
+        if with_items:
+            parts.append("with " + with_items)
+        parts.append(f'@by-shape "{just}"')
+        self.out_lines.append(f"-- ASSUMED: {self.by_shape}")
+        self.out_lines.append(f"/- {name}: @effect {self.effect_body} -/")
+        self.out_lines.append(" ".join(parts)
+                               + " : " + ins
+                               + " == " + outs)
+        return True
+
+    def _emit_quot(self):
+        """`fbm_effect` for a quotation primitive: `eval`, `cons`, `?`.
+        The statement fields come straight from the parsed effect."""
+        name = self.name
+        # Input rest: the first input element.
+        in_rest = _quot_rest_name(self.in_elems[0]) if self.in_elems else None
+        if in_rest is None:
+            return self.problem(f"{name!r} needs a named input rest")
+        prog = self._prog_app()
+        suffix = self.suffix
+        # The proof clause rides before the colon (macro grammar order),
+        # exactly as in `_emit_general`.
+        just = self.by_assume if self.by_assume is not None else self.by_shape
+        clause = ""
+        if just is not None:
+            self.out_lines.append(f"-- ASSUMED: {just}")
+            esc = just.replace("\\", "\\\\").replace('"', '\\"')
+            clause = f' @by-axiom "{esc}"'
+        if name == "eval":
+            if len(self.in_elems) != 2 or len(self.out_elems) != 1:
+                return self.problem("eval needs `..R [..R -- ..S] == ..S`")
+            slot = _parse_quot_slot(self.in_elems[1])
+            if slot is None or slot[0] != "ptr":
+                return self.problem("eval needs a `[..R -- ..S]` slot")
+            _in_rest, _in_vals = _parse_slot_side(slot[1])
+            out_rest, _out_vals = _parse_slot_side(slot[2])
+            if out_rest is None:
+                return self.problem("eval needs a bare-rest slot output")
+            stmt = (f"fbm_effect {self.ln}_effect{suffix} {prog}{clause} : "
+                    f".. {in_rest} [.. {in_rest} => .. {out_rest}] == .. {out_rest}")
+        elif name == "cons":
+            if len(self.in_elems) != 3 or len(self.out_elems) != 2:
+                return self.problem("cons needs `..R A [B] == ..R [A B]`")
+            a = self.in_elems[1]
+            slot = _parse_quot_slot(self.in_elems[2])
+            if slot is None or slot[0] != "var":
+                return self.problem("cons needs a `[B]` quotation variable")
+            b = slot[1]
+            stmt = (f"fbm_effect {self.ln}_effect{suffix} {prog}{clause} : "
+                    f".. {in_rest} {a} [{b}] == .. {in_rest} [{a} {b}]")
+        else:  # "?"
+            if len(self.in_elems) != 3 or len(self.out_elems) != 1:
+                return self.problem("? needs `..R F [..R -- ..S] == ..S`")
+            flag = self.in_elems[1]
+            slot = _parse_quot_slot(self.in_elems[2])
+            if slot is None or slot[0] != "ptr":
+                return self.problem("? needs a `[..R -- ..S]` slot")
+            _in_rest, _in_vals = _parse_slot_side(slot[1])
+            out_rest, _out_vals = _parse_slot_side(slot[2])
+            if out_rest is None:
+                return self.problem("? needs a bare-rest slot output")
+            if self.cond_lean is None:
+                return self.problem("? needs a `requires` condition on the flag")
+            # The output rest is the STATEMENT's output rest (mirror
+            # the old generator's `_prepare_quot_cond`): in the discard case
+            # the quotation never runs, so the stack is the input
+            # rest -- the slot's output rest is not the statement
+            # output. (The old code used the slot rest for both
+            # cases, emitting `.. S` for the `== ..R` discard arm,
+            # which Lean rightly refuses with `GOAL: R = S`.)
+            stmt_out = (_quot_rest_name(self.out_elems[0])
+                        if self.out_elems else None)
+            if "≠" in self.cond_lean:
+                if stmt_out is None:
+                    stmt_out = out_rest
+                if stmt_out != out_rest:
+                    return self.problem(
+                        "? run case needs the statement output to be "
+                        "the slot output rest")
+            else:
+                if "= 0" not in self.cond_lean:
+                    return self.problem(
+                        "? needs `requires F != 0` (run) or "
+                        "`requires F == 0` (discard)")
+                if stmt_out is None:
+                    stmt_out = in_rest
+            stmt = (f"fbm_effect {self.ln}_effect{suffix} {prog} "
+                    f"requires {self.cond_lean}{clause} : "
+                    f".. {in_rest} {flag} [.. {in_rest} => .. {stmt_out}] "
+                    f"== .. {stmt_out}")
+        # An imported quotation primitive is trusted (proved in its own
+        # file's run), so it emits the same statement as an axiom. The
+        # local path still emits a bare theorem (proved below).
+        self.out_lines.append(f"/- {self.name}: @effect {self.effect_body} -/")
+        self.out_lines.append(stmt)
+        return True
+
+    def _emit_general(self):
+        gen = self.gen
+        # --- input stack: `.. R` (and optional second rest `.. E`) + elements, slots -> code vars. ---
+        in_rest = None
+        in_rest2 = None
+        if self.in_elems:
+            in_rest = _quot_rest_name(self.in_elems[0])
+        if in_rest is not None and len(self.in_elems) > 1:
+            r2 = _quot_rest_name(self.in_elems[1])
+            if r2 is not None:
+                if r2 == in_rest:
+                    return self.problem(f"duplicate input rest ..{r2}")
+                in_rest2 = r2
+        ins = []
+        if in_rest is not None:
+            ins.append(f".. {in_rest}")
+        if in_rest2 is not None:
+            ins.append(f".. {in_rest2}")
+        slot_by_pos = {}
+        for i, e in enumerate(self.in_elems):
+            if _parse_quot_slot(e) is not None:
+                slot_by_pos[i] = e
+        for i, e in enumerate(self.in_elems):
+            if i == 0 and in_rest is not None:
+                continue
+            if i == 1 and in_rest2 is not None:
+                continue
+            s = _parse_quot_slot(e)
+            if s is not None:
+                slot = next(sl for sl in self.slots if sl.pos == i)
+                ins.append(slot.code)
+                continue
+            if e in ("...", "∅"):
+                # Stack markers, not expressions: the anonymous rest
+                # (`...`) and the empty stack (`∅`) ride as-is.
+                ins.append(e)
+                continue
+            try:
+                ins.append(translate_expr(e))
+            except ExprError as ex:
+                return self.problem(str(ex))
+        # --- output stack: where-substitution + C-lift, in head-top
+        # order (top first) so C-vars number C0, C1, ... from the top. ---
+        # The output rest: in value form it is the input rest (the
+        # slot rests ride as values); in stack form it is the first
+        # output element's rest (the active slot's output rest).
+        ren = self._value_rename_map()
+
+        def _rename(s):
+            # Rename scalar references only outside `[...]` spans: a
+            # fold quotation's pattern variables (e.g. `[A B -- C]`
+            # in `foldr([A B -- C], ..E, Z)`) must keep their names,
+            # or the slot lookup in translate_expr fails to match the
+            # stored slot. Renaming outside brackets (or_else's B/C
+            # -> B1/C1) is unaffected.
+            def _plain(seg):
+                for k, v in ren.items():
+                    seg = re.sub(rf"\b{re.escape(k)}\b", v, seg)
+                return seg
+            out = []
+            depth = 0
+            seg_start = 0
+            for idx, ch in enumerate(s):
+                if ch == "[":
+                    if depth == 0:
+                        out.append(_plain(s[seg_start:idx]))
+                        seg_start = idx
+                    depth += 1
+                elif ch == "]" and depth > 0:
+                    depth -= 1
+                    if depth == 0:
+                        out.append(s[seg_start:idx + 1])
+                        seg_start = idx + 1
+            if depth == 0:
+                out.append(_plain(s[seg_start:]))
+            else:
+                # Unbalanced `[`: leave the remainder unrenamed
+                # rather than rewriting inside a bracket.
+                out.append(s[seg_start:])
+            return "".join(out)
+
+        rest_names = self._rest_names_in_scope()
+        wit = {}
+        for lhs, rhs in self.where_eqs:
+            try:
+                wit[lhs] = translate_expr(
+                    _rename(rhs),
+                    slot_lookup=self._resolve_fold_quot,
+                    rest_names=rest_names)
+            except ExprError as ex:
+                return self.problem(str(ex))
+        out_rest = None
+        if self.out_elems and not self.is_error:
+            first_rest = _quot_rest_name(self.out_elems[0])
+            if self.value_form:
+                out_rest = in_rest
+            elif first_rest is not None:
+                out_rest = first_rest
+            else:
+                # A non-leading rest (pushtop's `A ..R`): the rest
+                # element anywhere in the outputs.
+                for e in self.out_elems:
+                    r = _quot_rest_name(e)
+                    if r is not None:
+                        out_rest = r
+                        break
+        stack_rests = [sl.out_rest for sl in self.slots if sl.form == "stack"]
+        active_stack_slot = None
+        if out_rest is not None:
+            for sl in self.slots:
+                if sl.form == "stack" and sl.out_rest == out_rest:
+                    active_stack_slot = sl
+                    break
+        # Translate output values (bottom-to-top), then C-lift ifs.
+        out_vals_btt = []
+        for e in self.out_elems:
+            if self.is_error:
+                continue
+            r = _quot_rest_name(e)
+            if r is not None:
+                if r == out_rest:
+                    continue
+                # A slot output rest riding as a value (value form).
+                for sl in self.slots:
+                    if sl.form == "value" and sl.out_rest == r:
+                        out_vals_btt.extend(self._slot_out_value(sl))
+                        break
+                else:
+                    return self.problem(
+                        f"output rest `..{r}` is neither the output rest "
+                        f"nor a slot output value")
+                continue
+            s = _parse_quot_slot(e)
+            if s is not None:
+                if s[0] == "fun":
+                    slot = next(sl for sl in self.slots if sl.kind == "fun")
+                    out_vals_btt.append(slot.code)
+                    continue
+                if s[0] in ("ptr", "ptr_val"):
+                    # A quotation slot passed through to the output
+                    # (run's `..S [..R -- ..S]`): the quot value rides.
+                    # Match by the slot's own in/out shape.
+                    in_toks = s[1].split()
+                    out_toks = s[2].split()
+                    in_rest = _quot_rest_name(in_toks[0])
+                    in_vals = in_toks[1:]
+                    if s[0] == "ptr":
+                        out_rest = _quot_rest_name(out_toks[0])
+                        out_vals = out_toks[1:]
+                        slot = next(sl for sl in self.slots
+                                    if sl.kind == "ptr"
+                                    and sl.in_rest == in_rest
+                                    and sl.in_vals == in_vals
+                                    and sl.out_rest == out_rest
+                                    and sl.out_vals == out_vals)
+                    else:
+                        slot = next(sl for sl in self.slots
+                                    if sl.kind == "ptr_val"
+                                    and sl.in_rest == in_rest
+                                    and sl.in_vals == in_vals
+                                    and sl.out_val == s[2])
+                    out_vals_btt.append(slot.code)
+                    continue
+                if s[0] == "cons_out":
+                    out_vals_btt.append(f"[{s[1]} {s[2]}]")
+                    continue
+                return self.problem(
+                    f"quotation element {e!r} cannot appear in the outputs")
+            if e in ("...", "∅"):
+                # Stack markers, not expressions: the anonymous rest
+                # (`...`) and the empty stack (`∅`) ride as-is.
+                out_vals_btt.append(e)
+                continue
+            if e in wit:
+                out_vals_btt.append(wit[e])
+            else:
+                try:
+                    out_vals_btt.append(translate_expr(
+                        _rename(e), coerce_cmp=True,
+                        slot_lookup=self._resolve_fold_quot,
+                        rest_names=rest_names))
+                except ExprError as ex:
+                    return self.problem(str(ex))
+        # C-lift: an `(if ...)` output that is not a bare-variable test
+        # becomes a fresh C-var + equality hyp. Walk head-top (top first).
+        # Stack-observing words keep the `(if ...)` inline (2.1c-B3).
+        c_binders = []
+        c_hyps = []
+        taken = " ".join(self.in_elems + self.out_elems
+                         + ([self.cond] if self.cond else [])
+                         + ([self.where_text] if self.where_text else []))
+
+        def fresh_c():
+            k = 0
+            while re.search(rf"\bC{k}\b", taken):
+                k += 1
+            return k
+
+        lifted = {}  # index in out_vals_btt -> C-var
+        for idx in range(len(out_vals_btt) - 1, -1, -1):
+            o = out_vals_btt[idx]
+            if "(if " not in o:
+                continue
+            if self._stackobs:
+                continue
+            start = o.find("(if ")
+            depth = 0
+            end = None
+            for i in range(start, len(o)):
+                if o[i] == "(":
+                    depth += 1
+                elif o[i] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        end = i + 1
+                        break
+            if end is None:
+                return self.problem(f"unbalanced parens in output {o!r}")
+            ite = o[start:end]
+            if _is_bare_test_if(ite):
+                continue
+            k = fresh_c()
+            var, hyp = f"C{k}", f"hC{k}"
+            taken += f" {var} {hyp}"
+            out_vals_btt[idx] = o[:start] + var + o[end:]
+            c_binders.append(f"({var} : Int)")
+            c_hyps.append(f"({hyp} : {var} = {ite})")
+        # The output stack: a `++`-chain when it has a list splice or
+        # a non-leading rest, else `.. R` + space-joined elements.
+        has_splice = any(_is_list_splice_elem(e) for e in out_vals_btt)
+        rest_at = None
+        if out_rest is not None:
+            for j, e in enumerate(self.out_elems):
+                if _quot_rest_name(e) is not None:
+                    rest_at = j
+                    break
+        # A compound output element (an application, a parenthesised
+        # expression, an if) glues onto its neighbours in the plain
+        # `.. R a b` form -- the macro's termElems cannot split the
+        # application -- so the whole output rides the `++` chain
+        # instead (probed: `[(N - 1)] ++ [N] ++ rest` parses, the
+        # plain form does not).
+        needs_plusplus = (len(out_vals_btt) >= 2
+                          and any(_is_compound_out_elem(e)
+                                  for e in out_vals_btt))
+        needs_new = (has_splice or (rest_at is not None and rest_at != 0)
+                     or needs_plusplus)
+        if self.is_error:
+            outs = ["ERROR"]
+        elif needs_new:
+            # out_vals_btt is already bottom-to-top, rest excluded,
+            # fun-slot codes and cons-out brackets included. Insert
+            # the rest token at its position (counting the non-rest
+            # elements before it).
+            full = list(out_vals_btt)
+            rest_name = out_rest
+            if out_rest is not None:
+                n_before = 0
+                for e in self.out_elems:
+                    if _quot_rest_name(e) is not None:
+                        break
+                    n_before += 1
+                full.insert(n_before, f"..{out_rest}")
+            elif self.in_elems:
+                # No named output rest: the output rides on the
+                # anonymous rest (the macro auto-binds it when the
+                # input is non-empty) -- splices and the `++` form
+                # alike. With an empty input there is no rest tail.
+                rest_name = "rest"
+                full = [f"..{rest_name}"] + full
+            try:
+                # A lone splice is the whole output stack: bare, like
+                # the old macro statements (`SpecHist2 F N.toNat A
+                # rest`) -- but only when the splice itself mentions
+                # the rest; otherwise the output still rides `++ rest`
+                # (range/count: `(intRange A (B + 1)) ++ (rest)`).
+                if (len(full) == 2 and full[0] == "..rest"
+                        and _is_list_splice_elem(full[1])
+                        and re.search(rf"\b{rest_name}\b", full[1])):
+                    outs = [full[1]]
+                else:
+                    outs = [lean_output_stack(full, rest_name)]
+            except ValueError as ex:
+                return self.problem(str(ex))
+        else:
+            outs = []
+            if out_rest is not None:
+                outs.append(f".. {out_rest}")
+            outs.extend(out_vals_btt)
+        # --- `with` items, in order: rec parts, lit binders, C-var
+        # binders, slot body binders, lit lookups, slot lookups,
+        # body hyps, C-var hyps. ---
+        slot_binders, slot_hyps = self._slot_with_items(active_stack_slot, stack_rests)
+        with_items = []
+        if self.deps:
+            parts = self._rec_prog_parts()
+            if parts is None:
+                return False
+            binder_items, hself_hyps, hlit_hyps, _prog_app = parts
+            fun_binders, fun_hyps = [], []
+            for fb, hb, hl in self._fun_slot_items():
+                fun_binders.append(fb)
+                fun_hyps.append(hb)
+                fun_hyps.append(hl)
+            with_items = (binder_items + fun_binders + slot_binders
+                          + hself_hyps + hlit_hyps + fun_hyps + slot_hyps)
+        else:
+            with_items.extend(f"(lit{k} : Int)" for k in range(len(self.spec_lit_bodies)))
+            with_items.extend(c_binders)
+            with_items.extend(slot_binders)
+            with_items.extend(self._spec_lit_hyps())
+            with_items.extend(slot_hyps)
+            with_items.extend(c_hyps)
+            for fb, hb, hl in self._fun_slot_items():
+                with_items.append(fb)
+                with_items.append(hb)
+                with_items.append(hl)
+        # C-var items ride in the rec path too (after the fun hyps).
+        if self.deps and (c_binders or c_hyps):
+            with_items.extend(c_binders)
+            with_items.extend(c_hyps)
+        # --- statement parts. ---
+        parts = [f"fbm_effect {self.ln}_effect{self.suffix}", self._prog_app()]
+        if self.cond_lean is not None:
+            parts.append(f"requires {self.cond_lean}")
+        if self.ensures_lean is not None:
+            parts.append(f"ensures ({self.ensures_lean})")
+        if self.is_error:
+            parts.append("error")
+        elif self.by_induction is not None and self.head == "SpecExact":
+            parts.append("exact")
+        elif self._stackobs and self.head == "SpecExact":
+            # (2.1c-B3) `empty?` observes the stack via `depth`:
+            # select `SpecExact` exactly as `_emit_spec_exact` does.
+            parts.append("exact")
+        elif self.name in ("clr", "depth", "."):
+            # Mirror the old generator's `_FBM_EFFECT_EXACT_PRIMS`: `.`
+            # (print) is exact, not io.
+            parts.append("exact")
+        elif self.name in ("rand", "clock", "getc"):
+            # Mirror the old generator's `_FBM_EFFECT_IO_PRIMS`: the macro
+            # rejects `io` on any other program ("io flag needs a
+            # getc/clock/rand program"), so putc/putn carry no flag.
+            parts.append("io")
+        elif self.name == "exit":
+            parts.append("exit")
+        if with_items:
+            parts.append("with " + " ".join(with_items))
+        if self.by_proof is not None:
+            tac = self.by_proof.strip()
+            if tac.startswith("by\n") or tac.startswith("by "):
+                tac = tac[2:].strip()
+            elif tac == "by":
+                tac = ""
+            # The verbatim block was written for the word it was
+            # copied from: its `XProg` token is that word's Prog, so
+            # substitute this word's own Prog name.
+            tac = re.sub(r"[A-Za-z_][A-Za-z0-9_']*Prog",
+                         f"{self.ln}Prog", tac)
+            parts.append(f"@by-proof ({tac})" if tac else "@by-proof (skip)")
+        elif self.by_assume is not None:
+            just = self.by_assume.replace("\\", "\\\\").replace('"', '\\"')
+            parts.append(f'@by-axiom "{just}"')
+        elif self.by_induction is not None:
+            parts.append(f"@by-induction {self.by_induction}")
+        elif self._needs_peel_guide(out_vals_btt):
+            # A where-eq substituted a compound (non-if) term into the
+            # output (closer): the macro's bare `fbm_verify` thrashes
+            # on the `++` goal, so ride the peel guide the old Spec
+            # proof uses -- the word's own Prog as the dep list.
+            # Last resort only: never overrides a source clause
+            # (@by-proof/@by-axiom/@by-induction), and never for a
+            # recursive word (unfolding a self Prog loops in whnf).
+            parts.append(f"@by-proof (fbm_verify [{self.ln}Prog])")
+        if self.by_assume is not None:
+            self.out_lines.append(f"-- ASSUMED: {self.by_assume}")
+        self.out_lines.append(f"/- {self.name}: @effect {self.effect_body} -/")
+        self.out_lines.append(" ".join(parts)
+                               + " : " + " ".join(ins)
+                               + " == " + " ".join(outs))
+        return True
+
+# ---------------------------------------------------------------------------
+# Driver: same CLI and output contract as the old generator. `else ERROR`
+# expands into two entries (success + error with the negated condition);
+# @lean blocks paste verbatim after the header; Prog defs emit up front
+# in dependency order; declarations follow in file order.
+# ---------------------------------------------------------------------------
+
+def _parse_args(argv):
+    args = list(argv)
+    from_stdin = False
+    prove_file = None
+    if "--stdin" in args[1:]:
+        from_stdin = True
+        args = [args[0]] + [a for a in args[1:] if a != "--stdin"]
+    if "--prove-file" in args[1:]:
+        i = args.index("--prove-file")
+        if i + 1 >= len(args):
+            print("emitter: --prove-file needs a path", file=sys.stderr)
+            sys.exit(2)
+        prove_file = args[i + 1]
+        args = args[:i] + args[i + 2:]
+    elif any(a.startswith("--prove-file=") for a in args[1:]):
+        arg = next(a for a in args[1:] if a.startswith("--prove-file="))
+        prove_file = arg.split("=", 1)[1]
+        args = [a for a in args if a != arg]
+    if len(args) == 2 and args[1] in ("-h", "--help"):
+        print("usage: emitter.py [--prove-file PATH] in.ff [out.lean|-]")
+        print("       emitter.py [--prove-file PATH] --stdin [out.lean|-] < flattened.ff")
+        print("  --prove-file  prove only that source file's words; emit every "
+              "other annotated word's effect as an axiom")
+        sys.exit(0)
+    if from_stdin:
+        if len(args) > 2:
+            print("usage: emitter.py [--prove-file PATH] --stdin [out.lean|-] "
+                  "< flattened.ff", file=sys.stderr)
+            sys.exit(2)
+        src_path = Path("<stdin>")
+        out_arg = args[1] if len(args) == 2 else None
+    else:
+        if len(args) < 2 or len(args) > 3:
+            print("usage: emitter.py [--prove-file PATH] in.ff [out.lean|-]",
+                  file=sys.stderr)
+            sys.exit(2)
+        src_path = Path(args[1])
+        out_arg = args[2] if len(args) == 3 else None
+    out_path = None if out_arg in (None, "-") else Path(out_arg)
+    return src_path, out_path, from_stdin, prove_file
+
+
+def generate(text, src_path=Path("<stdin>"), prove_file=None):
+    """Generate Lean from flat ff text.
+
+    Without `prove_file` every annotated word is proven, as before. With
+    it, that source file is the unit of verification: only its words get
+    `fbm_effect` proof theorems, and every other annotated word's effect
+    is emitted as an axiom with the same name and statement -- trusted
+    because that word is proven in its own file's run.
+
+    Returns (lean_text, problems, (proven, assumed))."""
+    effects_list, lean_blocks, text2 = extract_effects(text)
+    defs = parse_definitions(text2)
+    gen = Gen(defs)
+    segments = _file_segments(text)
+    def_files = _def_files(text, segments)
+    prove_path = Path(prove_file).resolve() if prove_file else None
+
+    out_lines = [LEAN_HEADER]
+    problems = []
+    marked_files = {Path(p).resolve() for p, _s, _e in segments}
+    if prove_path is not None:
+        if not segments:
+            problems.append(
+                f"--prove-file {prove_file}: no file boundary marks in the "
+                "flattened input (flatten it with the TypeScript "
+                "preprocessor: ff-preprocess.sh --pp node)")
+        elif prove_path not in marked_files:
+            problems.append(
+                f"--prove-file {prove_file}: that file has no boundary "
+                "marks in the flattened input (is it the file that was "
+                "flattened?)")
+    # Which file owns each annotation. A word is local to the explicit
+    # file when its `@effect` sits inside that file's region; everything
+    # else is imported (and must then be defined somewhere here).
+    # Ownership is per annotation, not per word: one file may annotate
+    # a word defined in another (e.g. the root re-annotating an imported
+    # word), and each annotation is classified by its own position.
+    effect_owner = {}
+    for lean_line, lean_body in lean_blocks:
+        if lean_body.startswith("-- ERROR:"):
+            problems.append(
+                f"@lean block (line {lean_line}): {lean_body[len('-- ERROR: '):]}")
+            out_lines.append(
+                f"-- @lean from {src_path}:{lean_line} REJECTED: {lean_body}")
+            out_lines.append("")
+            continue
+        out_lines.append(f"-- @lean from {src_path}:{lean_line}, pasted verbatim")
+        out_lines.append(lean_body)
+        out_lines.append("")
+
+    effects = {}
+    effect_text = {}
+    effect_line = {}
+    effect_full = {}
+    for src_line, e, eff_off in effects_list:
+        m = re.match(r"^([^\s:]+):\s+(.*)$", e, re.DOTALL)
+        if m:
+            word, body = m.group(1), m.group(2)
+        else:
+            body = e
+            left = body.split("==", 1)[0].split()
+            if not left:
+                raise ValueError(f"@effect has no inputs and no word: {e!r}")
+            word = left[-1]
+        try:
+            core_body, by_proof, by_ind, by_assume, by_shape = _split_proof_clauses(body)
+        except ValueError as ex:
+            problems.append(f"{word} (line {src_line}): {ex}")
+            out_lines.append(
+                f"-- {lean_name(word)}: no theorem emitted (src {src_path}:{src_line}): {ex}")
+            out_lines.append("")
+            continue
+        try:
+            parsed = parse_effect(core_body, word=word)
+        except ValueError as ex:
+            problems.append(f"{word}: {ex}")
+            out_lines.append(
+                f"-- {lean_name(word)}: no theorem emitted (src {src_path}:{src_line}): {ex}")
+            out_lines.append("")
+            continue
+        in_elems, out_elems, cond, where_text, else_error = parsed
+        if else_error and (by_proof is not None or by_ind is not None
+                           or by_assume is not None or by_shape is not None):
+            msg = "@by-proof / @by-induction / @assume / @by-shape cannot be combined with `else ERROR`"
+            problems.append(f"{word} (line {src_line}): {msg}")
+            out_lines.append(
+                f"-- {lean_name(word)}: no theorem emitted (src {src_path}:{src_line}): {msg}")
+            out_lines.append("")
+            continue
+        effects.setdefault(word, []).append(
+            (in_elems, out_elems, cond, where_text, else_error,
+             by_proof, by_ind, by_assume, by_shape))
+        effect_owner.setdefault(word, []).append(
+            _segment_at(segments, eff_off))
+        effect_text.setdefault(word, []).append(core_body)
+        effect_line.setdefault(word, []).append(src_line)
+        effect_full.setdefault(word, []).append(re.sub(r"\s*\n\s*", " ", e))
+
+    for name in list(effects):
+        has_assume = any(t[7] is not None or t[8] is not None for t in effects[name])
+        has_proven = any(t[7] is None and t[8] is None for t in effects[name])
+        if has_assume and has_proven and len(effects[name]) > 1:
+            msg = f"{name}: cannot mix @assume / @by-shape and proven clauses on one word"
+            problems.append(msg)
+            out_lines.append(f"-- {lean_name(name)}: no theorem emitted: {msg}")
+            out_lines.append("")
+            del effects[name]
+
+    if prove_path is not None:
+        # Every word must be classified: an annotated word with no
+        # definition cannot be local or imported, so say so loudly.
+        for name in list(effects):
+            # Primitives (Tok vocabulary) have no ff definition: the Lean
+            # side knows their programs and Spec lemmas natively.
+            if name in def_files or name in PRIMS:
+                continue
+            problems.append(
+                f"{name}: @effect has no definition in the flattened program")
+            out_lines.append(
+                f"-- {lean_name(name)}: no theorem emitted: annotation without a definition")
+            out_lines.append("")
+            del effects[name]
+        # The other half: every word the explicit file defines must
+        # appear in the flattened program. Matching marks alone are not
+        # sufficient -- a stale or wrong flattening would otherwise
+        # prove a silent subset.
+        try:
+            src_text = Path(prove_file).read_text()
+        except OSError as ex:
+            problems.append(
+                f"--prove-file {prove_file}: cannot read explicit file: {ex}")
+            src_text = None
+        if src_text is not None:
+            for w in parse_definitions(_strip_comments(src_text)):
+                if w not in defs:
+                    problems.append(
+                        f"{w}: defined in {prove_file} but missing from "
+                        f"the flattened program")
+
+    entries = []
+    for name in effects:
+        expanded = []
+        for idx, (in_elems, out_elems, cond, where_text, else_error,
+                  by_proof, by_ind, by_assume, by_shape) in enumerate(effects[name]):
+            body = effect_text[name][idx]
+            src_line = effect_line[name][idx]
+            full = effect_full[name][idx]
+            owner = effect_owner[name][idx]
+            if else_error:
+                expanded.append((owner, in_elems, out_elems, cond, where_text,
+                                 body, src_line, full, by_proof, by_ind, by_assume, by_shape))
+                try:
+                    neg = negate_cond(cond)
+                except ExprError:
+                    neg = f"¬ ({cond})"
+                expanded.append((owner, in_elems, ["ERROR"], neg, None,
+                                 body + " [else ERROR]", src_line,
+                                 full + " [else ERROR]", None, None, None, None))
+            else:
+                expanded.append((owner, in_elems, out_elems, cond, where_text,
+                                 body, src_line, full, by_proof, by_ind, by_assume, by_shape))
+        for idx, (owner, in_elems, out_elems, cond, where_text, body, src_line,
+                  full, by_proof, by_ind, by_assume, by_shape) in enumerate(expanded):
+            entries.append((name, idx, len(expanded), owner, in_elems, out_elems,
+                            cond, where_text, body, src_line, full,
+                            by_proof, by_ind, by_assume, by_shape))
+
+    prog_emitted = set()
+    ctxs = []
+    for (name, idx, n_effects, owner, in_elems, out_elems, cond, where_text,
+         effect_body, src_line, _full, by_proof, by_ind, by_assume, by_shape) in entries:
+        if prove_path is not None and owner is None:
+            # Not local, and not importable either: the annotation sits
+            # outside every file boundary mark, so no marked region owns
+            # it. Say so loudly instead of axiomatizing it as imported.
+            msg = (f"{name}: @effect is outside any file boundary mark "
+                   f"(unclassified word: neither local nor imported)")
+            problems.append(msg)
+            out_lines.append(
+                f"-- {lean_name(name)}: no theorem emitted: {msg}")
+            out_lines.append("")
+            continue
+        local = prove_path is None or (
+            owner is not None
+            and Path(owner).resolve() == prove_path)
+        assumed_here = False
+        if not local:
+            if by_shape is not None:
+                # Already a shape-only axiom; same statement as its own run.
+                assumed_here = True
+            else:
+                # Imported word: same declaration name, binders and
+                # statement, no proof. The prover's same-file callee
+                # lookup finds the axiom exactly as it finds a theorem.
+                # `by_ind` is kept: it selects the `exact` statement
+                # family for stack-exact programs (only the proof clause
+                # is replaced -- `by_assume` wins the clause branch -- so
+                # the axiom keeps the locally proved statement shape).
+                # Quotation primitives (eval/cons/?) axiomatize through
+                # the same path; `_emit_quot` appends the `@by-axiom`
+                # clause for them.
+                by_proof = None
+                src = def_files.get(name)
+                by_assume = ("imported from " +
+                             _short_path(src, prove_path.parent)
+                             if src is not None else
+                             "imported primitive (proven in its own file's run)")
+                assumed_here = True
+        ctx = Effect(gen, name, idx, n_effects, in_elems, out_elems, cond,
+                     where_text, else_error=False, by_proof=by_proof,
+                     by_ind=by_ind, by_assume=by_assume,
+                     effect_body=effect_body, src_line=src_line,
+                     out_lines=out_lines, problems=problems,
+                     by_shape=by_shape)
+        if not ctx.prepare():
+            continue
+        ctx.is_assumed = assumed_here
+        ctxs.append(ctx)
+
+    # Prog defs up front, in dependency order (callee before caller).
+    order = []
+    visit_state = {}
+
+    def visit(w):
+        st = visit_state.get(w)
+        if st == "done" or st == "doing":
+            return
+        if w in PRIMS:
+            visit_state[w] = "done"
+            order.append(w)
+            return
+        visit_state[w] = "doing"
+        for t in defs.get(w, []):
+            if isinstance(t, str) and t.startswith("["):
+                try:
+                    inner = _literal_inner_tokens(t)
+                except ValueError:
+                    continue
+                if (len(inner) == 1 and isinstance(inner[0], str)
+                        and inner[0] in defs and inner[0] not in PRIMS):
+                    visit(inner[0])
+            elif isinstance(t, str) and t in defs and t not in PRIMS:
+                visit(t)
+        visit_state[w] = "done"
+        order.append(w)
+
+    for _ctx in ctxs:
+        visit(_ctx.name)
+    # Reachable set: words the annotated theorems actually need.
+    # Problems are only reported for these; a failure to compute a
+    # Prog for any other word is silent (it simply gets no def).
+    reachable = set(order)
+    if ctxs:
+        for w in order:
+            if w in gen.failed or w in gen.progs:
+                continue
+            try:
+                ctxs[0].gen.compute_prog(w)
+            except ValueError as ex:
+                problems.append(f"{w}: {ex}")
+    # Emit Prog defs for every defined word, not just those reachable
+    # from an annotated word. An assumed-effect theorem may reference
+    # a callee's Prog (e.g. a recursive -effect callee) that the
+    # reachability walk misses -- it only follows direct tokens and
+    # single-word quotations, not multi-token quotations. `visit`
+    # keeps dependency order (callee before caller) across the whole
+    # set. Failures outside the reachable set are silent: such a word
+    # simply gets no Prog def, as before.
+    for w in defs:
+        visit(w)
+    if ctxs:
+        for w in order:
+            if w in gen.progs or w in gen.failed:
+                continue
+            try:
+                gen.compute_prog(w)
+            except ValueError:
+                gen.failed.add(w)
+    for w in order:
+        if w not in gen.progs or w in prog_emitted:
+            continue
+        out_lines.append(
+            f"def {lean_name(w)}Prog{gen.prog_lit_params.get(w, '')} : "
+            f"List Tok := {gen.progs[w]}")
+        prog_emitted.add(w)
+
+    if prove_path is not None:
+        # Imported axioms first: the prover's same-file callee lookup only
+        # sees constants declared above the theorem that uses them.
+        ctxs.sort(key=lambda c: 0 if c.is_assumed else 1)
+    # Everything after this line is a declaration this pipeline emits
+    # (one per annotated effect); everything before it -- header, pasted
+    # `@lean` blocks, Prog defs -- is not a theorem to report. check.py
+    # counts from here, so a verbatim `@lean` block's own theorems do
+    # not inflate the proven/assumed counts. The marker is unconditional:
+    # an input with only an `@lean` helper (no annotated effects) must
+    # still report zero declarations rather than counting the helper.
+    out_lines.append(DECLARATIONS_MARKER)
+    proven = assumed = 0
+    for ctx in ctxs:
+        if not ctx.emit():
+            continue
+        out_lines.append("")
+        # An axiom is anything without a proof: a source `@by-axiom` /
+        # `@assume` / `@by-shape` clause, or a word imported from another
+        # file in prove-file mode.
+        if ctx.by_assume is not None or ctx.by_shape is not None:
+            assumed += 1
+        else:
+            proven += 1
+
+    output = "\n".join(out_lines)
+    return output, problems, (proven, assumed)
+
+
+def emit(text):
+    """Unit-test entry point: `lean, problems = emitter.emit(src)`."""
+    output, problems, _emitted = generate(text)
+    return output, problems
+
+
+def main():
+    src_path, out_path, from_stdin, prove_file = _parse_args(sys.argv)
+    text = sys.stdin.read() if from_stdin else src_path.read_text()
+    output, problems, (proven, assumed) = generate(
+        text, src_path=src_path, prove_file=prove_file)
+    if problems:
+        print("generator: problems (no theorem emitted for these):", file=sys.stderr)
+        for p in problems:
+            print(f"  - {p}", file=sys.stderr)
+    if out_path is None:
+        sys.stdout.write(output)
+    else:
+        out_path.write_text(output)
+    where = "stdout" if out_path is None else str(out_path)
+    print(f"generator: wrote {where} ({proven} theorem(s), {assumed} axiom(s), "
+          f"{len(problems)} problem(s))", file=sys.stderr)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

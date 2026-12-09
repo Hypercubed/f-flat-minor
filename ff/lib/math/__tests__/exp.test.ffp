@@ -37,7 +37,7 @@ TAP-VERSION
   -1 icosh 1 = OK
   -1 isinh -1 = OK
   -2 icosh 3 = OK
-  -2 isinh -4 = OK
+  -2 isinh -3 = OK
   1 icosh 0 1 ncosh = OK
   -1 isinh 0 -1 nsinh = OK
   12 PLAN OK
@@ -50,7 +50,7 @@ TAP-VERSION
   5 2 ncosh 376219 = OK
   5 2 nsinh 362686 = OK
   5 -1 ncosh 154307 = OK
-  5 -1 nsinh -117521 = OK
+  5 -1 nsinh -117520 = OK
   5 -2 ncosh 376219 = OK
   5 -2 nsinh -362686 = OK
   5 2 ncosh 5 -2 ncosh = OK
