@@ -11,10 +11,12 @@
 
    Single-file helpers live in their files' `@lean` blocks, not
    here (precedent: `factNat`/`fact` + helpers in `num.ffp`): the
-   `ilog` cluster (`ilbNat`/`ilog10Nat`/`ilog2`/`ilog10` + unfolds,
-   bridges, decrease lemmas) lives in `ff/lib/math/log.ffp`; the
-   sqrt cluster (`isqrt`/`Fbm.sqrt`/`floor_sqrt`) lives in
-   `ff/lib/math/sqrt.ffp`. The generic pieces it used to carry —
+   `log` cluster (the `shr`/`tdiv` countdown plumbing plus the four
+   floor mirrors `floor_log2_base/step`/`floor_log10_base/step`,
+   proven directly from `Real.log` with no model) lives in
+   `ff/lib/math/log.ffp`; the sqrt cluster (`isqrt`/`Fbm.sqrt`/
+   `floor_sqrt`) lives in `ff/lib/math/sqrt.ffp`. The generic
+   pieces it used to carry —
    `Fbm.floor` and the `⌊e⌋₀` notation — live here instead.
    Each lemma moved there is `@[simp]` or plain exactly as it was here, and
    `tryArithUnfold` picks up file-local `Eq` helpers generically,
