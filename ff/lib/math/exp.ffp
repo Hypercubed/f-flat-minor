@@ -4,102 +4,476 @@
 .import ./precision.ffp
 .import ./arith.ffp
 
+/* @lean
+/-- Horner-series model functions (mirror the `__horner` step).
+    `hornerQNat`/`hornerPNat` recurse on the countdown `n`, threading
+    the updated (P, Q) exactly as the word's step does; `hornerQ` /
+    `hornerP` are the Int wrappers via `.toNat` (the `fact` pattern).
+    The closed forms (Phase 3): `hornerQ V Q N = Q * V^N * fact N`
+    (proven in probe /tmp/p1b_closed.ffp) and `hornerP U V 1 1 N`
+    is the Taylor partial-sum numerator (see `exp-rethink-progress.md`). -/
+def hornerQNat (V Q : Int) : Nat → Int
+  | 0 => Q
+  | n + 1 => hornerQNat V (V * ((n + 1 : Nat) : Int) * Q) n
+def hornerQ (V Q : Int) (N : Int) : Int := hornerQNat V Q N.toNat
+def hornerPNat (U V P Q : Int) : Nat → Int
+  | 0 => P
+  | n + 1 => hornerPNat U V (V * ((n + 1 : Nat) : Int) * Q + U * P) (V * ((n + 1 : Nat) : Int) * Q) n
+def hornerP (U V P Q : Int) (N : Int) : Int := hornerPNat U V P Q N.toNat
+theorem hornerQNat_succ (V Q : Int) (n : Nat) :
+    hornerQNat V Q (n + 1) = hornerQNat V (V * ((n + 1 : Nat) : Int) * Q) n := rfl
+theorem hornerPNat_succ (U V P Q : Int) (n : Nat) :
+    hornerPNat U V P Q (n + 1) = hornerPNat U V (V * ((n + 1 : Nat) : Int) * Q + U * P) (V * ((n + 1 : Nat) : Int) * Q) n := rfl
+/-- Step lemmas, stated in the word's exact multiplication order
+    (`Q * V * N`, `Q * V * N + P * U`) so `fbm_verify`'s
+    `tryArithUnfold` closes the `@by-induction` step case by `rfl`
+    after `rw [hornerQ_step N]` / `rw [hornerP_step N]`. `N` is the
+    FIRST explicit argument: `tryArithUnfold` applies the lemma to
+    the induction target, so the target must come first (the `fact_step`
+    shape). -/
+theorem hornerQ_step (N V Q : Int) (h : 1 ≤ N) :
+    hornerQ V Q N = hornerQ V (Q * V * N) (N - 1) := by
+  have hN : N.toNat = (N - 1).toNat + 1 := by omega
+  unfold hornerQ
+  rw [hN, hornerQNat_succ]
+  have h3 : (((N - 1).toNat + 1 : Nat) : Int) = N := by
+    rw [show ((N - 1).toNat + 1 : Nat) = N.toNat by omega,
+        Int.toNat_of_nonneg (by omega : (0 : Int) ≤ N)]
+  rw [h3, show V * N * Q = Q * V * N by ac_rfl]
+theorem hornerP_step (N U V P Q : Int) (h : 1 ≤ N) :
+    hornerP U V P Q N = hornerP U V (Q * V * N + P * U) (Q * V * N) (N - 1) := by
+  have hN : N.toNat = (N - 1).toNat + 1 := by omega
+  unfold hornerP
+  rw [hN, hornerPNat_succ]
+  have h3 : (((N - 1).toNat + 1 : Nat) : Int) = N := by
+    rw [show ((N - 1).toNat + 1 : Nat) = N.toNat by omega,
+        Int.toNat_of_nonneg (by omega : (0 : Int) ≤ N)]
+  rw [h3, show V * N * Q + U * P = Q * V * N + P * U by ac_rfl,
+      show V * N * Q = Q * V * N by ac_rfl]
+/-- Square-loop helpers (Phase 4, proven in probe /tmp/p0g_shift.ffp):
+    `shl_one_pow` rewrites the effect's `1<<N` to `2^N.toNat`;
+    `sq_step_nat` is the Nat-k squaring identity the N-1 step case
+    needs (`(P*P)^(2^k) = P^(2^(k+1))`, with the Int/Nat casts the
+    effect's `(shl 1 N).toNat` exponent produces). -/
+theorem shl_one_pow (n : Int) (h : 0 ≤ n) : shl 1 n = 2 ^ n.toNat := by
+  unfold shl
+  rw [if_pos h, one_mul]
+theorem sq_step_nat (P : Int) (k : Nat) :
+    (P * P) ^ (((2 : Int) ^ k).toNat) = P ^ (((2 : Int) ^ (k + 1)).toNat) := by
+  have e : ((2 : Int) ^ k) = ((2 ^ k : Nat) : Int) := by norm_cast
+  have e2 : ((2 : Int) ^ (k + 1)) = ((2 ^ (k + 1) : Nat) : Int) := by norm_cast
+  rw [e, Int.toNat_natCast, e2, Int.toNat_natCast, pow_succ, pow_mul, mul_pow, pow_two]
+
+/- Ratio/closed-form lemmas for the Horner model (Phase 5 analytic
+    infrastructure, proven 2026-12-08): `hornerQ_1` is `V^N * N!`,
+    `hornerP_11` is the Taylor partial-sum numerator, and
+    `horner_ratio_real` is the real partial sum `Σ_{j≤N} (U/V)^j / j!`
+    that `Real.exp_bound` bounds. The `Finset` sum-manipulation lemmas
+    they need (`Finset.sum_range_succ`, `Finset.mul_sum`,
+    `Nat.factorial_succ`, `Nat.factorial_dvd_factorial`) are available
+    under the generated file's imports via `Fbm.Arith` (verified by
+    `#check`). The wrapper-level lemmas are stated SPECIALIZED to
+    `P = Q = 1` (the only case `nexp` needs): a general
+    `hornerP_closed`/`hornerQ_closed` would be picked up by
+    `tryArithUnfold`'s generic `rw` and misfire on the `__horner`
+    step goal (rewriting `hornerP` to a `Finset`-sum form no closer
+    can close), because `rw [...] <;> simp_all` counts as progress
+    even when `simp_all` only simplifies. The specialized forms only
+    match the literal `1`s in `nexp`'s top-level call, so the step
+    goal (general `P`/`Q` variables) is untouched. -/
+/-- Closed form for `hornerQ` (P1b pattern, Nat-factorial form):
+    `hornerQ V Q N = Q * V^N * N!`. -/
+theorem hornerQNat_closed (V Q : Int) (n : Nat) :
+    hornerQNat V Q n = Q * V ^ n * (Nat.factorial n : Int) := by
+  induction n generalizing Q with
+  | zero => simp [hornerQNat]
+  | succ k ih =>
+    rw [hornerQNat_succ, ih, Nat.factorial_succ, pow_succ]
+    push_cast
+    ring
+
+/-- Closed form for `hornerQ` at `Q = 1` (the only case `nexp` needs).
+    Stated specialized (not the general `hornerQ_closed`) so
+    `tryArithUnfold`'s generic `rw` cannot misfire on the `__horner`
+    step goal, whose `Q` is a universally-quantified variable, not
+    the literal `1`. -/
+theorem hornerQ_1 (V : Int) (N : Int) :
+    hornerQ V 1 N = V ^ N.toNat * (Nat.factorial N.toNat : Int) := by
+  have h := hornerQNat_closed V 1 N.toNat
+  show hornerQNat V 1 N.toNat = V ^ N.toNat * (Nat.factorial N.toNat : Int)
+  rw [h]
+  simp
+
+/-- Ratio identity for `hornerP` (Nat-level, Finset form): the Horner
+    loop's `P` is `U^N * P + Q * Σ_{j<N} U^j * V^(N-j) * (N!/j!)`.
+    With `P = Q = 1` this is the Taylor partial-sum numerator. -/
+theorem hornerPNat_ratio (U V P Q : Int) (n : Nat) :
+    hornerPNat U V P Q n
+      = U ^ n * P + Q * ∑ j ∈ Finset.range n,
+          (U ^ j * V ^ (n - j) * ((Nat.factorial n / Nat.factorial j : Nat) : Int)) := by
+  induction n generalizing P Q with
+  | zero => simp [hornerPNat]
+  | succ k ih =>
+    rw [hornerPNat_succ, ih]
+    rw [Finset.sum_range_succ]
+    have hfact : ∀ j : Nat, j ≤ k →
+        Nat.factorial (k + 1) / Nat.factorial j
+          = (k + 1) * (Nat.factorial k / Nat.factorial j) := by
+      intro j hj
+      have hdvd : Nat.factorial j ∣ Nat.factorial k :=
+        Nat.factorial_dvd_factorial hj
+      have hpos : 0 < Nat.factorial j := Nat.factorial_pos j
+      have h2 : Nat.factorial (k + 1)
+          = ((k + 1) * (Nat.factorial k / Nat.factorial j)) * Nat.factorial j := by
+        calc Nat.factorial (k + 1) = (k + 1) * Nat.factorial k :=
+              Nat.factorial_succ k
+          _ = (k + 1) * ((Nat.factorial k / Nat.factorial j) * Nat.factorial j) := by
+              rw [Nat.div_mul_cancel hdvd]
+          _ = ((k + 1) * (Nat.factorial k / Nat.factorial j)) * Nat.factorial j := by
+              ring
+      rw [h2]
+      exact Nat.mul_div_left _ hpos
+    have hsum : ∑ j ∈ Finset.range k,
+          (U ^ j * V ^ (k + 1 - j) * ((Nat.factorial (k + 1) / Nat.factorial j : Nat) : Int))
+        = V * ((k + 1 : Nat) : Int) * ∑ j ∈ Finset.range k,
+          (U ^ j * V ^ (k - j) * ((Nat.factorial k / Nat.factorial j : Nat) : Int)) := by
+      rw [Finset.mul_sum]
+      apply Finset.sum_congr rfl
+      intro j hj
+      have hjk : j ≤ k := le_of_lt (Finset.mem_range.mp hj)
+      rw [hfact j hjk]
+      have hV : V ^ (k + 1 - j) = V * V ^ (k - j) := by
+        rw [show k + 1 - j = (k - j) + 1 by omega, pow_succ]
+        ring
+      rw [hV]
+      push_cast
+      ring
+    rw [hsum]
+    have hterm : U ^ k * V ^ (k + 1 - k) * ((Nat.factorial (k + 1) / Nat.factorial k : Nat) : Int)
+        = U ^ k * V * ((k + 1 : Nat) : Int) := by
+      have hk1 : Nat.factorial (k + 1) / Nat.factorial k = k + 1 := by
+        rw [Nat.factorial_succ]
+        exact Nat.mul_div_left _ (Nat.factorial_pos k)
+      rw [show k + 1 - k = 1 by omega, pow_one, hk1]
+    rw [hterm, pow_succ]
+    push_cast
+    ring
+
+/-- Taylor partial-sum numerator at `P = Q = 1` (the only case `nexp`
+    needs). Stated specialized (not a general `hornerP_closed`) so
+    `tryArithUnfold`'s generic `rw` cannot misfire on the `__horner`
+    step goal, whose `P`/`Q` are universally-quantified variables,
+    not the literals `1`. -/
+theorem hornerP_11 (U V : Int) (N : Int) :
+    hornerP U V 1 1 N
+      = ∑ j ∈ Finset.range (N.toNat + 1),
+          (U ^ j * V ^ (N.toNat - j) * ((Nat.factorial N.toNat / Nat.factorial j : Nat) : Int)) := by
+  have h := hornerPNat_ratio U V 1 1 N.toNat
+  have hn1 : Nat.factorial N.toNat / Nat.factorial N.toNat = 1 :=
+    Nat.div_self (Nat.factorial_pos N.toNat)
+  rw [Finset.sum_range_succ]
+  show hornerPNat U V 1 1 N.toNat = _
+  rw [h, show N.toNat - N.toNat = 0 by omega, pow_zero, hn1]
+  simp only [mul_one, one_mul]
+  ring
+
+/-- Real partial-sum identity: the Horner ratio is the Taylor partial
+    sum `Σ_{j≤N} (U/V)^j / j!` — the sum `Real.exp_bound` bounds. -/
+theorem horner_ratio_real (U V : Int) (hV : (V : Real) ≠ 0) (N : Int) :
+    (hornerP U V 1 1 N : Real) / (hornerQ V 1 N : Real)
+      = ∑ j ∈ Finset.range (N.toNat + 1),
+          ((U : Real) / (V : Real)) ^ j / (Nat.factorial j : Real) := by
+  set n := N.toNat with hn
+  have hQ : (hornerQ V 1 N : Real) = (V : Real) ^ n * (Nat.factorial n : Real) := by
+    rw [hornerQ_1]
+    push_cast
+    ring
+  have hQne : (V : Real) ^ n * (Nat.factorial n : Real) ≠ 0 := by
+    apply mul_ne_zero (pow_ne_zero n hV)
+    exact_mod_cast Nat.factorial_ne_zero n
+  have hPint : hornerP U V 1 1 N
+      = ∑ j ∈ Finset.range (n + 1),
+          (U ^ j * V ^ (n - j) * ((Nat.factorial n / Nat.factorial j : Nat) : Int)) :=
+    hornerP_11 U V N
+  have hP : (hornerP U V 1 1 N : Real)
+      = ∑ j ∈ Finset.range (n + 1),
+          ((U : Real) ^ j * (V : Real) ^ (n - j)
+            * ((Nat.factorial n / Nat.factorial j : Nat) : Real)) := by
+    have h2 : ((hornerP U V 1 1 N : Int) : Real)
+        = ((∑ j ∈ Finset.range (n + 1),
+            (U ^ j * V ^ (n - j) * ((Nat.factorial n / Nat.factorial j : Nat) : Int)) : Int) : Real) := by
+      rw [hPint]
+    rw [h2]
+    simp only [Int.cast_sum, Int.cast_mul, Int.cast_pow, Int.cast_natCast]
+  rw [hP, hQ, div_eq_mul_inv, Finset.sum_mul]
+  apply Finset.sum_congr rfl
+  intro j hj
+  have hjle : j ≤ n := Nat.lt_succ_iff.mp (Finset.mem_range.mp hj)
+  have hdvd : Nat.factorial j ∣ Nat.factorial n := Nat.factorial_dvd_factorial hjle
+  have hfact : ((Nat.factorial n / Nat.factorial j : Nat) : Real) * (Nat.factorial j : Real)
+      = (Nat.factorial n : Real) := by
+    have h := Nat.div_mul_cancel hdvd
+    exact_mod_cast h
+  have hVne : (V : Real) ≠ 0 := hV
+  have hjne : (Nat.factorial j : Real) ≠ 0 := by
+    exact_mod_cast Nat.factorial_ne_zero j
+  have hVn : (V : Real) ^ n ≠ 0 := pow_ne_zero n hV
+  rw [div_eq_mul_inv]
+  field_simp
+  rw [div_pow, ← mul_div_assoc, eq_div_iff (pow_ne_zero j hV)]
+  have eV : (V : Real) ^ (n - j) * (V : Real) ^ j = (V : Real) ^ n := by
+    rw [← pow_add, Nat.sub_add_cancel hjle]
+  linear_combination (↑U ^ j * ↑n.factorial) * eV
+    + (↑V ^ (n - j) * ↑V ^ j * ↑U ^ j) * hfact
+
+/- Taylor-error bound for `nexp` (Phase 5, proven 2026-12-09 in
+    scratch `~/workspace/proactivity/nexp-error-bound.lean`,
+    under `import Fbm.Arith` only). With K = N + 2*|X| + 40, the scaled
+    Taylor error after the 2^m squarings stays below 1 ulp at scale
+    10^N, for ALL X. These are `nexp`-specific (not shared with
+    `log.ffp`), so they live here, not in `Fbm.Arith`. The three
+    helpers are `≤`/`<` (not `Eq`), so `tryArithUnfold`'s
+    `localEqThms` cannot pick them up; `int_abs_cast_natAbs` is an
+    `Eq` but only matches `|(X:Real)|` patterns, which the
+    `__horner` step goal lacks (verified: `__horner` still proves
+    after adding them). -/
+theorem factorial_ge_pow10 (K : Nat) (hK : 22 ≤ K) : 10 ^ K ≤ Nat.factorial (K + 1) := by
+  induction K, hK using Nat.le_induction with
+  | base => decide
+  | succ k hk ih =>
+    have h1 : Nat.factorial (k + 1 + 1) = (k + 2) * Nat.factorial (k + 1) := by
+      rw [Nat.factorial_succ]
+    have h2 : (10 : Nat) ^ (k + 1) = 10 * 10 ^ k := by
+      rw [pow_succ', mul_comm]
+    rw [h1, h2]
+    have hk10 : 10 ≤ k + 2 := by omega
+    calc 10 * 10 ^ k ≤ (k + 2) * 10 ^ k := Nat.mul_le_mul_right _ hk10
+      _ ≤ (k + 2) * Nat.factorial (k + 1) := Nat.mul_le_mul_left _ ih
+
+theorem exp_one_lt_three' : Real.exp 1 < 3 := by
+  have h := Real.exp_bound (x := (1 : Real)) (by norm_num) (n := 5) (by norm_num)
+  have hsum : ∑ m ∈ Finset.range 5, (1 : Real) ^ m / (m.factorial : Real) = 65 / 24 := by
+    norm_num [Finset.sum_range_succ]
+  rw [hsum] at h
+  have h3 : |Real.exp 1 - 65 / 24| ≤ 1 / 100 := by
+    have h' := h
+    norm_num at h' ⊢
+    exact h'
+  have h4 : Real.exp 1 - 65 / 24 ≤ 1 / 100 := le_trans (le_abs_self _) h3
+  linarith
+
+theorem int_abs_cast_natAbs (X : Int) : |(X : Real)| = (X.natAbs : Real) := by
+  cases X with
+  | ofNat n => simp
+  | negSucc n =>
+    have h1 : ((Int.negSucc n : Int) : Real) = -((n:Real) + 1) := by push_cast; ring
+    have h2 : (Int.negSucc n).natAbs = n + 1 := rfl
+    rw [h1, h2, abs_neg]
+    push_cast
+    apply abs_of_nonneg
+    positivity
+
+theorem nexp_taylor_error (N : Nat) (X : Int) (m K : Nat)
+    (hx : |(X : Real) / (2 : Real) ^ m| ≤ 1)
+    (hm : (2 : Real) ^ m ≤ 2 * max 1 |(X : Real)|)
+    (hK : K = N + 2 * X.natAbs + 40) :
+    |(10 : Real) ^ N * Real.exp (X : Real)
+      - (10 : Real) ^ N * (∑ j ∈ Finset.range (K + 1), ((X : Real) / (2 : Real) ^ m) ^ j / (j.factorial : Real)) ^ (2 ^ m)| < 1 := by
+  set x' : Real := (X : Real) / (2 : Real) ^ m with hx'_def
+  set S : Real := ∑ j ∈ Finset.range (K + 1), x' ^ j / (j.factorial : Real) with hS_def
+  set n : Nat := 2 ^ m with hn_def
+  set A : Nat := X.natAbs with hA_def
+  have hK22 : 22 ≤ K := by rw [hK]; omega
+  have hfpos : (0 : Real) < (Nat.factorial (K + 1) : Real) := by
+    have h : 0 < Nat.factorial (K + 1) := Nat.factorial_pos _
+    exact_mod_cast h
+  have hfact : (10 : Real) ^ K ≤ (Nat.factorial (K + 1) : Real) := by
+    have h := factorial_ge_pow10 K hK22
+    exact_mod_cast h
+  have hXabs : |(X : Real)| = (A : Real) := by
+    rw [hA_def]; exact int_abs_cast_natAbs X
+  have hdelta : |Real.exp x' - S| ≤ 2 / (Nat.factorial (K + 1) : Real) := by
+    have hb := Real.exp_bound (x := x') hx (n := K + 1) (by omega)
+    have hpow : |x'| ^ (K + 1) ≤ 1 := pow_le_one₀ (abs_nonneg _) hx
+    have hfrac : (↑(Nat.succ (K + 1)) : Real) / (↑(Nat.factorial (K + 1)) * ↑(K + 1))
+        ≤ 2 / (Nat.factorial (K + 1) : Real) := by
+      have hK1 : (0:Real) < ((K+1:Nat):Real) := by positivity
+      have hsucc : (↑(Nat.succ (K + 1)) : Real) = (K : Real) + 2 := by push_cast; ring
+      rw [show (↑(Nat.succ (K + 1)) : Real) / (↑(Nat.factorial (K + 1)) * ↑(K + 1))
+          = ((↑(Nat.succ (K + 1)) : Real) / ↑(K + 1)) * (1 / ↑(Nat.factorial (K + 1))) by
+        field_simp]
+      rw [show (2:Real) / (Nat.factorial (K+1):Real) = 2 * (1 / (Nat.factorial (K+1):Real)) by ring]
+      apply mul_le_mul_of_nonneg_right _ (by positivity)
+      rw [div_le_iff₀ hK1, hsucc]
+      have hK0 : (0:Real) ≤ (K:Real) := by positivity
+      push_cast
+      linarith
+    calc |Real.exp x' - S|
+        ≤ |x'| ^ (K + 1) * (↑(Nat.succ (K + 1)) / (↑(Nat.factorial (K + 1)) * ↑(K + 1))) := hb
+      _ ≤ 1 * (2 / (Nat.factorial (K + 1) : Real)) :=
+          mul_le_mul hpow hfrac (by positivity) (by positivity)
+      _ = 2 / (Nat.factorial (K + 1) : Real) := one_mul _
+  have hexp : Real.exp (X : Real) = (Real.exp x') ^ n := by
+    have h2m : ((2 : Real) ^ m) ≠ 0 := by positivity
+    have hX : (X : Real) = x' * (2 : Real) ^ m := by
+      rw [hx'_def]; field_simp
+    have hcast : ((n : Nat) : Real) = (2 : Real) ^ m := by
+      rw [hn_def]; push_cast; ring
+    rw [hX, ← hcast, mul_comm x' ((n : Nat) : Real)]
+    exact Real.exp_nat_mul x' n
+  have hmax : max |Real.exp x'| |S| ≤ 4 := by
+    have hx1 : x' ≤ 1 := le_trans (le_abs_self _) hx
+    have hexp_le : Real.exp x' ≤ Real.exp 1 := by
+      rw [Real.exp_le_exp]; exact hx1
+    have hexp_abs : |Real.exp x'| = Real.exp x' := abs_of_pos (Real.exp_pos _)
+    have hdelta1 : 2 / (Nat.factorial (K + 1) : Real) ≤ 1 := by
+      have h2 : (2:Real) ≤ (Nat.factorial (K + 1) : Real) := by
+        have hK10 : (10:Real) ^ 22 ≤ (10:Real) ^ K := by
+          apply pow_le_pow_right₀ (by norm_num) hK22
+        have h22 : (2:Real) ≤ (10:Real) ^ 22 := by norm_num
+        linarith
+      rw [div_le_one hfpos]
+      exact h2
+    have hS_le : |S| ≤ 4 := by
+      have htri : |S| ≤ |Real.exp x'| + |Real.exp x' - S| := by
+        have h := abs_sub (Real.exp x') (Real.exp x' - S)
+        rw [show Real.exp x' - (Real.exp x' - S) = S by ring] at h
+        exact h
+      rw [hexp_abs] at htri
+      have h4 : Real.exp x' < 3 := lt_of_le_of_lt hexp_le exp_one_lt_three'
+      linarith
+    rw [max_le_iff]
+    constructor
+    · rw [hexp_abs]
+      exact (lt_of_le_of_lt hexp_le exp_one_lt_three').le.trans (by norm_num)
+    · exact hS_le
+  have hcast : ((n : Nat) : Real) = (2 : Real) ^ m := by
+    rw [hn_def]; push_cast; ring
+  have hn_le : n ≤ 2 * max 1 A := by
+    have h1 : ((n : Nat) : Real) ≤ 2 * max 1 (A : Real) := by
+      rw [hcast]
+      rw [hXabs] at hm
+      exact hm
+    have h2 : ((2 * max 1 A : Nat) : Real) = 2 * max 1 (A : Real) := by
+      simp only [Nat.cast_mul, Nat.cast_ofNat, Nat.cast_max, Nat.cast_one]
+    rw [← h2] at h1
+    exact_mod_cast h1
+  have hamp : (n : Real) * (4 : Real) ^ (n - 1) ≤ (32 : Real) ^ (A + 1) := by
+    have hM : max 1 A ≤ A + 1 := by omega
+    have hA1 : A + 1 ≤ 2 ^ A := Nat.lt_two_pow_self
+    have h4n : (4 : Real) ^ (n - 1) ≤ (4 : Real) ^ n := by
+      apply pow_le_pow_right₀
+      · norm_num
+      · exact Nat.sub_le n 1
+    have h4n2 : (4 : Real) ^ n ≤ (4 : Real) ^ (2 * max 1 A) := by
+      apply pow_le_pow_right₀
+      · norm_num
+      · exact hn_le
+    have h16 : (4 : Real) ^ (2 * max 1 A) = (16 : Real) ^ (max 1 A) := by
+      rw [pow_mul]; norm_num
+    have hnR : (n : Real) ≤ 2 * ((max 1 A : Nat) : Real) := by
+      have h : (n : Real) ≤ ((2 * max 1 A : Nat) : Real) := by exact_mod_cast hn_le
+      rwa [Nat.cast_mul] at h
+    have hprod : (n : Real) * (4 : Real) ^ (n - 1) ≤ (2 * max 1 A : Real) * (16 : Real) ^ (max 1 A) := by
+      have h16R : (4 : Real) ^ (n - 1) ≤ (16 : Real) ^ (max 1 A) := by
+        calc (4:Real) ^ (n-1) ≤ (4:Real) ^ n := h4n
+          _ ≤ (4:Real) ^ (2 * max 1 A) := h4n2
+          _ = (16:Real) ^ (max 1 A) := h16
+      exact mul_le_mul hnR h16R (by positivity) (by positivity)
+    have hM16 : (2 * max 1 A : Real) * (16 : Real) ^ (max 1 A) ≤ (32 : Real) ^ (A + 1) := by
+      have h1 : (2 * max 1 A : Real) ≤ 2 * (A + 1 : Real) := by
+        have hle : 2 * max 1 A ≤ 2 * (A + 1) := by omega
+        exact_mod_cast hle
+      have h2 : (16 : Real) ^ (max 1 A) ≤ (16 : Real) ^ (A + 1) := by
+        apply pow_le_pow_right₀ (by norm_num)
+        exact_mod_cast hM
+      have h3 : (2 * (A + 1 : Real)) * (16 : Real) ^ (A + 1) ≤ (32 : Real) ^ (A + 1) := by
+        have hA1R : ((A + 1 : Nat) : Real) ≤ (2 : Real) ^ A := by exact_mod_cast hA1
+        have h32 : (32 : Real) ^ (A + 1) = 32 * ((2 : Real) ^ A * (16 : Real) ^ A) := by
+          rw [pow_succ]
+          have h32A : (32 : Real) ^ A = (2 : Real) ^ A * (16 : Real) ^ A := by
+            rw [← mul_pow]; norm_num
+          rw [h32A]; ring
+        have h16 : (2 * (A + 1 : Real)) * (16 : Real) ^ (A + 1) = 32 * (((A + 1 : Nat) : Real) * (16 : Real) ^ A) := by
+          rw [pow_succ]
+          push_cast
+          ring
+        rw [h16, h32]
+        apply mul_le_mul_of_nonneg_left _ (by norm_num)
+        exact mul_le_mul_of_nonneg_right hA1R (by positivity)
+      exact le_trans (mul_le_mul h1 h2 (by positivity) (by positivity)) h3
+    exact le_trans hprod hM16
+  have hpowerr : |Real.exp (X:Real) - S^n| ≤ (2 / (Nat.factorial (K+1):Real)) * (32:Real)^(A+1) := by
+    have h1 := abs_pow_sub_pow_le (Real.exp x') S n
+    rw [← hexp] at h1
+    have h2 : max |Real.exp x'| |S| ^ (n - 1) ≤ (4:Real) ^ (n - 1) := by
+      apply pow_le_pow_left₀ (by positivity) hmax
+    have h3 : |Real.exp x' - S| * (n:Real) * max |Real.exp x'| |S| ^ (n - 1)
+        ≤ (2 / (Nat.factorial (K+1):Real)) * (32:Real)^(A+1) := by
+      have h4 : (n:Real) * max |Real.exp x'| |S| ^ (n - 1) ≤ (32:Real)^(A+1) := by
+        calc (n:Real) * max |Real.exp x'| |S| ^ (n - 1)
+            ≤ (n:Real) * (4:Real)^(n-1) := by
+              apply mul_le_mul_of_nonneg_left h2 (by positivity)
+          _ ≤ (32:Real)^(A+1) := hamp
+      have h5 : |Real.exp x' - S| * (n:Real) * max |Real.exp x'| |S| ^ (n - 1)
+          = |Real.exp x' - S| * ((n:Real) * max |Real.exp x'| |S| ^ (n - 1)) := by ring
+      rw [h5]
+      exact mul_le_mul hdelta h4 (by positivity) (by positivity)
+    exact le_trans h1 h3
+  have hscaled : |(10:Real)^N * Real.exp (X:Real) - (10:Real)^N * S^n|
+      ≤ (10:Real)^N * ((2 / (Nat.factorial (K+1):Real)) * (32:Real)^(A+1)) := by
+    have h1 : (10:Real)^N * Real.exp (X:Real) - (10:Real)^N * S^n
+        = (10:Real)^N * (Real.exp (X:Real) - S^n) := by ring
+    rw [h1, abs_mul]
+    have h2 : |(10:Real)^N| = (10:Real)^N := abs_of_nonneg (by positivity)
+    rw [h2]
+    exact mul_le_mul_of_nonneg_left hpowerr (by positivity)
+  have hfinal : (10:Real)^N * ((2 / (Nat.factorial (K+1):Real)) * (32:Real)^(A+1)) < 1 := by
+    have hKpow : (10:Real)^K = (10:Real)^N * (100:Real)^A * (10:Real)^40 := by
+      have h1 : (10:Real)^(2*A) = (100:Real)^A := by rw [pow_mul]; norm_num
+      rw [hK, pow_add, pow_add, h1]
+    have h100 : (32:Real)^A ≤ (100:Real)^A := pow_le_pow_left₀ (by norm_num) (by norm_num) A
+    have h1040 : (64:Real) < (10:Real)^40 := by norm_num
+    have hdom : (2:Real) * (10:Real)^N * (32:Real)^(A+1) < (Nat.factorial (K+1):Real) := by
+      have h1 : (32:Real)^A * 64 < (100:Real)^A * (10:Real)^40 := by
+        have hle : (32:Real)^A * 64 ≤ (100:Real)^A * 64 :=
+          mul_le_mul_of_nonneg_right h100 (by norm_num)
+        have hlt : (100:Real)^A * 64 < (100:Real)^A * (10:Real)^40 :=
+          mul_lt_mul_of_pos_left h1040 (by positivity)
+        exact lt_of_le_of_lt hle hlt
+      have h2 : (10:Real)^N * ((32:Real)^A * 64) < (10:Real)^N * ((100:Real)^A * (10:Real)^40) :=
+        mul_lt_mul_of_pos_left h1 (by positivity)
+      have h3 : (2:Real) * (10:Real)^N * (32:Real)^(A+1) = (10:Real)^N * ((32:Real)^A * 64) := by
+        rw [pow_succ]; ring
+      have h4 : (10:Real)^N * ((100:Real)^A * (10:Real)^40) = (10:Real)^K := by
+        rw [hKpow]; ring
+      calc (2:Real) * (10:Real)^N * (32:Real)^(A+1)
+          = (10:Real)^N * ((32:Real)^A * 64) := h3
+        _ < (10:Real)^N * ((100:Real)^A * (10:Real)^40) := h2
+        _ = (10:Real)^K := h4
+        _ ≤ (Nat.factorial (K+1):Real) := hfact
+    have heq : (10:Real)^N * ((2 / (Nat.factorial (K+1):Real)) * (32:Real)^(A+1))
+        = ((2:Real) * (10:Real)^N * (32:Real)^(A+1)) / (Nat.factorial (K+1):Real) := by
+      field_simp
+    rw [heq, div_lt_one hfpos]
+    exact hdom
+  exact lt_of_le_of_lt hscaled hfinal
+
+*/
+
 __n: 150 ; /* @effect __n: == 150 */ /* fixed digits used by the fast iexp special case */
 __e: 2718281828459045235360287471352662497757247093699959574966967627724076630353547594571382178525166427427466391932003059921817413596629043572900334295260 ; /* @effect __e: == 2718281828459045235360287471352662497757247093699959574966967627724076630353547594571382178525166427427466391932003059921817413596629043572900334295260 */ /* ⌊e*10^__n⌋ */
-__terms: 20 + n->K ; /* @effect __terms: N == (6*(N+20)+4)/5+10 @assume TEMPORARY: fbm_verify times out at whnf (checker scaling, task 5); revert to proved form when the checker scales */ /* n __terms == ceil(6*(n+20)/5)+10 */
+__terms: 20 + n->K ; /* @effect __terms: N == (6*(N+20)+4)/5+10 */ /* n __terms == ceil(6*(n+20)/5)+10 */
 
-/*
- * Arithmetic shift right by one is ⌊x/2⌋ (rewritten from the old
- * dup-compare-dip-dispatch form; verified equivalent on the
- * interpreter, including negative odd values).
- */
-__floor_half:
-  1 >>
-; /* @effect __floor_half: X == X>>1 */ /* x __floor_half == ⌊x/2⌋ */
-
-/*
- * Repeatedly halve u/v until |u| <= v, returning the halving count m.
- * This keeps the exponential series in the stable |x| <= 1 regime.
- */
-__reduce:
-  q<
-  over abs over >
-  [ dup 2 * nip q> ++ __reduce ]
-  [ q> ]
-  branch
-; .unsafe /* @effect __reduce: U V M == U2 V2 M2 @by-axiom "recursive halving with queue ops q</q> unmodeled; no spec for the halving loop" */
-
-/* Reduce p/q by gcd so repeated squaring stays manageable. */
-__frac_reduce:
-  dup2 gcd
-  dup q<
-  dupd / nip
-  q> swapd /
-  swap
-; /* @effect __frac_reduce: P Q == P2 Q2 @by-axiom "queue ops q</q> unmodeled; gcd-reduced fraction not provable" */
-
-__square_step:
-  dup * q<
-  dup * q>
-  __frac_reduce
-; /* @effect __square_step: P Q == P2 Q2 @by-axiom "squaring with queue ops unmodeled; __frac_reduce callee is unproven" */
-
-__square_loop:
-  dup
-  [ -- bury __square_step dig __square_loop ]
-  [ drop ]
-  branch
-; /* @effect __square_loop: P Q M == P2 Q2 @by-axiom "recursive squaring loop; __square_step callee is unproven" */
-
-/*
- * Queue layout during the series loop is rem? u v, with v at the top.
- * The step itself only mutates p q t k on the data stack.
- */
-__series_step:
-  dup
-  q> dup [ *
-  swap [
-  swap dup [
-  swap dup [
-  dig [
-  dig * +
-  ] dip ] dip *
-  ] dip ] dip ] dip q> dup q< swap q< swap [*]
-  dip ++
-; .unsafe /* @effect __series_step: P Q T K == P2 Q2 T2 K2 @by-axiom "nested literal-evals with .unsafe queue layout; series step not provable" */
-
-__series_loop:
-  dup
-  [
-    --
-    q> q> dig [
-    [__series_step] dipd
-    ] dip bury q< q<
-    __series_loop
-  ]
-  [drop]
-  branch
-; .unsafe /* @effect __series_loop: P Q T K R == P2 Q2 T2 K2 @by-axiom "recursive series loop with .unsafe queue layout; __series_step is parked" */
-
-__series:
-  rot
-  dup [ swap [
-  swap [ 1 1 rot 1 ] dip
-  __series_loop
-  drop2
-  ] dip ] dip drop2
-; /* @effect __series: U V K == P Q @by-axiom "__series_loop callee is unproven; series sum not provable" */
-
-__parts:
-  [ __terms ] dipd
-  rot [ swap
-  0 __reduce
-  ] dip
-  swap [
-  __series
-  ] dip
-  __square_loop
-; /* @effect __parts: N U V == P Q @by-axiom "__reduce/__series/__square_loop callees are unproven; exponential parts not provable" */
+/* Binary log, H3 fallback (a copy of `ilb`'s body/effect): `nexp` uses
+ * `__log2(|X|) + 1` for the halving count instead of the plan's
+ * `__halvecount` word, which was verified to compute ⌊log2⌋, not ⌈log2⌉.
+ * The extra halving for powers of 2 is harmless. Proven in-file via
+ * @by-induction N >> 1 (Phase 2, 2026-12-08): the floor-log helpers
+ * (`shr_toNat`/`shr_nonneg`, `floor_log2_base/step`) live in
+ * `Fbm.Arith` — the single source of truth shared with `log.ffp` —
+ * so the >>1 arm's hardcoded helper names resolve with no duplication. */
+__log2: dup 1 > [ 1 >> __log2 ++ ] [ drop 0 ] branch ; /* @effect __log2: N == ⌊log2(N)⌋₀ requires 0 <= N @by-induction N >> 1 */
 
 /*
  * fixed-precision fast path for floored exponentials
@@ -111,11 +485,59 @@ iexp:
 ; /* @effect iexp: X == 2718281828459045235360287471352662497757247093699959574966967627724076630353547594571382178525166427427466391932003059921817413596629043572900334295260^X/10^(X*150) requires 0 <= X ∧ 10^(X*150) != 0 @by-proof have h10 : (10 : Int) ^ (X*150).toNat ≠ 0 := (by induction (X*150).toNat with | zero => decide | succ k ih => rw [Int.pow_succ]; exact Int.mul_ne_zero ih (by decide));
    fbm_verify */ /* x iexp == ⌊eˣ⌋ */
 
+/*
+ * Horner-form Taylor series loop (countdown exp, Phase 1).
+ * State (bottom -> top): U V P Q N. One step (countdown value N):
+ *   P' = V*N*Q + U*P, Q' = V*N*Q, N' = N - 1.
+ * Base (N = 0): return U V P Q. Starting from P = Q = 1, after K
+ * steps P/Q = Σ_{j=0}^{K} (U/V)^j/j! (the Taylor partial sum).
+ * The queue is LIFO (q< pushes, q> pops the most recently pushed
+ * value — see engine.ts queuePush/queuePop): the step stashes N, Q, P
+ * in the queue, duplicates U, V for preservation, and pulls values
+ * back in reverse order. Queue-using shuffles (dup2/dig/rot) are safe
+ * with a non-empty queue under LIFO. Verified numerically (652-case
+ * grid: 0 mismatches vs the old `nexp`) and proven in probe
+ * /tmp/p1_horner.ffp via @by-induction N - 1 (Phase 3 flips the clause).
+ */
+__horner: dup [ dup q< q< q< q< dup2 q> q> q> rot q< dig * swap * dup q> swap q< dig * + q> q> -- __horner ] [ drop ] branch ; /* @effect __horner: U V P Q N == U V hornerP(U,V,P,Q,N) hornerQ(V,Q,N) requires 0 <= N @by-induction N - 1 */
+
+/*
+ * Squaring loop (countdown exp, Phase 1). State (P Q N); step
+ * P' = P*P, Q' = Q*Q, N' = N - 1; output (P^(2^N), Q^(2^N)).
+ * No `gcd` (exact squaring needs no reduction). Proven in probe
+ * /tmp/p0g_shift.ffp via @by-induction N - 1 (proven in-file, Phase 4, 2026-12-07).
+ */
+__square_loop2: dup [ q< dup * swap dup * swap q> -- __square_loop2 ] [ drop ] branch ; /* @effect __square_loop2: P Q N == P^(1<<N) Q^(1<<N) requires 0 <= N @by-induction N - 1 */
+
+/*
+ * Countdown exp (Phase 1 restructure): halve X to |X| <= 1 (m halvings
+ * via __log2), Taylor series via __horner, square back m times, scale.
+ * Old words (__reduce/__series/__square_loop/__parts, __frac_reduce,
+ * __square_step, __series_step, __series_loop, __floor_half) deleted
+ * 2026-12-07 (Phase 6 pulled forward) to free heartbeats for __horner.
+ * Term count (2026-12-08 fix): K = N + 2*|X| + 40, growing with |X|
+ * as well as N. The old K = (6*(N+20)+4)/5+10 depended on N only, so
+ * the word was WRONG for large |X| at fixed N: (N=0, X=100) was off
+ * by -27, (N=0, X=1000) wildly wrong — the Taylor error is amplified
+ * by the 2^m squarings. With K = N + 2|X| + 40, (K+1)! >= 10^K
+ * (induction) dominates 10^N * exp(X) * 2^m, so the remainder after
+ * squaring stays below 1 ulp at scale 10^N. The standalone `__terms`
+ * word below still states the old N-only formula and is no longer
+ * used by `nexp` (the count is computed inline).
+ */
 nexp:
   swap dup q< swap
-  1 __parts
+  dup abs dup 1 > [ __log2 ++ ] [ drop 0 ] branch
+  dup q<
+  rot 40 + swap dup abs 2 * dig + rot
+  2 swap ^
+  swap rot 1 1 rot
+  __horner
+  q>
+  __square_loop2
+  q< q< drop2 q> q>
   q> p/q*S
-; /* @effect nexp: N X == ⌊10^N * exp(X)⌋₀ @by-axiom "__parts callee is unproven" */
+; /* @effect nexp: N X == ⌊10^N * exp(X)⌋₀ requires 0 <= N @by-axiom "exact floor needs a Diophantine lower bound (not in Mathlib); error-bound effect not expressible (bare output var cannot be pinned by an inequality ensures)" */
 
 ncosh:
   [ nexp ] [ -1 * nexp ] bi2
