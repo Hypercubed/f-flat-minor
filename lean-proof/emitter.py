@@ -1554,6 +1554,7 @@ class Effect:
         self.slots = []
         self.where_eqs = []
         self.ensures_lean = None
+        self.ensures_lean_raw = None
         self.cond_lean = None
         self.head = "Spec"
 
@@ -1746,7 +1747,19 @@ class Effect:
             try:
                 self.where_eqs = parse_where_clauses(self.where_text)
             except ValueError as ex:
-                return self.problem(str(ex))
+                # Raw-inequality `ensures` (e.g. an error bound): the
+                # where text is not equational clauses, so it cannot
+                # be output-substituted; it rides the macro statement
+                # verbatim as a Lean term instead (the macro's
+                # `ensures` accepts any term). Only the
+                # "not an equation" failure falls back here; other
+                # parse errors (empty conjunct, non-variable LHS)
+                # still fail loudly.
+                if "is not an equation" in str(ex):
+                    self.ensures_lean_raw = self.where_text.strip()
+                    self.where_eqs = []
+                else:
+                    return self.problem(str(ex))
             in_vars = set()
             for e in self.in_elems:
                 if _parse_quot_slot(e) is None and _quot_rest_name(e) is None:
@@ -2549,6 +2562,8 @@ class Effect:
             parts.append(f"requires {self.cond_lean}")
         if self.ensures_lean is not None:
             parts.append(f"ensures ({self.ensures_lean})")
+        elif self.ensures_lean_raw is not None:
+            parts.append(f"ensures ({self.ensures_lean_raw})")
         if self.is_error:
             parts.append("error")
         elif self.by_induction is not None and self.head == "SpecExact":

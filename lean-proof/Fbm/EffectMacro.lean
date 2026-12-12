@@ -42,7 +42,7 @@ syntax (name := fbmEffect) "fbm_effect " ident term
 def FbmEff.stoplist : List Name :=
   [`length, `toNat, `tmod, `tdiv, `land, `lor, `xor, `lnot, `shl, `shr,
    `min, `max, `gcd, `sqrt, `Fbm, `SpecHist2, `SpecIter, `intRange,
-   `iterates, `fact, `ilog2, `ilog10,
+   `iterates, `fact, `ilog2, `ilog10, `hornerP, `hornerQ,
    `Tok, `IOAction, `List, `Int, `Nat, `Stack, `Oracle, `In, `Defs, `Spec,
    `True, `False, `hw, `qq, `defs, `rest, `tail, `o]
 
@@ -1333,7 +1333,7 @@ def FbmEff.elabInduction (stx thmStx progStx patStx : Syntax) : CommandElabM Uni
           gens := gens.push (mkIdent v)
       -- `by_cases` bullets cannot follow `;` (probed), so the rec arm
       -- uses tactic `if h : ... then ... else ...` (same hypotheses).
-      -- File-local `@lean` helpers (`shr_toNat`, `shr_nonneg`, `shr`)
+      -- Shared helpers in `Fbm.Arith` (`shr_toNat`, `shr_nonneg`, `shr`)
       -- and `Nat.strongRecOn` splice as scope-free `mkIdent`s: as
       -- quasiquote literals they carry macro scopes (`✝`) and miss
       -- the file-local/global env entries (probed on `ilb`), while
@@ -1360,7 +1360,7 @@ def FbmEff.elabInduction (stx thmStx progStx patStx : Syntax) : CommandElabM Uni
           gens := gens.push (mkIdent v)
       -- tdiv-countdown (`ilog`, `N / 10`): mirrors the `isShr` branch
       -- with `tdiv $tI 10` as the recursive argument, split on
-      -- `10 ≤ $tI`, and the file-local `tdiv10_toNat` / `tdiv10_nonneg`
+      -- `10 ≤ $tI`, and the `Fbm.Arith` helpers `tdiv10_toNat` / `tdiv10_nonneg`
       -- helpers spliced scope-free (same macro-scope rationale as `shr`).
       -- One deliberate difference (`ilog`'s guard is the composed
       -- `10 >=` = `lt` + `not`, not a single `gt`): the branch flag is
