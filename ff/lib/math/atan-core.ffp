@@ -7,15 +7,6 @@
  */
 
 /* @lean
-theorem sub2_toNat (a : Int) (h : 0 < a) : (a - 2).toNat = a.toNat - 2 := by
-  have h0 : 0 ≤ a := by omega
-  have ha : a = ((a.toNat : Nat) : Int) := (Int.toNat_of_nonneg h0).symm
-  have h2 : (2 : Int) = ((2 : Nat) : Int) := by norm_cast
-  rw [ha, h2, Int.toNat_sub, Int.toNat_natCast]
-theorem sub2_toNat_lt (a : Int) (h : 0 < a) (m : Nat)
-    (e : a.toNat = m) : (a - 2).toNat < m := by
-  have h1 := sub2_toNat a h
-  omega
 def tailP (u2 p q odd v2 : Int) : Int :=
   if 0 < odd then tailP u2 ((q*v2) - (p*(odd*u2))) (q*(odd*v2)) (odd-2) v2 else p
 termination_by odd.toNat

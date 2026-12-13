@@ -16,7 +16,7 @@ __factor_by_2: 0 __(factor_by_2) ; /* @effect __factor_by_2: N == D S @by-axiom 
 
 __nrand: over - rand + ; /* @effect __nrand: LO HI == R @by-shape "inlines rand oracle primitive; IO word inside a defined word" */
 
-__(powmod_loop): /* @effect __(powmod_loop): ACC A D == ACC2 @by-axiom "modular exponentiation loop step; n lives on the queue (unmodeled); result not provable" */
+__(powmod_loop):
   dup zero?
   [drop2]
   [
@@ -24,7 +24,7 @@ __(powmod_loop): /* @effect __(powmod_loop): ACC A D == ACC2 @by-axiom "modular 
     swap dup *  q> dup q< % swap 1 >>
     __(powmod_loop)
   ]
-  branch ; .unsafe
+  branch ; .unsafe /* @effect __(powmod_loop): ACC A D == ACC2 @by-axiom "modular exponentiation loop step; n lives on the queue (unmodeled); result not provable" */
 
 __powmod:
   rot [ swap 1 rot __(powmod_loop) ] dip swap

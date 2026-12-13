@@ -95,13 +95,6 @@ theorem cbrt_lt_succ_cube {X : Int} (hX : 0 ≤ X) : X < (Fbm.cbrt X + 1) ^ 3 :=
   push_cast at h'
   exact h'
 
-/-- Cubing is monotone on nonneg `Int` (proved by `nlinarith`; the named
-    `pow_le_pow_left₀` is not in the generated file's import scope). -/
-theorem cube_mono {a b : Int} (ha : 0 ≤ a) (hab : a ≤ b) : a ^ 3 ≤ b ^ 3 := by
-  nlinarith [hab, ha, mul_nonneg ha ha,
-    mul_nonneg ha (show (0 : Int) ≤ b - a by omega),
-    mul_nonneg (show (0 : Int) ≤ b - a by omega) (show (0 : Int) ≤ b - a by omega)]
-
 /-- `Fbm.cbrt X ≥ 0` for `X ≥ 0`. -/
 theorem cbrt_nonneg {X : Int} (hX : 0 ≤ X) : 0 ≤ Fbm.cbrt X := by
   have hdef : Fbm.cbrt X = (Fbm.cbrtNat X.toNat : Int) := by
@@ -161,33 +154,6 @@ theorem cbrt_neg {X : Int} : Fbm.cbrt (-X) = -Fbm.cbrt X := by
 /-- `Fbm.cbrt X = X` for `|X| ≤ 1` (the `icbrt` small case). -/
 theorem cbrt_small {X : Int} (h : X ≤ 1 ∧ -1 ≤ X) : Fbm.cbrt X = X := by
   rcases (by omega : X = -1 ∨ X = 0 ∨ X = 1) with rfl | rfl | rfl <;> rfl
-
-/-- `Fbm.floor` of the `Real` literals `1`, `-1`, `0` (the `icbrt` small cases
-    reduce the post to `⌊1⌋₀` / `⌊-1⌋₀` / `⌊0⌋₀`, where `floor_intCast` does not
-    match because the argument is a `Real` literal, not an `Int` cast). -/
-@[simp] theorem floor_real_one : Fbm.floor (1 : Real) = 1 := by
-  simpa using Fbm.floor_intCast (1 : Int)
-@[simp] theorem floor_real_neg_one : Fbm.floor (-1 : Real) = -1 := by
-  simpa using Fbm.floor_intCast (-1 : Int)
-@[simp] theorem floor_real_zero : Fbm.floor (0 : Real) = 0 := by
-  simpa using Fbm.floor_intCast (0 : Int)
-
-theorem tdiv_eq_ediv {a b : Int} (ha : 0 ≤ a) (hb : 0 < b) : tdiv a b = a / b := by
-  have tmod_eq : tmod a b = a % b := by
-    unfold tmod
-    have hn : ¬ a < 0 := by omega
-    simp only [hn, ite_false]
-    have ha' : ((a.natAbs : Nat) : Int) = a := Int.natAbs_of_nonneg ha
-    have hb' : ((b.natAbs : Nat) : Int) = b := Int.natAbs_of_nonneg (le_of_lt hb)
-    show ((a.natAbs % b.natAbs : Nat) : Int) = a % b
-    rw [Int.natCast_emod, ha', hb']
-  unfold tdiv
-  simp only [show b ≠ 0 by omega, ite_false]
-  rw [tmod_eq]
-  have hround : a % b + b * (a / b) = a := Int.emod_add_mul_ediv a b
-  have hsub : a - a % b = b * (a / b) := by omega
-  rw [hsub, Int.mul_comm]
-  exact Int.mul_ediv_cancel _ (by omega : b ≠ 0)
 
 /-- The Newton step, as the word computes it (all divisions are
     truncating; for `0 ≤ X`, `0 < N` they are Euclidean `/`). -/
@@ -273,8 +239,12 @@ theorem newton_step_ge {X N : Int} (hX : 0 ≤ X) (hN : 1 ≤ N)
 */
 
 __closer: dup2 2 ^ / over 2 * + 3 / ; /* @effect __closer: X N == X N T requires N^2 != 0 ensures T = (X/N^2+N*2)/3 */
-__loop: __closer dup2 > [ nip __loop ] ? ; /* @effect __loop: X N == X M T requires 0 < X ∧ 0 < N ∧ cbrt(X) <= N ensures M = cbrt(X) ∧ T = (X/(cbrt(X))^2+(cbrt(X))*2)/3 @by-proof (have hX : (0 : Int) < X := (by omega); have hN : (0 : Int) < N := (by omega); have hle : Fbm.cbrt X ≤ N := (by omega); have hX0 : (0 : Int) ≤ X := (by omega); have hN1 : (1 : Int) ≤ N := (by omega); have key : ∀ (m : Nat) (N : Int) (qq : Stack), 0 < N → Fbm.cbrt X ≤ N → N.toNat = m → Spec (_x5f__loopProg lit0) (fun st qu x x_1 acts d => st = N :: X :: rest ∧ qu = qq ∧ acts = [] ∧ d = defs) (fun s' q' acts' d' => s' = [tdiv (tdiv X (Fbm.cbrt X ^ 2) + Fbm.cbrt X * 2) 3] ++ [Fbm.cbrt X] ++ [X] ++ rest ∧ q' = qq ∧ acts' = [] ∧ d' = defs) := (by intro m; induction m using Nat.strongRecOn with | ind m ih => (intro N qq hN hle htoNat; have hN1i : (1 : Int) ≤ N := (by omega); if hT : tdiv (tdiv X (N ^ 2) + N * 2) 3 < N then (have hN3 : X < N ^ 3 := (by by_contra hcon; push_neg at hcon; have hge : tdiv (tdiv X (N ^ 2) + N * 2) 3 ≥ N := newton_step_ge hX0 hN1i hcon; omega); have hTge : Fbm.cbrt X ≤ tdiv (tdiv X (N ^ 2) + N * 2) 3 := newton_step_ge_root hX0 hN1i hN3; have hTpos : 0 < tdiv (tdiv X (N ^ 2) + N * 2) 3 := (by have hc1 : 1 ≤ Fbm.cbrt X := (by have hdef : Fbm.cbrt X = (Fbm.cbrtNat X.toNat : Int) := (by unfold Fbm.cbrt; rw [if_pos hX0]); rw [hdef]; have h := cbrtNat_pos (n := X.toNat) (by omega : 1 ≤ X.toNat); exact_mod_cast h); omega); have hTtoNat : (tdiv (tdiv X (N ^ 2) + N * 2) 3).toNat < m := (by rw [← htoNat]; exact (Int.toNat_lt_toNat (by omega : (0 : Int) < N)).mpr hT); have ihCall := ih (tdiv (tdiv X (N ^ 2) + N * 2) 3).toNat hTtoNat (tdiv (tdiv X (N ^ 2) + N * 2) 3) qq hTpos hTge rfl; fbm_verify [_x5f__closer_effect, ihCall, ih]) else (have hNeq : N = Fbm.cbrt X := (by by_contra hne; have hgt : Fbm.cbrt X < N := (by omega); have hN3 : X < N ^ 3 := (by have h1 : X < (Fbm.cbrt X + 1) ^ 3 := cbrt_lt_succ_cube hX0; have hc0 : (0 : Int) ≤ Fbm.cbrt X := cbrt_nonneg hX0; have h2 : (Fbm.cbrt X + 1) ^ 3 ≤ N ^ 3 := cube_mono (by omega : (0 : Int) ≤ Fbm.cbrt X + 1) (by omega : Fbm.cbrt X + 1 ≤ N); omega); have hTlt : tdiv (tdiv X (N ^ 2) + N * 2) 3 < N := newton_step_lt hX0 hN1i hN3; omega); fbm_verify [_x5f__closer_effect]))); exact key N.toNat N qq hN hle rfl) */
-__cbrtn: dup 3 / dup 0 = [ drop dup sgn ] ? __loop drop nip ; /* @effect __cbrtn: X == M requires 0 < X ensures M = cbrt(X) @by-proof (
+/* @proof cbrt_loop_proof
+(have hX : (0 : Int) < X := (by omega); have hN : (0 : Int) < N := (by omega); have hle : Fbm.cbrt X ≤ N := (by omega); have hX0 : (0 : Int) ≤ X := (by omega); have hN1 : (1 : Int) ≤ N := (by omega); have key : ∀ (m : Nat) (N : Int) (qq : Stack), 0 < N → Fbm.cbrt X ≤ N → N.toNat = m → Spec (_x5f__loopProg lit0) (fun st qu x x_1 acts d => st = N :: X :: rest ∧ qu = qq ∧ acts = [] ∧ d = defs) (fun s' q' acts' d' => s' = [tdiv (tdiv X (Fbm.cbrt X ^ 2) + Fbm.cbrt X * 2) 3] ++ [Fbm.cbrt X] ++ [X] ++ rest ∧ q' = qq ∧ acts' = [] ∧ d' = defs) := (by intro m; induction m using Nat.strongRecOn with | ind m ih => (intro N qq hN hle htoNat; have hN1i : (1 : Int) ≤ N := (by omega); if hT : tdiv (tdiv X (N ^ 2) + N * 2) 3 < N then (have hN3 : X < N ^ 3 := (by by_contra hcon; push_neg at hcon; have hge : tdiv (tdiv X (N ^ 2) + N * 2) 3 ≥ N := newton_step_ge hX0 hN1i hcon; omega); have hTge : Fbm.cbrt X ≤ tdiv (tdiv X (N ^ 2) + N * 2) 3 := newton_step_ge_root hX0 hN1i hN3; have hTpos : 0 < tdiv (tdiv X (N ^ 2) + N * 2) 3 := (by have hc1 : 1 ≤ Fbm.cbrt X := (by have hdef : Fbm.cbrt X = (Fbm.cbrtNat X.toNat : Int) := (by unfold Fbm.cbrt; rw [if_pos hX0]); rw [hdef]; have h := cbrtNat_pos (n := X.toNat) (by omega : 1 ≤ X.toNat); exact_mod_cast h); omega); have hTtoNat : (tdiv (tdiv X (N ^ 2) + N * 2) 3).toNat < m := (by rw [← htoNat]; exact (Int.toNat_lt_toNat (by omega : (0 : Int) < N)).mpr hT); have ihCall := ih (tdiv (tdiv X (N ^ 2) + N * 2) 3).toNat hTtoNat (tdiv (tdiv X (N ^ 2) + N * 2) 3) qq hTpos hTge rfl; fbm_verify [_x5f__closer_effect, ihCall, ih]) else (have hNeq : N = Fbm.cbrt X := (by by_contra hne; have hgt : Fbm.cbrt X < N := (by omega); have hN3 : X < N ^ 3 := (by have h1 : X < (Fbm.cbrt X + 1) ^ 3 := cbrt_lt_succ_cube hX0; have hc0 : (0 : Int) ≤ Fbm.cbrt X := cbrt_nonneg hX0; have h2 : (Fbm.cbrt X + 1) ^ 3 ≤ N ^ 3 := cube_mono (by omega : (0 : Int) ≤ Fbm.cbrt X + 1) (by omega : Fbm.cbrt X + 1 ≤ N); omega); have hTlt : tdiv (tdiv X (N ^ 2) + N * 2) 3 < N := newton_step_lt hX0 hN1i hN3; omega); fbm_verify [_x5f__closer_effect]))); exact key N.toNat N qq hN hle rfl)
+*/
+__loop: __closer dup2 > [ nip __loop ] ? ; /* @effect __loop: X N == X M T requires 0 < X ∧ 0 < N ∧ cbrt(X) <= N ensures M = cbrt(X) ∧ T = (X/(cbrt(X))^2+(cbrt(X))*2)/3 @by-proof cbrt_loop_proof */
+/* @proof cbrt_cbrtn_proof
+(
   have hX0 : (0 : Int) ≤ X := (by omega);
   if h : tdiv X 3 = 0 then
     (have hXlt3 : X < 3 := (by have h1 : X / 3 = 0 := (by rw [← tdiv_eq_ediv hX0 (by omega : (0 : Int) < 3)]; exact h); omega);
@@ -285,9 +255,12 @@ __cbrtn: dup 3 / dup 0 = [ drop dup sgn ] ? __loop drop nip ; /* @effect __cbrtn
      have hcr : Fbm.cbrt X ≤ tdiv X 3 := (by rw [tdiv_eq_ediv hX0 (by omega : (0 : Int) < 3)]; exact cbrt_le_div3 hX3);
      have hNpos : 0 < tdiv X 3 := (by rw [tdiv_eq_ediv hX0 (by omega : (0 : Int) < 3)]; omega);
      fbm_verify [_x5f__loop_effect])
-) */
+)
+*/
+__cbrtn: dup 3 / dup 0 = [ drop dup sgn ] ? __loop drop nip ; /* @effect __cbrtn: X == M requires 0 < X ensures M = cbrt(X) @by-proof cbrt_cbrtn_proof */
 
-icbrt: dup sgn swap over * dup 1 > [ __cbrtn ] ? * ; /* @effect icbrt: X == ⌊cbrt(X)⌋₀ @by-proof (
+/* @proof cbrt_icbrt_proof
+(
   if hpos : 0 < X then
     (if h1 : 1 < X then
        (fbm_verify [_x5f__cbrtn_effect])
@@ -307,4 +280,6 @@ icbrt: dup sgn swap over * dup 1 > [ __cbrtn ] ? * ; /* @effect icbrt: X == ⌊c
           (have hXm1 : X = -1 := (by omega);
            have hcr : Fbm.cbrt X = -1 := (by rw [hXm1]; exact cbrt_small ⟨by omega, by omega⟩);
            fbm_verify [_x5f__cbrtn_effect])))
-) */ /* x icbrt == ⌊cbrt(x)⌋₀ */
+)
+*/
+icbrt: dup sgn swap over * dup 1 > [ __cbrtn ] ? * ; /* @effect icbrt: X == ⌊cbrt(X)⌋₀ @by-proof cbrt_icbrt_proof */ /* x icbrt == ⌊cbrt(x)⌋₀ */

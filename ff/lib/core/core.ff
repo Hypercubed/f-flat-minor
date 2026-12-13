@@ -1,5 +1,5 @@
-/* New-syntax effect annotations (Nov 20, 2026) sit above each
-   definition, next to the existing old-syntax comment (kept for
+/* New-syntax effect annotations (Nov 20, 2026) sit with each
+   definition (after its `;`), next to the existing old-syntax comment (kept for
    now). The @effect tag is read by the Lean generator; the plain
    effect tag (no @) is a statement the generator skips until
    Phase 8 (quotations). Recursive definitions are not annotated:
@@ -59,8 +59,7 @@ falsey?: zero? ; .inline /* @effect falsey?: N == N=0 */
 >=: < not ; .inline /* @effect >=: A B == F ensures F = if A < B then 0 else 1 */
 
 sort2: dup2 > [swap] ? ; .inline /* @effect sort2: A B == X Y ensures X = if A < B then A else B ∧ Y = if A < B then B else A */
-/* @effect between?: LO HI N == F ensures F = if LO < HI then (if LO < N ∧ N < HI then 1 else 0) else (if HI < N ∧ N < LO then 1 else 0) */
-between?: [sort2] dip swap dupd < bury < and ; .inline
+between?: [sort2] dip swap dupd < bury < and ; .inline /* @effect between?: LO HI N == F ensures F = if LO < HI then (if LO < N ∧ N < HI then 1 else 0) else (if HI < N ∧ N < LO then 1 else 0) */
 
 /* binary operators */
 bxor: dup2 ~ & rot ~ & | ; /* @effect bxor: A B == A⊕B */
@@ -77,9 +76,7 @@ and_also: [ sip swap ] dip swap [eval] [ drop2 false ] branch ; .inline /* @effe
 
 /* branching */
 choose: rot [ swap ] ? drop ; .inline  /* @effect choose: F A B == X ensures X = if F != 0 then A else B */
-/* @effect branch: ..R F [..R -- ..S] [..R -- ..T] == ..S requires F != 0 */
-/* @effect branch: ..R F [..R -- ..S] [..R -- ..T] == ..T requires F == 0 */
-branch: choose eval ; .inline
+branch: choose eval ; .inline /* @effect branch: ..R F [..R -- ..S] [..R -- ..T] == ..S requires F != 0 */ /* @effect branch: ..R F [..R -- ..S] [..R -- ..T] == ..T requires F == 0 */
 
 /* stack */
 empty?: depth zero? ; /* @effect empty?: ..R == ..R #R=0 */
@@ -93,12 +90,12 @@ loop: _loop drop ; /* @effect loop: A [X -- F X] N == iterates(F,N,A) [X -- F X]
 times: loop drop ; /* @effect times: A [X -- F X] N == iterates(F,N,A) when 0 <= N */
 seq: swap times ; /* @effect seq: A N [X -- F X] == iterates(F,N,A) when 0 <= N */
 
-/* @effect range: A B == intRange(A,B+1) when 0 <= B - A
-   @by-proof have hBA : ((B - A).toNat : Int) = B - A := Int.toNat_of_nonneg hw; have hAdd : A + (B - A) = B := (by omega);
+/* @proof range_proof
+   have hBA : ((B - A).toNat : Int) = B - A := Int.toNat_of_nonneg hw; have hAdd : A + (B - A) = B := (by omega);
    fbm_verify [seq_effect, succ_effect] */
-range: over - [succ] seq ;
+range: over - [succ] seq ; /* @effect range: A B == intRange(A,B+1) when 0 <= B - A @by-proof range_proof */
 
-/* @effect count: N == intRange(0,N+1) when 0 <= N
-   @by-proof have hN : (N + 1).toNat = N.toNat + 1 := (by omega); have hcast : ((N.toNat : Int)) = N := Int.toNat_of_nonneg hw; simp_all;
+/* @proof count_proof
+   have hN : (N + 1).toNat = N.toNat + 1 := (by omega); have hcast : ((N.toNat : Int)) = N := Int.toNat_of_nonneg hw; simp_all;
    fbm_verify [seq_effect, succ_effect] */
-count: 0 swap ++ [succ] seq drop ; 
+count: 0 swap ++ [succ] seq drop ; /* @effect count: N == intRange(0,N+1) when 0 <= N @by-proof count_proof */
