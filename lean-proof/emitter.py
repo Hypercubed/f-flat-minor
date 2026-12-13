@@ -837,6 +837,14 @@ def _split_proof_clauses(body):
     return core, by_proof, by_ind, assume, by_shape
 
 
+# One identifier rule for @proof block names, shared by extraction
+# (definition) and @by-proof reference resolution, so every definable
+# name is referenceable and vice versa. Apostrophes are included --
+# Lean identifiers allow primes (proof'), as the expression
+# tokenizer's ident rule already does; dots allow namespaced names.
+_PROOF_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_'.]*")
+
+
 def extract_effects(text):
     """Strip ordinary /* */ comments, keeping @effect bodies.
     Returns (effects_list, lean_blocks, proof_blocks,
@@ -872,6 +880,11 @@ def extract_effects(text):
                 proof_blocks.append(
                     (line, None, None, m.start(),
                      "@proof block has no name"))
+                continue
+            if not _PROOF_NAME_RE.fullmatch(pname):
+                proof_blocks.append(
+                    (line, pname, None, m.start(),
+                     "name is not a valid identifier"))
                 continue
             pbody = re.sub(r"\s*\n\s*", " ", pbody)
             try:
@@ -2795,7 +2808,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             continue
         if by_proof is not None:
             ref = by_proof.strip()
-            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", ref):
+            if _PROOF_NAME_RE.fullmatch(ref):
                 ref_owner = _segment_at(segments, eff_off)
                 ref_key = (ref_owner, ref)
                 if ref_key in proof_block_poisoned:
