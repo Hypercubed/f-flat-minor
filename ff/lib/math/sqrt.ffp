@@ -32,8 +32,7 @@ def Fbm.sqrt (a : Int) : Int := isqrt a
 */
 
 /* Exact integer square root via recursive digit-by-digit refinement. */
-/* @effect __base: N == 2*⌊sqrt(N>>2)⌋₀ requires 0 <= N @assume same n/4 strong induction as __next (mutual cluster: neither member proves without it) */
-__base: 2 >> __next 1 << ;
+__base: 2 >> __next 1 << ; /* @effect __base: N == 2*⌊sqrt(N>>2)⌋₀ requires 0 <= N @assume same n/4 strong induction as __next (mutual cluster: neither member proves without it) */
 
 __pick:
   dup ++ dup * /* n x (x+1)² */
@@ -43,26 +42,24 @@ __pick:
   ? /* else x */
 ; /* @effect __pick: N X == Y ensures Y = if (X+1)*(X+1) <= N then X+1 else X */ /* n x __pick == ⌊sqrt(n)⌋₀ */
 
-/* @effect __next: N == ⌊sqrt(N)⌋₀ requires 0 <= N @assume strong induction on n with n/4 step beyond N-1/R.length patterns */
 __next:
   dup 1 > [ /* n if n < 2 */
     dup /* n n */
     __base
     __pick
   ] ?
-;
+; /* @effect __next: N == ⌊sqrt(N)⌋₀ requires 0 <= N @assume strong induction on n with n/4 step beyond N-1/R.length patterns */
 
-/* @effect isqrt: X == ⌊sqrt(X)⌋₀ requires 0 <= X */
 isqrt:
   dup 0 < [ 1 0 / ] ? /* error: negative input */
-  __next ;
+  __next ; /* @effect isqrt: X == ⌊sqrt(X)⌋₀ requires 0 <= X */
 
-/* @effect isqrtrem: X == ⌊sqrt(X)⌋₀ X-⌊sqrt(X)⌋₀^2 requires 0 <= X */
-isqrtrem: dup isqrt tuck 2 ^ - ;
+isqrtrem: dup isqrt tuck 2 ^ - ; /* @effect isqrtrem: X == ⌊sqrt(X)⌋₀ X-⌊sqrt(X)⌋₀^2 requires 0 <= X */
 
-/* @effect nsqrt: N X == ⌊sqrt(X*10^(2*N))⌋₀ requires 0 <= X ∧ 0 <= N @by-proof have harg : (0:Int) ≤ X * 10 ^ (N*2).toNat := Int.mul_nonneg hw.1 (Int.pow_nonneg (by decide));
+/* @proof nsqrt_proof
+   have harg : (0:Int) ≤ X * 10 ^ (N*2).toNat := Int.mul_nonneg hw.1 (Int.pow_nonneg (by decide));
    fbm_verify */
 nsqrt:
   dup 0 < [ 1 0 / ] ? /* error: negative input */
   swap n->S2 * isqrt
-;
+; /* @effect nsqrt: N X == ⌊sqrt(X*10^(2*N))⌋₀ requires 0 <= X ∧ 0 <= N @by-proof nsqrt_proof */

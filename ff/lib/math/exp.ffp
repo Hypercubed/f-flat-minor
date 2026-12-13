@@ -54,7 +54,10 @@ theorem hornerP_step (N U V P Q : Int) (h : 1 ≤ N) :
     `shl_one_pow` rewrites the effect's `1<<N` to `2^N.toNat`;
     `sq_step_nat` is the Nat-k squaring identity the N-1 step case
     needs (`(P*P)^(2^k) = P^(2^(k+1))`, with the Int/Nat casts the
-    effect's `(shl 1 N).toNat` exponent produces). -/
+    effect's `(shl 1 N).toNat` exponent produces). They stay here,
+    not in `Fbm.Arith`: `tryArithUnfold` only picks up file-local
+    `Eq` helpers, and the `__square_loop2` step case needs them
+    (verified 2026-12-13: imported copies do not close the step). -/
 theorem shl_one_pow (n : Int) (h : 0 ≤ n) : shl 1 n = 2 ^ n.toNat := by
   unfold shl
   rw [if_pos h, one_mul]
@@ -68,7 +71,6 @@ theorem sq_step_nat (P : Int) (k : Nat) :
     infrastructure, proven 2026-12-08): `hornerQ_1` is `V^N * N!`,
     `hornerP_11` is the Taylor partial-sum numerator, and
     `horner_ratio_real` is the real partial sum `Σ_{j≤N} (U/V)^j / j!`
-    that `Real.exp_bound` bounds. The `Finset` sum-manipulation lemmas
     they need (`Finset.sum_range_succ`, `Finset.mul_sum`,
     `Nat.factorial_succ`, `Nat.factorial_dvd_factorial`) are available
     under the generated file's imports via `Fbm.Arith` (verified by
@@ -233,7 +235,8 @@ theorem horner_ratio_real (U V : Int) (hV : (V : Real) ≠ 0) (N : Int) :
     10^N, for ALL X. These are `nexp`-specific (not shared with
     `log.ffp`), so they live here, not in `Fbm.Arith`. The three
     helpers are `≤`/`<` (not `Eq`), so `tryArithUnfold`'s
-    `localEqThms` cannot pick them up; `int_abs_cast_natAbs` is an
+    `localEqThms` cannot pick them up; `int_abs_cast_natAbs` (in
+    `Fbm.Arith`) is an
     `Eq` but only matches `|(X:Real)|` patterns, which the
     `__horner` step goal lacks (verified: `__horner` still proves
     after adding them). -/
@@ -261,17 +264,6 @@ theorem exp_one_lt_three' : Real.exp 1 < 3 := by
     exact h'
   have h4 : Real.exp 1 - 65 / 24 ≤ 1 / 100 := le_trans (le_abs_self _) h3
   linarith
-
-theorem int_abs_cast_natAbs (X : Int) : |(X : Real)| = (X.natAbs : Real) := by
-  cases X with
-  | ofNat n => simp
-  | negSucc n =>
-    have h1 : ((Int.negSucc n : Int) : Real) = -((n:Real) + 1) := by push_cast; ring
-    have h2 : (Int.negSucc n).natAbs = n + 1 := rfl
-    rw [h1, h2, abs_neg]
-    push_cast
-    apply abs_of_nonneg
-    positivity
 
 theorem nexp_taylor_error (N : Nat) (X : Int) (m K : Nat)
     (hx : |(X : Real) / (2 : Real) ^ m| ≤ 1)
@@ -478,12 +470,14 @@ __log2: dup 1 > [ 1 >> __log2 ++ ] [ drop 0 ] branch ; /* @effect __log2: N == �
 /*
  * fixed-precision fast path for floored exponentials
  */
+/* @proof iexp_proof
+   have h10 : (10 : Int) ^ (X*150).toNat ≠ 0 := (by induction (X*150).toNat with | zero => decide | succ k ih => rw [Int.pow_succ]; exact Int.mul_ne_zero ih (by decide));
+   fbm_verify */
 iexp:
   dup __e swap ^
   swap __n *
   n->S /
-; /* @effect iexp: X == 2718281828459045235360287471352662497757247093699959574966967627724076630353547594571382178525166427427466391932003059921817413596629043572900334295260^X/10^(X*150) requires 0 <= X ∧ 10^(X*150) != 0 @by-proof have h10 : (10 : Int) ^ (X*150).toNat ≠ 0 := (by induction (X*150).toNat with | zero => decide | succ k ih => rw [Int.pow_succ]; exact Int.mul_ne_zero ih (by decide));
-   fbm_verify */ /* x iexp == ⌊eˣ⌋ */
+; /* @effect iexp: X == 2718281828459045235360287471352662497757247093699959574966967627724076630353547594571382178525166427427466391932003059921817413596629043572900334295260^X/10^(X*150) requires 0 <= X ∧ 10^(X*150) != 0 @by-proof iexp_proof */ /* x iexp == ⌊eˣ⌋ */
 
 /*
  * Horner-form Taylor series loop (countdown exp, Phase 1).

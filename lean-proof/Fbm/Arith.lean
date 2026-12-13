@@ -570,3 +570,73 @@ theorem floor_log_step_aux (b : ℕ) (hb : 1 < b) (q : ℕ) (hq : 1 ≤ q) (N : 
   unfold Fbm.log10
   rw [← hNreal, hqreal]
   simpa only [Nat.cast_ofNat] using hstep
+
+/- Generic arithmetic helpers moved here 2026-12-13 (sweep of `@lean`
+   blocks in `ff/lib`): each was stated in one file's `@lean` block but
+   mentions no word, `Prog`, or file constant from that file. They sit
+   OUTSIDE `namespace Fbm` so the bare names resolve unchanged in
+   generated files (header: `import Fbm.Arith` + `open scoped Fbm`).
+   `sub2_toNat`/`sub2_toNat_lt` came from `atan-core.ffp`;
+   `cube_mono`, `floor_real_*`, `tdiv_eq_ediv` from `cbrt.ffp`;
+   `int_abs_cast_natAbs` from `exp.ffp`. (`shl_one_pow`/`sq_step_nat`
+   moved here briefly 2026-12-13, then returned to `exp.ffp`:
+   `tryArithUnfold` only picks up file-local `Eq` helpers.) -/
+
+/-- `(a - 2).toNat = a.toNat - 2` for `0 < a`. -/
+theorem sub2_toNat (a : Int) (h : 0 < a) : (a - 2).toNat = a.toNat - 2 := by
+  have h0 : 0 ≤ a := by omega
+  have ha : a = ((a.toNat : Nat) : Int) := (Int.toNat_of_nonneg h0).symm
+  have h2 : (2 : Int) = ((2 : Nat) : Int) := by norm_cast
+  rw [ha, h2, Int.toNat_sub, Int.toNat_natCast]
+
+/-- `(a - 2).toNat < a.toNat` for `0 < a` (stated against `m = a.toNat`). -/
+theorem sub2_toNat_lt (a : Int) (h : 0 < a) (m : Nat)
+    (e : a.toNat = m) : (a - 2).toNat < m := by
+  have h1 := sub2_toNat a h
+  omega
+
+/-- Cubing is monotone on nonneg `Int`. -/
+theorem cube_mono {a b : Int} (ha : 0 ≤ a) (hab : a ≤ b) : a ^ 3 ≤ b ^ 3 := by
+  nlinarith [hab, ha, mul_nonneg ha ha,
+    mul_nonneg ha (show (0 : Int) ≤ b - a by omega),
+    mul_nonneg (show (0 : Int) ≤ b - a by omega) (show (0 : Int) ≤ b - a by omega)]
+
+/-- `Fbm.floor` of the `Real` literals `1`, `-1`, `0` (`floor_intCast`
+    does not match a `Real` literal argument). -/
+@[simp] theorem floor_real_one : Fbm.floor (1 : Real) = 1 := by
+  simpa using Fbm.floor_intCast (1 : Int)
+@[simp] theorem floor_real_neg_one : Fbm.floor (-1 : Real) = -1 := by
+  simpa using Fbm.floor_intCast (-1 : Int)
+@[simp] theorem floor_real_zero : Fbm.floor (0 : Real) = 0 := by
+  simpa using Fbm.floor_intCast (0 : Int)
+
+/-- `tdiv` is Euclidean division for a nonneg numerator and a positive
+    denominator. -/
+theorem tdiv_eq_ediv {a b : Int} (ha : 0 ≤ a) (hb : 0 < b) : tdiv a b = a / b := by
+  have tmod_eq : tmod a b = a % b := by
+    unfold tmod
+    have hn : ¬ a < 0 := by omega
+    simp only [hn, ite_false]
+    have ha' : ((a.natAbs : Nat) : Int) = a := Int.natAbs_of_nonneg ha
+    have hb' : ((b.natAbs : Nat) : Int) = b := Int.natAbs_of_nonneg (le_of_lt hb)
+    show ((a.natAbs % b.natAbs : Nat) : Int) = a % b
+    rw [Int.natCast_emod, ha', hb']
+  unfold tdiv
+  simp only [show b ≠ 0 by omega, ite_false]
+  rw [tmod_eq]
+  have hround : a % b + b * (a / b) = a := Int.emod_add_mul_ediv a b
+  have hsub : a - a % b = b * (a / b) := by omega
+  rw [hsub, Int.mul_comm]
+  exact Int.mul_ediv_cancel _ (by omega : b ≠ 0)
+
+/-- The absolute value of an integer cast to `Real` is its `natAbs`. -/
+theorem int_abs_cast_natAbs (X : Int) : |(X : Real)| = (X.natAbs : Real) := by
+  cases X with
+  | ofNat n => simp
+  | negSucc n =>
+    have h1 : ((Int.negSucc n : Int) : Real) = -((n:Real) + 1) := by push_cast; ring
+    have h2 : (Int.negSucc n).natAbs = n + 1 := rfl
+    rw [h1, h2, abs_neg]
+    push_cast
+    apply abs_of_nonneg
+    positivity

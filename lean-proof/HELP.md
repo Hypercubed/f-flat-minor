@@ -773,7 +773,10 @@ parked list).
 
 Escape hatches (explicit, auditable, in the effect itself):
 `@by-proof <tactic>` — verbatim proof text, with `XProg`
-tokens rewritten to the word's own `<word>Prog`;
+tokens rewritten to the word's own `<word>Prog`; when the
+stripped clause is a bare identifier naming a `/* @proof NAME ... */`
+block defined in the same file, the block body is spliced in
+verbatim instead (see Named proof blocks below);
 `@by-induction <pattern>` — the macro runs the induction
 skeleton the word names; `@by-axiom` / `@assume` — the
 statement is admitted and reported as `ok` with a `# ASSUMED:`
@@ -782,6 +785,41 @@ fine: they let work continue on other lib words and come back to
 the assumptions later. A word that needs a proof no escape hatch
 can express ends in the terminal state `needs @by-proof` — the
 checker says so and stops, it never invents a proof.
+
+Named proof blocks: `/* @proof NAME ...tactic sequence... */`
+defines a tactic sequence that any `@effect` in the same file
+(and only that file; the emitter collects every block before
+resolving any reference, so position does not matter)
+references with `@by-proof NAME`. The splice is exact: the block
+body goes through the same single-line collapse, the same
+`(@by-proof ({tac}))` emission, the same binder context, and
+the same refusal of `sorry`/`admit`/`axiom` upfront as inline
+text — generated Lean is identical in form, so the choice is
+organisation only. One block may serve several effects. Rules:
+a block body follows the inline rules verbatim (collapse to
+one line, inner `by` blocks parenthesised, branching via
+tactic `if ... then (...) else (...)`); a name that matches no
+same-file block stays literal tactic text (so `@by-proof
+fbm_verify` and any typo'd name reach Lean unchanged and a typo
+fails as an unknown tactic, not a silent pass); defining the
+same name twice in one file is an emitter error naming the
+block and both definition lines, and no theorem is emitted from
+the ambiguous name; a block no effect references is reported
+as an unused-block problem. Shadowing is accepted: a block
+named `fbm_verify` captures `@by-proof fbm_verify` references
+in its file. Blocks cannot reference other blocks (composition
+stays with `@lean` helpers): shared sub-proofs remain `@lean`
+helper theorems. Use a named block for a long or shared proof
+kept out of the one-line effect; use inline `@by-proof` for
+short or one-off proofs; use `@lean` for reusable helper
+theorems or definitions meant for Lean, not for tactic
+sequences. Lean tactic macros and `@lean` theorems are not the
+mechanism here: Lean macros lose name hygiene for effect
+binders (unresolved `X✝`-style identifiers), and `@lean` blocks
+are pasted before the `Prog` definitions, so they cannot
+reference program or literal tokens or callee effect theorems.
+The emitter splices the text, so spliced output is byte-identical
+in form to writing the body inline.
 
 Primitives-only flags: the `exact` / `io` / `exit` kind flags
 exist only for primitives (`clr`, `depth`, `.`, `getc`, `rand`,
