@@ -23,26 +23,28 @@ __quarter_pi: half_pi 2 / ; /* @effect __quarter_pi: N == ⌊10^N*pi⌋₀/4 @by
 __diff_sum: over over + bury - swap ; /* @effect __diff_sum: U V == U-V U+V */ /* u v __diff_sum == u-v u+v */
 
 __atan_pos_scaled:
+  [ 20 + ] dipd                  /* (n+20) u v; 20 guard digits, as in npi */
   dup2 >
-  [                                /* n u v */
-    [ dup half_pi swap ] dipd    /* ⌊10ⁿ*π/2⌋ n u v */
-    swap                           /* ⌊10ⁿ*π/2⌋ n v u */
-    _atan__scaled                  /* ⌊10ⁿ*π/2⌋ ⌊10ⁿ*atan(v/u)⌋₀ */
-    -                              /* ⌊10ⁿ*π/2⌋-⌊10ⁿ*atan(v/u)⌋₀ */
+  [                                /* (n+20) u v */
+    [ dup half_pi swap ] dipd    /* ⌊10^(n+20)*π/2⌋ (n+20) u v */
+    swap                           /* ⌊10^(n+20)*π/2⌋ (n+20) v u */
+    _atan__scaled                  /* ⌊10^(n+20)*π/2⌋ ⌊10^(n+20)*atan(v/u)⌋₀ */
+    -                              /* ⌊10^(n+20)*π/2⌋-⌊10^(n+20)*atan(v/u)⌋₀ */
   ]
   [
     dup2 _atan__needs_pi4
-    [                                  /* n u v */
-      swap                             /* n v u */
-      __diff_sum                       /* n (v-u) (v+u) */
-      [ dup __quarter_pi swap ] dipd   /* ⌊10ⁿ*π/4⌋ n (v-u) (v+u) */
-      _atan__scaled                    /* ⌊10ⁿ*π/4⌋ ⌊10ⁿ*atan((v-u)/(v+u))⌋₀ */
-      -                                /* ⌊10ⁿ*π/4⌋-⌊10ⁿ*atan((v-u)/(v+u))⌋₀ */
+    [                                  /* (n+20) u v */
+      swap                             /* (n+20) v u */
+      __diff_sum                       /* (n+20) (v-u) (v+u) */
+      [ dup __quarter_pi swap ] dipd   /* ⌊10^(n+20)*π/4⌋ (n+20) (v-u) (v+u) */
+      _atan__scaled                    /* ⌊10^(n+20)*π/4⌋ ⌊10^(n+20)*atan((v-u)/(v+u))⌋₀ */
+      -                                /* ⌊10^(n+20)*π/4⌋-⌊10^(n+20)*atan((v-u)/(v+u))⌋₀ */
     ]
     [_atan__core_scaled]
     branch
   ]
   branch
+  20 n->S /                      /* truncate to n digits */
 ; /* @effect __atan_pos_scaled: N U V == ⌊10^N * atan_ratio(U, V)⌋₀ @by-axiom "range-reduction identities unproven" */ /* n u v (u,v > 0) __atan_pos_scaled == ⌊10ⁿ*atan(u/v)⌋ */
 
 __finite:
