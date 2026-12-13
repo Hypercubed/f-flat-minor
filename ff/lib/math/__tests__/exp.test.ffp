@@ -45,7 +45,7 @@ TAP-VERSION
 '\0ncosh-nsinh' SUBTEST
   5 0 ncosh 100000 = OK
   5 0 nsinh 0 = OK
-  5 1 ncosh 154307 = OK
+  5 1 ncosh 154308 = OK
   5 1 nsinh 117520 = OK
   5 2 ncosh 376219 = OK
   5 2 nsinh 362686 = OK

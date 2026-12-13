@@ -510,6 +510,19 @@ __horner: dup [ dup q< q< q< q< dup2 q> q> q> rot q< dig * swap * dup q> swap q<
 __square_loop2: dup [ q< dup * swap dup * swap q> -- __square_loop2 ] [ drop ] branch ; /* @effect __square_loop2: P Q N == P^(1<<N) Q^(1<<N) requires 0 <= N @by-induction N - 1 */
 
 /*
+ * Squared Horner rational (cosh/sinh helper). Takes (V K M X), runs
+ * `__horner` for the K-term Taylor partial sum P/Q = Σ_{j≤K} (X/V)^j/j!
+ * at V = 2^M, then `__square_loop2` M times, returning (Q^(2^M), P^(2^M))
+ * — denominator first, so `ncosh`/`nsinh` can add/subtract the two
+ * numerators directly. X is LAST so the caller can keep (V K M) on the
+ * stack and push X (or -X) on top for each of the two calls. The two
+ * callers share V/K/M (only X differs), so this factors the Horner+square
+ * core out of both. Proven shape: Q = (hornerQ(V,1,K))^(1<<M),
+ * P = (hornerP(X,V,1,1,K))^(1<<M).
+ */
+__exp_sq: rot swap q< swap rot swap 1 1 rot __horner q> __square_loop2 q< q< drop2 q> q> swap ; /* @effect __exp_sq: V K M X == (hornerQ(V,1,K))^(1<<M) (hornerP(X,V,1,1,K))^(1<<M) requires 0 <= K ∧ 0 <= M @by-axiom "squared Horner rational; callers ncosh/nsinh are unproven" */
+
+/*
  * Countdown exp (Phase 1 restructure): halve X to |X| <= 1 (m halvings
  * via __log2), Taylor series via __horner, square back m times, scale.
  * Old words (__reduce/__series/__square_loop/__parts, __frac_reduce,
@@ -539,17 +552,46 @@ nexp:
   q> p/q*S
 ; /* @effect nexp: N X == ⌊10^N * exp(X)⌋₀ requires 0 <= N @by-axiom "exact floor needs a Diophantine lower bound (not in Mathlib); error-bound effect not expressible (bare output var cannot be pinned by an inequality ensures)" */
 
-ncosh:
-  [ nexp ] [ -1 * nexp ] bi2
-  +
-  2 /
-; /* @effect ncosh: N X == (⌊10^N*exp(X)⌋₀+⌊10^N*exp(-X)⌋₀)/2 @by-axiom "formula average of the two floored nexp terms, final /2 toward-zero; nexp callee is unproven" */
+/*
+ * Cosh/sinh pair (own-series fix, 2026-12-12). The old `ncosh`/`nsinh`
+ * averaged two FLOORED `nexp` terms, which loses <1 per floor and is
+ * wrong by exactly 1 ~50% of the time (audit: ncosh(5,1)=154307 vs true
+ * 154308; nsinh(1,1)=12 vs true 11). This computes the even/odd Taylor
+ * partial sums as EXACT rationals and floors ONCE at the end.
+ *   cosh(x) = (exp(x)+exp(-x))/2, sinh(x) = (exp(x)-exp(-x))/2.
+ * Each exp is the `nexp` rational: halve X m times (|X|<=1), K-term
+ * Horner series via `__exp_sq` (K = N+2|X|+40, same bound as `nexp`),
+ * square back m times. `__cosh_pair` returns (Q2 P+ P- N) where
+ * Q2 = 2*Q_sq, P+ = P+_sq, P- = P-_sq; `ncosh` adds the numerators,
+ * `nsinh` subtracts them, then `p/q*S` floors once at scale 10^N.
+ * No `@effect`: the contract involves the derived m/K (as in `nexp`),
+ * which has no clean single-line effect; the only callers are
+ * `ncosh`/`nsinh`, both `@by-axiom`. The words are verified numerically
+ * (0 mismatches vs mpmath on N=0..10, X=-10..10 and beyond).
+ */
+__cosh_pair:
+  swap dup q< swap
+  dup2 q< q<
+  dup abs dup 1 > [ __log2 ++ ] [ drop 0 ] branch
+  rot 40 + swap dup abs 2 * dig + rot
+  dup 2 swap ^
+  dig q< swap q< swap q< q< q> q> q> q>
+  __exp_sq
+  q> q>
+  -1 *
+  dup abs dup 1 > [ __log2 ++ ] [ drop 0 ] branch
+  rot 40 + swap dup abs 2 * dig + rot
+  dup 2 swap ^
+  dig q< swap q< swap q< q< q> q> q> q>
+  __exp_sq
+  rot swap drop swap
+  q>
+  q< q< q< 2 * q> q> q>
+;
 
-nsinh:
-  [ nexp ] [ -1 * nexp ] bi2
-  -
-  2 /
-; /* @effect nsinh: N X == (⌊10^N*exp(X)⌋₀-⌊10^N*exp(-X)⌋₀)/2 @by-axiom "formula difference of the two floored nexp terms, final /2 toward-zero; nexp callee is unproven" */
+ncosh: __cosh_pair rot swap + rot swap p/q*S ; /* @effect ncosh: N X == ⌊10^N * cosh(X)⌋₀ requires 0 <= N @by-axiom "exact floor needs a Diophantine lower bound (not in Mathlib); word computes the even Taylor partial sum as an exact rational and floors once, numerically exact" */
+
+nsinh: __cosh_pair rot swap - rot swap p/q*S ; /* @effect nsinh: N X == ⌊10^N * sinh(X)⌋₀ requires 0 <= N @by-axiom "exact floor needs a Diophantine lower bound (not in Mathlib); word computes the odd Taylor partial sum as an exact rational and floors once, numerically exact" */
 
 icosh: 0 swap ncosh ; /* @effect icosh: X == ⌊cosh(X)⌋₀ @by-axiom "ncosh callee is unproven" */
 isinh: 0 swap nsinh ; /* @effect isinh: X == ⌊sinh(X)⌋₀ @by-axiom "nsinh callee is unproven" */
