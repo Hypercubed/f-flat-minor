@@ -3,6 +3,10 @@
 Feed it a `.ff` file containing definitions with `@effect` stack
 comments, and it spits out Lean that proves the effects.
 
+This README is the generator overview and usage. To write
+effects, see `EFFECT-GUIDE.md` (the authoring how-to); for
+the exhaustive manual, see `HELP.md`.
+
 The generator is a pure translator: it parses, inlines, and emits
 Lean. It runs no tests and has no interpreter of its own —
 testing belongs to the interpreters and the unit tests, which
@@ -200,10 +204,11 @@ out of scope: they need human induction (`@rec-effect` /
 - `lakefile.toml` / `lean-toolchain` — Lake package (core Lean 4 only,
   no Mathlib) pinning `leanprover/lean4:v4.36.0`; run `lake build`
   from `lean-proof/` before checking.
+- `EFFECT-GUIDE.md` — the effect writing guide: how to add
+  effects to ff code, organize a file, prove, and check.
 - `HELP.md` — the generator manual (notation, scope, IO, `ensures`/
   `requires`, the proof ladder). Moved out of the module docstring
   (v19); the docstring is now a short pointer.
-- `PLAN.md` — the design, phases, and open decisions.
 - `docs/` — design / research notes (non-normative; specs live in
   `openspec/specs/`): `queue-syntax-decision.md` (2026-11-19/20),
   `law-design.md` (draft), `test-notation-research.md` (research).

@@ -5,8 +5,8 @@ describes `emitter.py`, the only generator. Historical notes
 that name the old generator describe deleted code.
 
 This is the generator manual (the module docstring, moved here).
-For the user-facing guide, see README.md. For the design and
-phases, see PLAN.md.
+For the generator overview and usage, see README.md. For how
+to write effects, see EFFECT-GUIDE.md.
 
 Generate Lean proofs from an .ff file with @effect comments.
 
