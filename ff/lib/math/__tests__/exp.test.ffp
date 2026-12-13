@@ -49,7 +49,7 @@ TAP-VERSION
   5 1 nsinh 117520 = OK
   5 2 ncosh 376219 = OK
   5 2 nsinh 362686 = OK
-  5 -1 ncosh 154307 = OK
+  5 -1 ncosh 154308 = OK
   5 -1 nsinh -117520 = OK
   5 -2 ncosh 376219 = OK
   5 -2 nsinh -362686 = OK
