@@ -1,67 +1,31 @@
 # F♭m Lean effect writing guide
 
-How to add a Lean-verified effect to F♭m code: what to write,
-where it goes, how to prove it, and how to check it. Written
-for users and agents adding effects to `ff/` code.
+How to add a Lean-verified effect to F♭m code: what to write, where it goes, how to prove it, and how to check it. Written for users and agents adding effects to `ff/` code.
 
 The three documents in this directory divide the work:
 
 - `README.md` — generator overview and usage.
 - `EFFECT-GUIDE.md` (this file) — the authoring how-to.
-- `HELP.md` — the generator manual: exhaustive notation,
-  scope, and internals. When this guide says "see HELP.md",
-  the depth lives there; this guide does not restate it.
+- `HELP.md` — the generator manual: exhaustive notation, scope, and internals. When this guide says "see HELP.md", the depth lives there; this guide does not restate it.
 
-Normative requirements live in
-`openspec/specs/lean-effect-prover/spec.md`. This guide is
-practice, not specification: if the two disagree, the code
-and the spec win, and the guide is the bug.
+Normative requirements live in `openspec/specs/lean-effect-prover/spec.md`. This guide is practice, not specification: if the two disagree, the code and the spec win, and the guide is the bug.
 
 ## 1. What an effect is
 
-An effect is a contract written as a comment next to a word
-definition. The generator (`emitter.py`) translates it into a
-Lean theorem about the word's program; Lean either proves the
-theorem or reports why not. The generator itself proves
-nothing and simulates nothing: Python parses and translates,
-Lean checks token by token from the definition plus the
-contracts of the words it calls.
+An effect is a contract written as a comment next to a word definition. The generator (`emitter.py`) translates it into a Lean theorem about the word's program; Lean either proves the theorem or reports why not. The generator itself proves nothing and simulates nothing: Python parses and translates, Lean checks token by token from the definition plus the contracts of the words it calls.
 
 ```forth
 dbl: dup + ; /* @effect dbl: N == 2*N */
 ```
 
-That one line states: for every integer `N`, running `dbl`
-on a stack with `N` on top leaves `2*N` on top and preserves
-everything underneath. It becomes one Lean theorem, proved
-by the default tactic with no further annotation.
+That one line states: for every integer `N`, running `dbl` on a stack with `N` on top leaves `2*N` on top and preserves everything underneath. It becomes one Lean theorem, proved by the default tactic with no further annotation.
 
 Rules that follow from the mechanism:
 
-- **Opt-in, gradual.** A word with no `@effect` is invisible
-  to the checker and skipped silently. Adding an effect opts
-  that word in; nothing else changes.
-- **One theorem per effect.** A word may carry several
-  `@effect` comments (one per case, split by `requires`);
-  each becomes its own theorem. See `branch` in
-  `ff/lib/core/core.ff`, which has two effects, one for a
-  nonzero flag and one for zero.
-- **Proven vs assumed is always visible.** A proved effect
-  reports `ok` in the TAP output. An admitted one (see the
-  proof-clause ladder, §4) also reports `ok`, but with a
-  `# ASSUMED: <justification>` diagnostic, and every run
-  prints `# proven N, assumed M`. Green therefore never
-  silently means "everything is proved"; it means "every
-  open assumption is named".
-- **Verification finds bugs in words, not just in proofs.**
-  When an effect fails, the possibilities are: the effect is
-  wrong, the word is wrong, or the proof needs help. Decide
-  case by case whether to fix the word or fix the effect —
-  both happen in practice, and a false effect that the
-  prover refuses is the system working. The permanent
-  `caught-false` pin (§8) exists to keep that refusal sharp:
-  a false contract must fail with the residual goal stating
-  the falsehood (`GOAL: B = A`).
+- **Opt-in, gradual.** A word with no `@effect` is invisible to the checker and skipped silently. Adding an effect opts that word in; nothing else changes.
+- **One theorem per effect.** A word may carry several `@effect` comments (one per case, split by `requires`); each becomes its own theorem. See `branch` in `ff/lib/core/core.ff`, which has two effects, one for a nonzero flag and one for zero.
+- **Proven vs assumed is always visible.** A proved effect reports `ok` in the TAP output. An admitted one (see the proof-clause ladder, §4) also reports `ok`, but with a `# ASSUMED: <justification>` diagnostic, and every run prints `# proven N, assumed M`. Green therefore never silently means "everything is proved"; it means "every open assumption is named".
+- **Verification finds bugs in words, not just in proofs.** When an effect fails, the possibilities are: the effect is wrong, the word is wrong, or the proof needs help. Decide case by case whether to fix the word or fix the effect — both happen in practice, and a false effect that the prover refuses is the system working. The permanent `caught-false` pin (§8) exists to keep that refusal sharp: a false contract must fail with the residual goal stating the falsehood (`GOAL: B = A`).
 
 ## 2. Anatomy of an effect
 
@@ -70,30 +34,9 @@ Rules that follow from the mechanism:
            [ensures <prop>] [proof clause] */
 ```
 
-- **Naming.** Prefer the `word:` prefix form
-  (`@effect dbl: N == 2*N`). The older postfix form names the
-  word as the last input token (`@effect A dup == A A`); it
-  still works and is the only form needed for a bare
-  primitive effect with no definition. The effect attaches
-  by name, not by position: it conventionally sits after the
-  definition's `;`, but the definition may come before or
-  after it in the file. A primitive needs no definition at
-  all — `/* @effect A dup == A A */` is a complete,
-  provable annotation.
-- **Stack order.** Inputs and outputs are written in typed
-  order, bottom-to-top, top rightmost, exactly as the word
-  is used: `A B` means `B` is on top. Every value is an
-  integer; there are no type annotations. Output elements
-  are variables or spaceless expressions (`N-1`, `2*N`,
-  `fact(N)`); spaces separate stack elements, so a spaced
-  expression is several elements, not one.
-- **The rest of the stack.** By default the rest underneath
-  is implied and preserved: `N == 2*N` says nothing about
-  what is below `N`, and whatever is there survives. Write
-  `...` (or `…`) at the far left to make the rest explicit,
-  `∅` at the far left for "the stack is exactly this", and
-  a named rest `..R` when the effect needs to refer to the
-  rest itself:
+- **Naming.** Prefer the `word:` prefix form (`@effect dbl: N == 2*N`). The older postfix form names the word as the last input token (`@effect A dup == A A`); it still works and is the only form needed for a bare primitive effect with no definition. The effect attaches by name, not by position: it conventionally sits after the definition's `;`, but the definition may come before or after it in the file. A primitive needs no definition at all — `/* @effect A dup == A A */` is a complete, provable annotation.
+- **Stack order.** Inputs and outputs are written in typed order, bottom-to-top, top rightmost, exactly as the word is used: `A B` means `B` is on top. Every value is an integer; there are no type annotations. Output elements are variables or spaceless expressions (`N-1`, `2*N`, `fact(N)`); spaces separate stack elements, so a spaced expression is several elements, not one.
+- **The rest of the stack.** By default the rest underneath is implied and preserved: `N == 2*N` says nothing about what is below `N`, and whatever is there survives. Write `...` (or `…`) at the far left to make the rest explicit, `∅` at the far left for "the stack is exactly this", and a named rest `..R` when the effect needs to refer to the rest itself:
 
   ```forth
   slip: q< eval q> ; /* @effect slip: ..R [..R -- ..S] B == ..S B */
@@ -102,54 +45,25 @@ Rules that follow from the mechanism:
     /* @effect pushtop: ..R A == A ..R @by-induction R.length */
   ```
 
-  (`ff/lib/core/core.ff`.) `#R` is shorthand for the named
-  rest's length. If the input names a rest and the output
-  does not, the rest is consumed — that is how whole-stack
-  words are stated. Only one bare rest per stack pattern is
-  expressible; words needing two (some `ff/lib/seq/seq.ffp`
-  folds) park with `-effect` (§4) until the notation grows.
-- **Quotations.** `[..R -- ..S]` is a quotation slot: a code
-  value whose own effect is `..R` to `..S`. `[A -- C]` is
-  shorthand with the rest inferred. Combinators are stated
-  this way (`dip`, `bi`, `branch` in `core.ff`); the full
-  slot grammar is in HELP.md.
-- **`ERROR`.** An effect whose whole output is `ERROR`
-  states that the word fails; `ERROR` is never a stack
-  value. Usually paired with `else ERROR` (§3):
+  (`ff/lib/core/core.ff`.) `#R` is shorthand for the named rest's length. If the input names a rest and the output does not, the rest is consumed — that is how whole-stack words are stated. Only one bare rest per stack pattern is expressible; words needing two (some `ff/lib/seq/seq.ffp` folds) park with `-effect` (§4) until the notation grows.
+- **Quotations.** `[..R -- ..S]` is a quotation slot: a code value whose own effect is `..R` to `..S`. `[A -- C]` is shorthand with the rest inferred. Combinators are stated this way (`dip`, `bi`, `branch` in `core.ff`); the full slot grammar is in HELP.md.
+- **`ERROR`.** An effect whose whole output is `ERROR` states that the word fails; `ERROR` is never a stack value. Usually paired with `else ERROR` (§3):
 
   ```forth
   /* @effect /: A B == A/B requires B != 0 else ERROR */
   ```
 
   (`ff/__tests__/primitives.test.ffp`.)
-- **`{notes}`.** A `{...}` note after the output is a human
-  note: stripped before parsing, preserved in the generated
-  doc comment, never checked. Use it for IO behaviour the
-  contract cannot state (`{ prints N }`). A wrong note is
-  not caught, so keep notes honest or omit them. The older
-  plain-comment form next to many library effects
-  (`/* x icbrt == ⌊cbrt(x)⌋₀ */`) plays the same role.
-- **Reserved names.** `hw` is the `requires` hypothesis name
-  in generated proofs; `if`/`then`/`else` are never stack
-  variables. Do not name effect variables `hw`, `qq`,
-  `defs`, or `rest` — the macro reserves them (§6, §10).
+- **`{notes}`.** A `{...}` note after the output is a human note: stripped before parsing, preserved in the generated doc comment, never checked. Use it for IO behaviour the contract cannot state (`{ prints N }`). A wrong note is not caught, so keep notes honest or omit them. The older plain-comment form next to many library effects (`/* x icbrt == ⌊cbrt(x)⌋₀ */`) plays the same role.
+- **Reserved names.** `hw` is the `requires` hypothesis name in generated proofs; `if`/`then`/`else` are never stack variables. Do not name effect variables `hw`, `qq`, `defs`, or `rest` — the macro reserves them (§6, §10).
 
 ## 3. Stating the contract
 
-State the strongest true contract you can prove, with the
-domain restriction that makes it true. An effect that is
-false on some input in its stated domain will not prove,
-and should not: fix the word, fix the statement, or narrow
-the domain with `requires` — in that order of preference.
+State the strongest true contract you can prove, with the domain restriction that makes it true. An effect that is false on some input in its stated domain will not prove, and should not: fix the word, fix the statement, or narrow the domain with `requires` — in that order of preference.
 
 ### `requires` — the domain
 
-`requires <cond>` (alias `when`) restricts the claim to
-inputs satisfying `<cond>`, which becomes hypothesis `hw`
-in the proof. Guards are load-bearing, not decoration:
-division and remainder need a nonzero divisor, `^` needs a
-nonnegative exponent, scaled functions need a nonnegative
-scale:
+`requires <cond>` (alias `when`) restricts the claim to inputs satisfying `<cond>`, which becomes hypothesis `hw` in the proof. Guards are load-bearing, not decoration: division and remainder need a nonzero divisor, `^` needs a nonnegative exponent, scaled functions need a nonnegative scale:
 
 ```forth
 divrem: dup2 / rot swap % ;
@@ -157,24 +71,13 @@ divrem: dup2 / rot swap % ;
 n->S: 10 swap ^ ; /* @effect n->S: N == 10^N requires 0 <= N */
 ```
 
-(`ff/lib/math/arith.ffp`, `ff/lib/math/precision.ffp`.)
-`requires <cond> else ERROR` states both halves: the word
-succeeds as stated when `<cond>` holds and fails when it
-does not. It desugars to two theorems. `else` with anything
-but `ERROR` is unsupported, and proof clauses cannot be
-combined with `else ERROR`.
+(`ff/lib/math/arith.ffp`, `ff/lib/math/precision.ffp`.) `requires <cond> else ERROR` states both halves: the word succeeds as stated when `<cond>` holds and fails when it does not. It desugars to two theorems. `else` with anything but `ERROR` is unsupported, and proof clauses cannot be combined with `else ERROR`.
 
-Write `requires` to exclude exactly the inputs where the
-claim is false or meaningless — no wider (a needlessly
-strong `requires` weakens every caller's contract) and no
-narrower (the proof will refuse, correctly).
+Write `requires` to exclude exactly the inputs where the claim is false or meaningless — no wider (a needlessly strong `requires` weakens every caller's contract) and no narrower (the proof will refuse, correctly).
 
 ### `ensures` — pinning outputs with equations
 
-`ensures <prop>` (alias `where`) constrains outputs that
-are named by a bare variable. The supported, pinning form
-is **equational**: `var = expr`, several joined by `∧`,
-where `expr` mentions only inputs (and the named rest):
+`ensures <prop>` (alias `where`) constrains outputs that are named by a bare variable. The supported, pinning form is **equational**: `var = expr`, several joined by `∧`, where `expr` mentions only inputs (and the named rest):
 
 ```forth
 clamp: dig max min ;
@@ -182,116 +85,39 @@ clamp: dig max min ;
      ensures Y = if X < LO then LO else if HI < X then HI else X */
 ```
 
-(`ff/lib/math/arith.ffp`.) An equational `ensures` is not
-carried as a hypothesis: the emitter substitutes `expr` for
-`var` in the output stack, so the theorem states the output
-*is* that expression. That substitution is what "pinning"
-means, and it only happens when the variable occurs as an
-exact output element. An equation for a variable that does
-not occur as an output element pins nothing.
+(`ff/lib/math/arith.ffp`.) An equational `ensures` is not carried as a hypothesis: the emitter substitutes `expr` for `var` in the output stack, so the theorem states the output *is* that expression. That substitution is what "pinning" means, and it only happens when the variable occurs as an exact output element. An equation for a variable that does not occur as an output element pins nothing.
 
-> **The classic trap.** A bare output variable with an
-> *inequality* `ensures` does **not** pin the output:
+> **The classic trap.** A bare output variable with an *inequality* `ensures` does **not** pin the output:
 >
 > ```text
 > /* @effect w: N == Y ensures Y <= N + 1 */   -- wrong shape
 > ```
 >
-> A non-equational `ensures` falls back to a raw Lean
-> proposition carried verbatim, and `Y` is universally
-> quantified: the theorem claims that for *every* `Y`
-> satisfying the inequality, the word leaves that `Y` —
-> generally false, and unprovable. There is no existential
-> reading. If the true contract is a bound rather than a
-> value (an error bound, say), the effect language cannot
-> pin it this way; state the exact value if there is one,
-> state a model expression (§3, model functions), or record
-> the bound as a standalone Lean theorem in `@lean` (§5)
-> and keep the effect itself equational or admitted with
-> the reason named. The `nexp` effect in `ff/lib/math/exp.ffp`
-> documents exactly this situation in its justification.
-> Mixing an equation and an inequality in one `ensures`
-> also falls back as a whole, so the equation stops pinning
-> too. Keep `ensures` purely equational. (The `rand`/`getc`
-> range `ensures` are special-cased oracle forms, not a
-> general inequality mechanism.)
+> A non-equational `ensures` falls back to a raw Lean proposition carried verbatim, and `Y` is universally quantified: the theorem claims that for *every* `Y` satisfying the inequality, the word leaves that `Y` — generally false, and unprovable. There is no existential reading. If the true contract is a bound rather than a value (an error bound, say), the effect language cannot pin it this way; state the exact value if there is one, state a model expression (§3, model functions), or record the bound as a standalone Lean theorem in `@lean` (§5) and keep the effect itself equational or admitted with the reason named. The `nexp` effect in `ff/lib/math/exp.ffp` documents exactly this situation in its justification. Mixing an equation and an inequality in one `ensures` also falls back as a whole, so the equation stops pinning too. Keep `ensures` purely equational. (The `rand`/`getc` range `ensures` are special-cased oracle forms, not a general inequality mechanism.)
 
-Comparison outputs have sugar: a whole output element that
-is a top-level comparison coerces to 1/0, so
-`zero?: N == N=0` and the explicit
-`N == F ensures F = if N = 0 then 1 else 0` are the same
-contract — the `sugar-explicit` pin (§8) keeps them
-identical. Prefer whichever reads better; do not nest the
-comparison inside a larger expression and expect coercion.
+Comparison outputs have sugar: a whole output element that is a top-level comparison coerces to 1/0, so `zero?: N == N=0` and the explicit `N == F ensures F = if N = 0 then 1 else 0` are the same contract — the `sugar-explicit` pin (§8) keeps them identical. Prefer whichever reads better; do not nest the comparison inside a larger expression and expect coercion.
 
-`ensures` cannot constrain an input variable; that is what
-`requires` is for. Clause order is canonical: `requires`
-before `ensures`.
+`ensures` cannot constrain an input variable; that is what `requires` is for. Clause order is canonical: `requires` before `ensures`.
 
 ### Model functions — naming the true value
 
-Effects state values in terms of model functions: `fact(N)`,
-`gcd(A,B)`, `⌊10^N * exp(X)⌋₀`, `⌊cbrt(X)⌋₀`, `⌊10^N*pi⌋₀`.
-Two mechanisms make a name a model function rather than a
-stack variable, and a name that is neither is silently read
-as a universally quantified integer variable — which
-usually makes the statement false or meaningless:
+Effects state values in terms of model functions: `fact(N)`, `gcd(A,B)`, `⌊10^N * exp(X)⌋₀`, `⌊cbrt(X)⌋₀`, `⌊10^N*pi⌋₀`. Two mechanisms make a name a model function rather than a stack variable, and a name that is neither is silently read as a universally quantified integer variable — which usually makes the statement false or meaningless:
 
-1. **Emitter-known spec names.** `gcd`, `sqrt`, `exp`,
-   `cosh`, `sinh`, `atan`, `atan_ratio`, `atanh`,
-   `atanh_ratio`, `ln`, `log10`, `log2`, `cbrt`, and bare
-   `pi` are translated by the emitter to their `Fbm.*`
-   definitions in `lean-proof/Fbm/Arith.lean` (real
-   definitions from Mathlib's `Real`, never derived from
-   the ff word: math → spec → effect → word).
-2. **Stoplisted `@lean` definitions.** A model defined in
-   the file's `@lean` block (`fact` in `ff/lib/math/num.ffp`,
-   `hornerP`/`hornerQ` in `exp.ffp`) works because its name
-   is in the macro's stoplist (`FbmEff.stoplist` in
-   `lean-proof/Fbm/EffectMacro.lean`), so the macro does not
-   bind it as an integer variable. A *new* model function
-   needs one of these two routes: an emitter spec entry, or
-   a stoplist entry. Defining it in `@lean` alone is not
-   enough.
+1. **Emitter-known spec names.** `gcd`, `sqrt`, `exp`, `cosh`, `sinh`, `atan`, `atan_ratio`, `atanh`, `atanh_ratio`, `ln`, `log10`, `log2`, `cbrt`, and bare `pi` are translated by the emitter to their `Fbm.*` definitions in `lean-proof/Fbm/Arith.lean` (real definitions from Mathlib's `Real`, never derived from the ff word: math → spec → effect → word).
+2. **Stoplisted `@lean` definitions.** A model defined in the file's `@lean` block (`fact` in `ff/lib/math/num.ffp`, `hornerP`/`hornerQ` in `exp.ffp`) works because its name is in the macro's stoplist (`FbmEff.stoplist` in `lean-proof/Fbm/EffectMacro.lean`), so the macro does not bind it as an integer variable. A *new* model function needs one of these two routes: an emitter spec entry, or a stoplist entry. Defining it in `@lean` alone is not enough.
 
-`⌊e⌋₀` is truncation toward zero (`Fbm.floor`), matching
-F♭m integer division — not `Int.floor`. The `₀` is
-mandatory; bare `⌊e⌋` is rejected with a diagnostic. Scaled
-effects state the truncation of the real scaled value:
-`⌊10^N * exp(X)⌋₀` is the integer a caller divides by
-`10^N` to recover `exp(X)` to `N` places, which is why the
-exact floor, not an approximation of it, is the contract.
+`⌊e⌋₀` is truncation toward zero (`Fbm.floor`), matching F♭m integer division — not `Int.floor`. The `₀` is mandatory; bare `⌊e⌋` is rejected with a diagnostic. Scaled effects state the truncation of the real scaled value: `⌊10^N * exp(X)⌋₀` is the integer a caller divides by `10^N` to recover `exp(X)` to `N` places, which is why the exact floor, not an approximation of it, is the contract.
 
 
 ## 4. The proof-clause ladder
 
-Try the rungs in order. Each rung down is a weaker claim
-about what has been checked, and the justification text is
-part of the contract: it is what a reader (and the TAP
-output) sees. At most one proof clause per effect. The
-tokens `sorry`, `admit`, and `axiom` are rejected up front
-in every clause body and justification — including inside
-strings and comments, and including the word "axiom" in a
-justification sentence. Write justifications without them.
+Try the rungs in order. Each rung down is a weaker claim about what has been checked, and the justification text is part of the contract: it is what a reader (and the TAP output) sees. At most one proof clause per effect. The tokens `sorry`, `admit`, and `axiom` are rejected up front in every clause body and justification — including inside strings and comments, and including the word "axiom" in a justification sentence. Write justifications without them.
 
-1. **No clause (default).** The theorem is proved by bare
-   `fbm_verify`, which resolves callee contracts itself; no
-   dependency list is written or needed. Most effects live
-   here, including conditional and quotation-composing
-   words. Always try this first: add the effect, run the
-   single-file check (§8), and only reach for a clause when
-   the default fails.
-2. **`@by-induction <pattern>`.** For a self-recursive word
-   whose recursion matches a skeleton. The patterns are
-   literal triggers, matched as text:
-   - `N - 1` — countdown; strong induction on `N.toNat`.
-     The countdown variable must be named `N` for the trigger
-     to fire, inputs must be plain variables, and a
-     `requires` must be present from which `0 <= N` follows.
-   - `N >> 1` and `N / 10` — division countdowns;
-     single-integer-variable words only, `requires` present.
-   - `R.length` — list induction on the named rest (the rest
-     must be named, and not literally `rest`).
+1. **No clause (default).** The theorem is proved by bare `fbm_verify`, which resolves callee contracts itself; no dependency list is written or needed. Most effects live here, including conditional and quotation-composing words. Always try this first: add the effect, run the single-file check (§8), and only reach for a clause when the default fails.
+2. **`@by-induction <pattern>`.** For a self-recursive word whose recursion matches a skeleton. The patterns are literal triggers, matched as text:
+   - `N - 1` — countdown; strong induction on `N.toNat`. The countdown variable must be named `N` for the trigger to fire, inputs must be plain variables, and a `requires` must be present from which `0 <= N` follows.
+   - `N >> 1` and `N / 10` — division countdowns; single-integer-variable words only, `requires` present.
+   - `R.length` — list induction on the named rest (the rest must be named, and not literally `rest`).
 
    ```forth
    !: dup [ dup -- ! * ] [ drop 1 ] branch ;
@@ -300,139 +126,27 @@ justification sentence. Write justifications without them.
      /* @effect ilb: N == ⌊log2(N)⌋₀ requires 0 <= N @by-induction N >> 1 */
    ```
 
-   (`ff/lib/math/num.ffp`, `ff/lib/math/log.ffp`.) The
-   skeleton discharges base and step with `fbm_verify`; what
-   it needs from you is a statement shaped for induction
-   (determinate outputs — no bare output variables, since
-   `@by-induction` takes no `ensures`; equational `ensures`
-   are substituted before the macro and are fine) and, for
-   division countdowns, split-free base/step helper lemmas
-   in `@lean` (§5). An unrecognized pattern is a clean
-   error naming the expected list. Quotation slots and
-   `ERROR` effects cannot use `@by-induction`.
-3. **`@by-proof <tactic>` / `@by-proof NAME`.** Your tactic
-   body replaces the default proof: an arithmetic bridge
-   (`have` facts, then `fbm_verify`), a normalization step,
-   or a hand-written induction when no skeleton fits. §6 is
-   the writing rules; long bodies go in a named `@proof`
-   block (§5, §6). A self-recursive word that no skeleton
-   fits needs this rung (or admission): `fbm_verify` alone
-   cannot induct.
-4. **`@by-axiom "<justification>"` / `@assume <justification>`.**
-   The statement is admitted as a Lean axiom,
-   statement-identical to the theorem it would have been;
-   callers compose over it exactly as if it were proven, and
-   discharging it later recompiles downstream unchanged. In
-   current code the two spellings admit identically; library
-   usage quotes the `@by-axiom` justification and leaves
-   `@assume` unquoted. This rung is honest when the
-   statement is believed true and the proof is genuinely
-   out of reach today — a missing Mathlib bound, an
-   induction pattern the skeletons do not cover, an
-   unproven callee — and the justification says which.
-   Examples: `nexp` (exact floor needs a Diophantine bound
-   not in Mathlib), `gcd`/`__t` (remainder-decrease needs
-   well-founded induction), `ack` (no Lean spec). It is not
-   honest as a way to silence a failing proof you have not
-   diagnosed.
-5. **`@by-shape "<justification>"`.** Shape-only admission:
-   the statement keeps only the stack shape — no `requires`,
-   no `ensures`, quotations opaque. Use it when even the
-   full statement cannot be expressed or elaborated (nested
-   cons output, an oracle primitive inlined in a defined
-   word), not merely when the proof is hard; if the full
-   statement *can* be stated, `@by-axiom` records more.
-   Note that source `requires`/`ensures` on a `@by-shape`
-   effect are dropped from the statement, so write the
-   effect as shape-only to avoid implying otherwise.
-6. **`-effect` (parked).** Writing `-effect` instead of
-   `@effect` parks the statement: the generator skips it,
-   and the comment records the intended contract and why it
-   cannot be stated yet, conventionally with `(PARKED: …)`.
-   Most current parks are `ff/lib/seq/seq.ffp` folds needing
-   a second bare rest. A park is a recorded debt, not a
-   proof status: it contributes no theorem and no assumption,
-   and callers get no contract from it.
+   (`ff/lib/math/num.ffp`, `ff/lib/math/log.ffp`.) The skeleton discharges base and step with `fbm_verify`; what it needs from you is a statement shaped for induction (determinate outputs — no bare output variables, since `@by-induction` takes no `ensures`; equational `ensures` are substituted before the macro and are fine) and, for division countdowns, split-free base/step helper lemmas in `@lean` (§5). An unrecognized pattern is a clean error naming the expected list. Quotation slots and `ERROR` effects cannot use `@by-induction`.
+3. **`@by-proof <tactic>` / `@by-proof NAME`.** Your tactic body replaces the default proof: an arithmetic bridge (`have` facts, then `fbm_verify`), a normalization step, or a hand-written induction when no skeleton fits. §6 is the writing rules; long bodies go in a named `@proof` block (§5, §6). A self-recursive word that no skeleton fits needs this rung (or admission): `fbm_verify` alone cannot induct.
+4. **`@by-axiom "<justification>"` / `@assume <justification>`.** The statement is admitted as a Lean axiom, statement-identical to the theorem it would have been; callers compose over it exactly as if it were proven, and discharging it later recompiles downstream unchanged. In current code the two spellings admit identically; library usage quotes the `@by-axiom` justification and leaves `@assume` unquoted. This rung is honest when the statement is believed true and the proof is genuinely out of reach today — a missing Mathlib bound, an induction pattern the skeletons do not cover, an unproven callee — and the justification says which. Examples: `nexp` (exact floor needs a Diophantine bound not in Mathlib), `gcd`/`__t` (remainder-decrease needs well-founded induction), `ack` (no Lean spec). It is not honest as a way to silence a failing proof you have not diagnosed.
+5. **`@by-shape "<justification>"`.** Shape-only admission: the statement keeps only the stack shape — no `requires`, no `ensures`, quotations opaque. Use it when even the full statement cannot be expressed or elaborated (nested cons output, an oracle primitive inlined in a defined word), not merely when the proof is hard; if the full statement *can* be stated, `@by-axiom` records more. Note that source `requires`/`ensures` on a `@by-shape` effect are dropped from the statement, so write the effect as shape-only to avoid implying otherwise.
+6. **`-effect` (parked).** Writing `-effect` instead of `@effect` parks the statement: the generator skips it, and the comment records the intended contract and why it cannot be stated yet, conventionally with `(PARKED: …)`. Most current parks are `ff/lib/seq/seq.ffp` folds needing a second bare rest. A park is a recorded debt, not a proof status: it contributes no theorem and no assumption, and callers get no contract from it.
 
-**No silent parks.** Every admitted or parked word records
-why, in the effect itself, naming the blocker precisely
-enough that a later reader can tell when it lifts ("callee
-`X` unproven", "needs well-founded induction beyond
-`N - 1`/`R.length` patterns"). Mixing admitted and proven
-clauses across one word's several effects is an error.
-Audit the debt with `grep -rn "by-axiom\|@assume\|by-shape\|-effect" ff/lib`
-and the `# ASSUMED:` lines in gate output. A word whose
-proof no rung can express ends in the terminal diagnostic
-`needs @by-proof`: the checker names the word and stops; it
-never invents a proof, and neither should you — record the
-park instead.
+**No silent parks.** Every admitted or parked word records why, in the effect itself, naming the blocker precisely enough that a later reader can tell when it lifts ("callee `X` unproven", "needs well-founded induction beyond `N - 1`/`R.length` patterns"). Mixing admitted and proven clauses across one word's several effects is an error. Audit the debt with `grep -rn "by-axiom\|@assume\|by-shape\|-effect" ff/lib` and the `# ASSUMED:` lines in gate output. A word whose proof no rung can express ends in the terminal diagnostic `needs @by-proof`: the checker names the word and stops; it never invents a proof, and neither should you — record the park instead.
 
 ## 5. Organizing a file
 
-Verification is per file (§8, §10): a file's own words are
-proven in its run, imported words' effects are admitted
-there and proven in their own files' runs. Organize so each
-file's contracts stand on their callees':
+Verification is per file (§8, §10): a file's own words are proven in its run, imported words' effects are admitted there and proven in their own files' runs. Organize so each file's contracts stand on their callees':
 
-- **Callees before callers, helpers before users.** Within a
-  file, define and annotate helper words before the words
-  that call them. The prover auto-applies callee contracts
-  it can see in the generated file, and a caller whose
-  callee has no effect must be proved by peeling through
-  the callee's body — possible for straight-line code,
-  fragile for anything else. Annotating the helper is
-  usually the fix, not a bigger proof.
-- **`@lean` blocks hold pure Lean.** `/* @lean ... */` is
-  pasted verbatim into the generated file (same forbidden
-  tokens rejected). Put model definitions, helper lemmas,
-  and standalone theorems there: `fact` and its step lemma
-  in `num.ffp`, the cube-root bounds in `cbrt.ffp`, the
-  Taylor error bound in `exp.ffp`. Two constraints follow
-  from emission ordering (§10): `@lean` is pasted *before*
-  the program definitions, so it cannot reference generated
-  `*Prog` definitions or `*_effect` theorems — pure math
-  only; and generated Lean has no cross-file theorem reuse,
-  so a helper needed by two files is either duplicated,
-  moved to `Fbm/Arith.lean` (shared spec definitions and
-  mirrors live there; single-file helpers do not), or the
-  files are restructured. Countdown skeletons want
-  split-free base/step equations in `@lean` (the
-  `floor_log2_base`/`floor_log2_step` shape in Arith):
-  raw `if`-unfoldings refire in the closer and diverge.
-  `@[simp]` helper lemmas are picked up by the closer's
-  `simp_all`; plain equation lemmas in the same file are
-  collected for rewriting. Lemmas in imported files are
-  visible to neither mechanism unless `@[simp]`.
-- **`@proof` blocks hold long tactic bodies.** When a
-  `@by-proof` body outgrows the effect line, move it to a
-  named block and reference it (§6). One block may serve
-  several effects in the same file. Blocks do not compose:
-  shared sub-proofs are `@lean` helper lemmas, not nested
-  blocks.
-- **Internal words.** `_`-prefixed helpers are disposable:
-  they exist to serve the public words, their contracts may
-  be as strong and specific as the caller needs (pin the
-  final iterate, add the invariant to `requires`), and they
-  may be restructured freely when a proof demands it. The
-  public word's effect is the stable contract; spend the
-  proof effort there. A helper whose contract has no clean
-  statement may carry no effect at all if its only callers
-  are admitted anyway — record why in a comment, as
-  `__cosh_pair` does in `exp.ffp`, so the absence reads as
-  a decision rather than an oversight.
-- **Keep the effect with the definition.** The annotation
-  sits after the definition's `;` (with `.inline`/`.unsafe`
-  markers where the definition carries them). Attachment is
-  by name, so this is convention, not mechanism — but it is
-  the convention every reader and grep relies on.
+- **Callees before callers, helpers before users.** Within a file, define and annotate helper words before the words that call them. The prover auto-applies callee contracts it can see in the generated file, and a caller whose callee has no effect must be proved by peeling through the callee's body — possible for straight-line code, fragile for anything else. Annotating the helper is usually the fix, not a bigger proof.
+- **`@lean` blocks hold pure Lean.** `/* @lean ... */` is pasted verbatim into the generated file (same forbidden tokens rejected). Put model definitions, helper lemmas, and standalone theorems there: `fact` and its step lemma in `num.ffp`, the cube-root bounds in `cbrt.ffp`, the Taylor error bound in `exp.ffp`. Two constraints follow from emission ordering (§10): `@lean` is pasted *before* the program definitions, so it cannot reference generated `*Prog` definitions or `*_effect` theorems — pure math only; and generated Lean has no cross-file theorem reuse, so a helper needed by two files is either duplicated, moved to `Fbm/Arith.lean` (shared spec definitions and mirrors live there; single-file helpers do not), or the files are restructured. Countdown skeletons want split-free base/step equations in `@lean` (the `floor_log2_base`/`floor_log2_step` shape in Arith): raw `if`-unfoldings refire in the closer and diverge. `@[simp]` helper lemmas are picked up by the closer's `simp_all`; plain equation lemmas in the same file are collected for rewriting. Lemmas in imported files are visible to neither mechanism unless `@[simp]`.
+- **`@proof` blocks hold long tactic bodies.** When a `@by-proof` body outgrows the effect line, move it to a named block and reference it (§6). One block may serve several effects in the same file. Blocks do not compose: shared sub-proofs are `@lean` helper lemmas, not nested blocks.
+- **Internal words.** `_`-prefixed helpers are disposable: they exist to serve the public words, their contracts may be as strong and specific as the caller needs (pin the final iterate, add the invariant to `requires`), and they may be restructured freely when a proof demands it. The public word's effect is the stable contract; spend the proof effort there. A helper whose contract has no clean statement may carry no effect at all if its only callers are admitted anyway — record why in a comment, as `__cosh_pair` does in `exp.ffp`, so the absence reads as a decision rather than an oversight.
+- **Keep the effect with the definition.** The annotation sits after the definition's `;` (with `.inline`/`.unsafe` markers where the definition carries them). Attachment is by name, so this is convention, not mechanism — but it is the convention every reader and grep relies on.
 
 ## 6. Writing `@by-proof` bodies
 
-A `@by-proof` body is verbatim Lean tactic text spliced as
-the whole proof of the effect theorem. The macro does not
-add `fbm_verify` for you: if the body needs it, the body
-calls it. Short bodies go inline; long or shared bodies go
-in a named block:
+A `@by-proof` body is verbatim Lean tactic text spliced as the whole proof of the effect theorem. The macro does not add `fbm_verify` for you: if the body needs it, the body calls it. Short bodies go inline; long or shared bodies go in a named block:
 
 ```forth
 /* @proof needs_zero_proof
@@ -445,119 +159,27 @@ __needs-zero: dup dup 1 > rot -- swap drop swap dup rot * dig swap n->S < and ;
      @by-proof needs_zero_proof */
 ```
 
-(`ff/lib/math/prn.ffp`, line-wrapped here for print; in the
-source each effect is one comment.) The rules, each with
-its reason:
+(`ff/lib/math/prn.ffp`, line-wrapped here for print; in the source each effect is one comment.) The rules, each with its reason:
 
-- **The body is collapsed to one line.** The emitter
-  replaces every newline-plus-indent with a single space
-  before splicing, for inline bodies and `@proof` blocks
-  alike. Consequences: parenthesise every inner `by` block
-  (`:= (by omega); fbm_verify`), because a bare `by tac`
-  absorbs the following `;`-separated tactics once newlines
-  are gone; branch with tactic
-  `if h : cond then (…) else (…)`; and never put a `--`
-  comment inside a multi-line body — after collapse it
-  comments out the rest of the proof.
-- **The binders are already introduced.** The theorem's
-  binders — `defs`, the effect variables, the named rest,
-  `hw` (the `requires` hypothesis), `qq` (the queue), and
-  any generated `with` hypotheses (callee lookup facts) —
-  are in context when your tactics run. Do not `intro` them
-  again; refer to them by name. `hw` is how a body uses the
-  `requires` fact (`Int.toNat_of_nonneg hw` in
-  `range_proof`, `core.ff`).
-- **End with `fbm_verify` unless you close the goal
-  yourself.** The usual shape is: establish the arithmetic
-  facts `fbm_verify` cannot derive (positivity, bounds, a
-  model-function step equation), then `fbm_verify` to
-  compose the program. Citing callee theorems explicitly —
-  `fbm_verify [seq_effect, succ_effect]` — records which
-  contracts the proof leans on; the list is accepted but
-  not consumed for program unfolding, so a stale list does
-  not break a proof, and omitting it does not weaken one.
-  Write it when it documents intent, as `range_proof` does.
-- **Named blocks are file-local and position-independent.**
-  `/* @proof NAME … */` defines the body; `@by-proof NAME`
-  references it, before or after the definition, only in
-  the same file. The splice is exact — same collapse, same
-  binder context, same forbidden-token check — so moving a
-  body between inline and block form changes nothing in the
-  generated Lean. Names follow one identifier rule
-  (`[A-Za-z_][A-Za-z0-9_'.]*`, primes allowed). Diagnostics:
-  defining a name twice in one file is an emitter error
-  naming both lines and no theorem is emitted from the
-  ambiguous name; a block no effect references is reported
-  as a problem (dead proof text does not accumulate
-  silently); an invalid name or a forbidden token rejects
-  the block at definition. A `@by-proof` name matching no
-  same-file block stays literal tactic text — so
-  `@by-proof fbm_verify` works, a typo fails in Lean as an
-  unknown tactic rather than passing silently, and a block
-  named `fbm_verify` would shadow the tactic in its file.
-  Do not name a block after a tactic.
-- **Do not move bodies into `@lean` macros or theorems.**
-  It does not work, for two independent reasons (§9, §10):
-  a tactic macro defined in `@lean` cannot reference the
-  effect binders or callee theorems (hygiene), and a theorem
-  in `@lean` cannot reference the program or callee effects
-  (emission ordering). Named `@proof` blocks exist precisely
-  because textual splicing is the mechanism that preserves
-  the proof context.
+- **The body is collapsed to one line.** The emitter replaces every newline-plus-indent with a single space before splicing, for inline bodies and `@proof` blocks alike. Consequences: parenthesise every inner `by` block (`:= (by omega); fbm_verify`), because a bare `by tac` absorbs the following `;`-separated tactics once newlines are gone; branch with tactic `if h : cond then (…) else (…)`; and never put a `--` comment inside a multi-line body — after collapse it comments out the rest of the proof.
+- **The binders are already introduced.** The theorem's binders — `defs`, the effect variables, the named rest, `hw` (the `requires` hypothesis), `qq` (the queue), and any generated `with` hypotheses (callee lookup facts) — are in context when your tactics run. Do not `intro` them again; refer to them by name. `hw` is how a body uses the `requires` fact (`Int.toNat_of_nonneg hw` in `range_proof`, `core.ff`).
+- **End with `fbm_verify` unless you close the goal yourself.** The usual shape is: establish the arithmetic facts `fbm_verify` cannot derive (positivity, bounds, a model-function step equation), then `fbm_verify` to compose the program. Citing callee theorems explicitly — `fbm_verify [seq_effect, succ_effect]` — records which contracts the proof leans on; the list is accepted but not consumed for program unfolding, so a stale list does not break a proof, and omitting it does not weaken one. Write it when it documents intent, as `range_proof` does.
+- **Named blocks are file-local and position-independent.** `/* @proof NAME … */` defines the body; `@by-proof NAME` references it, before or after the definition, only in the same file. The splice is exact — same collapse, same binder context, same forbidden-token check — so moving a body between inline and block form changes nothing in the generated Lean. Names follow one identifier rule (`[A-Za-z_][A-Za-z0-9_'.]*`, primes allowed). Diagnostics: defining a name twice in one file is an emitter error naming both lines and no theorem is emitted from the ambiguous name; a block no effect references is reported as a problem (dead proof text does not accumulate silently); an invalid name or a forbidden token rejects the block at definition. A `@by-proof` name matching no same-file block stays literal tactic text — so `@by-proof fbm_verify` works, a typo fails in Lean as an unknown tactic rather than passing silently, and a block named `fbm_verify` would shadow the tactic in its file. Do not name a block after a tactic.
+- **Do not move bodies into `@lean` macros or theorems.** It does not work, for two independent reasons (§9, §10): a tactic macro defined in `@lean` cannot reference the effect binders or callee theorems (hygiene), and a theorem in `@lean` cannot reference the program or callee effects (emission ordering). Named `@proof` blocks exist precisely because textual splicing is the mechanism that preserves the proof context.
 
 ## 7. Recursion
 
-Recursion is where contracts earn their keep. The emitter
-computes a *frontier*: every word that can reach a recursive
-word, including non-recursive callers of recursive words.
-Calls to frontier words stay opaque in the generated
-program (`Tok.call` through a `lookup defs` hypothesis);
-calls to non-frontier words compose compositionally from
-their `Prog` definitions. Consequences for authors:
+Recursion is where contracts earn their keep. The emitter computes a *frontier*: every word that can reach a recursive word, including non-recursive callers of recursive words. Calls to frontier words stay opaque in the generated program (`Tok.call` through a `lookup defs` hypothesis); calls to non-frontier words compose compositionally from their `Prog` definitions. Consequences for authors:
 
-- **A recursive helper needs a proved contract to compose.**
-  A caller cannot peel through an opaque call; it applies
-  the callee's effect theorem. If that effect is admitted
-  (`@by-axiom`), the caller proves *conditionally* on the
-  admission — the gate still reports the assumption, and
-  composing admitted specs proves nothing new. This is why
-  `icosh`/`isinh` stay admitted while `ncosh`/`nsinh` do:
-  there is no proved callee contract to compose. Prove
-  bottom-up: helpers first, then callers.
-- **Shape loops for the skeletons.** A countdown loop whose
-  measure is a plain variable named `N`, decrementing by
-  one (or shifting/dividing), with determinate outputs and
-  the invariant in `requires`, is a `@by-induction` away
-  from proved. Accumulator loops need the accumulator in
-  the statement. When no skeleton fits — Newton iteration
-  in `cbrt.ffp`, where termination is "the iterate stops
-  decreasing" — write the strong induction by hand in a
-  `@proof` block, restating the helper effect to pin the
-  final value and adding the invariant the induction needs
-  (`cbrt(X) <= N` for `__loop`) to `requires`. Check the
-  invariant holds at every call site; an invariant that is
-  false at entry makes the effect false, not just hard.
-- **Nested evaluation strands the prover.** Eval-free
-  shuffles (`swapd`, `dupd`, `dig`, `bury`, `rot`, `over`,
-  `nip`) expand to queue operations and are comparatively
-  safe inside loop bodies. `dip`/`sip` introduce one
-  evaluation; nested forms (`dipd`, `sipd`) inside a
-  recursive loop body are a known doom-loop shape. Restructure
-  the loop body before reaching for a bigger proof.
-- **The queue is head-first.** `q<` pushes and `q>` pops the
-  same head — stack-like, not FIFO. Effects normally
-  preserve the whole queue (`qq`) untouched; a word that
-  leaves values on the queue across a recursive call is
-  stating something the contract language models poorly,
-  and usually wants restructuring or an admitted effect
-  naming that reason.
+- **A recursive helper needs a proved contract to compose.** A caller cannot peel through an opaque call; it applies the callee's effect theorem. If that effect is admitted (`@by-axiom`), the caller proves *conditionally* on the admission — the gate still reports the assumption, and composing admitted specs proves nothing new. This is why `icosh`/`isinh` stay admitted while `ncosh`/`nsinh` do: there is no proved callee contract to compose. Prove bottom-up: helpers first, then callers.
+- **Shape loops for the skeletons.** A countdown loop whose measure is a plain variable named `N`, decrementing by one (or shifting/dividing), with determinate outputs and the invariant in `requires`, is a `@by-induction` away from proved. Accumulator loops need the accumulator in the statement. When no skeleton fits — Newton iteration in `cbrt.ffp`, where termination is "the iterate stops decreasing" — write the strong induction by hand in a `@proof` block, restating the helper effect to pin the final value and adding the invariant the induction needs (`cbrt(X) <= N` for `__loop`) to `requires`. Check the invariant holds at every call site; an invariant that is false at entry makes the effect false, not just hard.
+- **Nested evaluation strands the prover.** Eval-free shuffles (`swapd`, `dupd`, `dig`, `bury`, `rot`, `over`, `nip`) expand to queue operations and are comparatively safe inside loop bodies. `dip`/`sip` introduce one evaluation; nested forms (`dipd`, `sipd`) inside a recursive loop body are a known doom-loop shape. Restructure the loop body before reaching for a bigger proof.
+- **The queue is head-first.** `q<` pushes and `q>` pops the same head — stack-like, not FIFO. Effects normally preserve the whole queue (`qq`) untouched; a word that leaves values on the queue across a recursive call is stating something the contract language models poorly, and usually wants restructuring or an admitted effect naming that reason.
 
 
 ## 8. Verifying your work
 
-Build the Lean library first, or results in a fresh checkout
-are untrustworthy (missing oleans report as unknown-module
-noise, not as proof failures):
+Build the Lean library first, or results in a fresh checkout are untrustworthy (missing oleans report as unknown-module noise, not as proof failures):
 
 ```sh
 cd lean-proof && lake build Fbm        # or ~/.elan/bin/lake
@@ -569,25 +191,12 @@ cd lean-proof && lake build Fbm        # or ~/.elan/bin/lake
 ./shell/ff prove --quiet --pp node ff/lib/math/cbrt.ffp
 ```
 
-Output is TAP: one test per emitted theorem, named by its
-effect text, with Lean diagnostics under failures. Read it
-as:
+Output is TAP: one test per emitted theorem, named by its effect text, with Lean diagnostics under failures. Read it as:
 
-- `ok N - <word>: <effect>` — proved, or admitted with a
-  `# ASSUMED: <justification>` line beneath. Check which.
-- `not ok N - …` with `#` diagnostics — the Lean message
-  and residual goal. `GOAL: B = A` style residuals state the
-  falsehood or the missing fact; read them before changing
-  anything.
-- `# proven N, assumed M` after the plan — the file's
-  conditional nature at a glance. A single-file run proves
-  only that file's words; imported effects are admitted
-  there. It can pass while a dependency is broken, which is
-  why the gate exists.
-- Generator problems (malformed effect, duplicate `@proof`
-  block, unused block) are extra `not ok` tests, not silent
-  skips. Exit 0 means every theorem proved or admitted and
-  no generator problems.
+- `ok N - <word>: <effect>` — proved, or admitted with a `# ASSUMED: <justification>` line beneath. Check which.
+- `not ok N - …` with `#` diagnostics — the Lean message and residual goal. `GOAL: B = A` style residuals state the falsehood or the missing fact; read them before changing anything.
+- `# proven N, assumed M` after the plan — the file's conditional nature at a glance. A single-file run proves only that file's words; imported effects are admitted there. It can pass while a dependency is broken, which is why the gate exists.
+- Generator problems (malformed effect, duplicate `@proof` block, unused block) are extra `not ok` tests, not silent skips. Exit 0 means every theorem proved or admitted and no generator problems.
 
 **Full gate** (before committing; from `lean-proof/`):
 
@@ -595,13 +204,7 @@ as:
 chomp test:lean
 ```
 
-One check per annotated source file — 21 runs in import
-order, stopping at the first failure, each word proven
-exactly once in its own file's run. The set of runs is the
-unit of trust. Without `chomp`, the same gate is the
-`prove --exec` line recorded in `lean-proof/chompfile.toml`
-(`FF_SHELL_TRACE=0 prove --exec "../shell/ff-prove.sh"` over
-the 21 files in the order listed there).
+One check per annotated source file — 21 runs in import order, stopping at the first failure, each word proven exactly once in its own file's run. The set of runs is the unit of trust. Without `chomp`, the same gate is the `prove --exec` line recorded in `lean-proof/chompfile.toml` (`FF_SHELL_TRACE=0 prove --exec "../shell/ff-prove.sh"` over the 21 files in the order listed there).
 
 **Pins** (permanent; do not weaken):
 
@@ -609,152 +212,41 @@ the 21 files in the order listed there).
 cd lean-proof && python3 pins/pins.py
 ```
 
-`sugar-explicit` keeps comparison sugar and its explicit
-`ensures` spelling elaborating to the identical statement.
-`caught-false` keeps a false contract refused with
-`GOAL: B = A` while its true control proves. If your change
-moves a pin, the change is wrong until proven otherwise.
+`sugar-explicit` keeps comparison sugar and its explicit `ensures` spelling elaborating to the identical statement. `caught-false` keeps a false contract refused with `GOAL: B = A` while its true control proves. If your change moves a pin, the change is wrong until proven otherwise.
 
-**Interpreter tests are a separate check.** The Lean gate
-does not run the `.test.ffp` interpreter TAP tests. When
-you change a word's behaviour or a test's expected value,
-run both: a stale expected value survives a green gate, and
-a green interpreter suite says nothing about the contracts.
-Numeric claims deserve a grid against independently computed
-values (exact integer arithmetic or high-precision decimal),
-beyond the tested range in the test file — a word can be
-correct on its grid and wrong outside it.
+**Interpreter tests are a separate check.** The Lean gate does not run the `.test.ffp` interpreter TAP tests. When you change a word's behaviour or a test's expected value, run both: a stale expected value survives a green gate, and a green interpreter suite says nothing about the contracts. Numeric claims deserve a grid against independently computed values (exact integer arithmetic or high-precision decimal), beyond the tested range in the test file — a word can be correct on its grid and wrong outside it.
 
 ## 9. Troubleshooting
 
-- **`needs @by-proof` / `fbm_verify: no progress`.** The
-  default tactic reached its repertoire limit (conditional
-  splitting is depth-bounded; arithmetic needing induction
-  is out of scope). Read the residual goal: it names the
-  missing fact. Supply it as a `have` before `fbm_verify`
-  in a `@by-proof` body, as a `@lean` helper lemma the
-  closer can rewrite with, or restructure the statement
-  (stronger helper contract, invariant in `requires`).
-  If none of those is available today, admit with the
-  blocker named (§4) rather than thrashing.
-- **Timeouts and heartbeats.** A proof that times out is
-  usually searching, not computing: a false or unpinned
-  statement (§3 trap), a callee contract that does not
-  apply, nested evaluation in a loop body (§7). Diagnose
-  the shape first. Measure the actual cost before touching
-  any limit; do not raise heartbeat limits silently, and do
-  not add per-word special cases to route around a timeout —
-  the generic path closing the word later is the fix, and
-  the park records the wait.
-- **`Unknown identifier X✝` in a proof body.** Hygiene: the
-  body was written as a Lean tactic macro (typically in
-  `@lean`) and its identifiers carry definition-site scopes,
-  so they do not resolve to the effect binders or callee
-  theorems at expansion. This is why proof bodies are
-  spliced text, not macros (§6). Move the body inline or
-  into a `@proof` block.
-- **Unknown tactic from `@by-proof NAME`.** No same-file
-  `@proof` block has that name, so the name reached Lean as
-  literal tactic text. Check spelling and file: blocks are
-  file-local, and a block in an imported file does not
-  resolve.
-- **The effect proves but the word is wrong (or vice
-  versa).** The contract is the statement you wrote, no
-  stronger. If the statement is weaker than the truth
-  (shape-only, over-strong `requires`, an output pinned to
-  a formula instead of the true value), green means the
-  weak statement holds. State the true value where one
-  exists — `⌊10^N * cosh(X)⌋₀`, not the formula that
-  approximates it — and let admission, not weakening, carry
-  the unproven part.
-- **A false effect the prover catches.** Treat it as a
-  finding, not a nuisance: re-derive the true value
-  independently, decide fix-the-word vs fix-the-effect,
-  and check whether test expectations encoded the wrong
-  value. Several library words were corrected exactly this
-  way; the corrected test line is part of the fix.
+- **`needs @by-proof` / `fbm_verify: no progress`.** The default tactic reached its repertoire limit (conditional splitting is depth-bounded; arithmetic needing induction is out of scope). Read the residual goal: it names the missing fact. Supply it as a `have` before `fbm_verify` in a `@by-proof` body, as a `@lean` helper lemma the closer can rewrite with, or restructure the statement (stronger helper contract, invariant in `requires`). If none of those is available today, admit with the blocker named (§4) rather than thrashing.
+- **Timeouts and heartbeats.** A proof that times out is usually searching, not computing: a false or unpinned statement (§3 trap), a callee contract that does not apply, nested evaluation in a loop body (§7). Diagnose the shape first. Measure the actual cost before touching any limit; do not raise heartbeat limits silently, and do not add per-word special cases to route around a timeout — the generic path closing the word later is the fix, and the park records the wait.
+- **`Unknown identifier X✝` in a proof body.** Hygiene: the body was written as a Lean tactic macro (typically in `@lean`) and its identifiers carry definition-site scopes, so they do not resolve to the effect binders or callee theorems at expansion. This is why proof bodies are spliced text, not macros (§6). Move the body inline or into a `@proof` block.
+- **Unknown tactic from `@by-proof NAME`.** No same-file `@proof` block has that name, so the name reached Lean as literal tactic text. Check spelling and file: blocks are file-local, and a block in an imported file does not resolve.
+- **The effect proves but the word is wrong (or vice versa).** The contract is the statement you wrote, no stronger. If the statement is weaker than the truth (shape-only, over-strong `requires`, an output pinned to a formula instead of the true value), green means the weak statement holds. State the true value where one exists — `⌊10^N * cosh(X)⌋₀`, not the formula that approximates it — and let admission, not weakening, carry the unproven part.
+- **A false effect the prover catches.** Treat it as a finding, not a nuisance: re-derive the true value independently, decide fix-the-word vs fix-the-effect, and check whether test expectations encoded the wrong value. Several library words were corrected exactly this way; the corrected test line is part of the fix.
 
 ## 10. Technical structure (compact)
 
 The pipeline, at the level an author needs:
 
-1. **Flatten.** The preprocessor inlines imports, marking
-   each source file's region. Per-file verification (§8)
-   reads those marks: only the named file's effects become
-   proof theorems; imported effects become axioms with
-   identical statements, so callee lookup works the same.
-2. **Emit.** `emitter.py` parses effects and definitions,
-   translates effect expressions to Lean (spec names via
-   its table, equational `ensures` substituted into the
-   outputs, proof clauses split off), and writes one Lean
-   file per run in a fixed order:
-   - header: imports (`Fbm.Prover`, `Fbm.Arith`,
-     `Fbm.EffectMacro`) and `open scoped Fbm`;
-   - every `@lean` block, verbatim, in file order — hence
-     `@lean` cannot reference anything generated;
-   - `Prog` definitions in dependency order, callee before
-     caller, frontier calls opaque (§7);
-   - effect declarations, grouped by word, imported
-     admissions before local theorems in per-file runs.
-3. **Synthesize.** Each declaration is an `fbm_effect`
-   macro invocation carrying pre-translated Lean stacks,
-   `requires`/`ensures`, and the proof clause. The macro
-   assembles the `Spec` theorem: universally quantified
-   over the effect variables, the rest, the queue, and
-   `defs`, with fuel existentially hidden inside `Spec` —
-   authors never state fuel bounds. The macro never sees
-   F♭m syntax; translation happens emitter-side, proof text
-   splices verbatim.
-4. **Prove.** Default and skeleton proofs run `fbm_verify`:
-   a bounded loop that splits at calls, applies callee
-   contracts it can see in the generated file, peels head
-   tokens, splits conditionals to a bounded depth, and
-   closes arithmetic side goals with `simp_all`, rewriting
-   by current-file helper equations, and `omega`. What it
-   cannot close, it reports as a residual goal — the
-   diagnostic surface of §8–§9.
+1. **Flatten.** The preprocessor inlines imports, marking each source file's region. Per-file verification (§8) reads those marks: only the named file's effects become proof theorems; imported effects become axioms with identical statements, so callee lookup works the same.
+2. **Emit.** `emitter.py` parses effects and definitions, translates effect expressions to Lean (spec names via its table, equational `ensures` substituted into the outputs, proof clauses split off), and writes one Lean file per run in a fixed order:
+   - header: imports (`Fbm.Prover`, `Fbm.Arith`, `Fbm.EffectMacro`) and `open scoped Fbm`;
+   - every `@lean` block, verbatim, in file order — hence `@lean` cannot reference anything generated;
+   - `Prog` definitions in dependency order, callee before caller, frontier calls opaque (§7);
+   - effect declarations, grouped by word, imported admissions before local theorems in per-file runs.
+3. **Synthesize.** Each declaration is an `fbm_effect` macro invocation carrying pre-translated Lean stacks, `requires`/`ensures`, and the proof clause. The macro assembles the `Spec` theorem: universally quantified over the effect variables, the rest, the queue, and `defs`, with fuel existentially hidden inside `Spec` — authors never state fuel bounds. The macro never sees F♭m syntax; translation happens emitter-side, proof text splices verbatim.
+4. **Prove.** Default and skeleton proofs run `fbm_verify`: a bounded loop that splits at calls, applies callee contracts it can see in the generated file, peels head tokens, splits conditionals to a bounded depth, and closes arithmetic side goals with `simp_all`, rewriting by current-file helper equations, and `omega`. What it cannot close, it reports as a residual goal — the diagnostic surface of §8–§9.
 
-Consequences authors feel: `@lean` is pure math only
-(ordering); proof bodies are spliced text (collapse,
-hygiene); model names need a translation or stoplist entry
-(binder collection); imported helpers are invisible to the
-closer unless `@[simp]` (current-file collection); a
-callee contract must precede its caller in the generated
-file to be auto-applied (dependency order). Depth:
-`HELP.md` for the manual, `Fbm/EffectMacro.lean` for the
-macro grammar, `Fbm/Prover.lean` for `Spec` and
-`fbm_verify`, the OpenSpec spec for requirements.
+Consequences authors feel: `@lean` is pure math only (ordering); proof bodies are spliced text (collapse, hygiene); model names need a translation or stoplist entry (binder collection); imported helpers are invisible to the closer unless `@[simp]` (current-file collection); a callee contract must precede its caller in the generated file to be auto-applied (dependency order). Depth: `HELP.md` for the manual, `Fbm/EffectMacro.lean` for the macro grammar, `Fbm/Prover.lean` for `Spec` and `fbm_verify`, the OpenSpec spec for requirements.
 
 ## 11. Checklist for adding an effect
 
-1. State the true contract: inputs, outputs, `requires`
-   excluding exactly the false/meaningless domain,
-   equational `ensures` pinning every bare output variable,
-   model functions for true values, `⌊·⌋₀` for scaled
-   truncation.
-2. Check every model name resolves (emitter spec table or
-   stoplist); a new model function needs one of those
-   entries, not just an `@lean` definition.
-3. Annotate callees/helpers first; keep the effect with the
-   definition; `_`-helpers may carry caller-specific
-   contracts.
-4. Try no proof clause. Run the single-file check; read the
-   TAP (`ok` vs `# ASSUMED`, residual goals) before
-   changing anything.
-5. Climb the ladder only as needed: `@by-induction`
-   skeleton (literal pattern, variable named for the
-   trigger) → `@by-proof` body (collapsed-line rules,
-   binders already introduced, end with `fbm_verify`) →
-   admission with the blocker named. Long bodies go in a
-   `@proof` block; shared lemmas go in `@lean`.
-6. Never use `sorry`/`admit`/the forbidden tokens, never
-   park silently: admitted and `-effect` words record why,
-   precisely enough to tell when the blocker lifts.
-7. Validate: single-file prove, full gate, pins — and the
-   interpreter tests when behaviour or expected values
-   changed. Numeric claims get an independent grid beyond
-   the test range.
-8. Report state exactly: what is proven, what is assumed
-   and why, gate file/test counts. Green with assumptions
-   is progress; green described as fully proven when it is
-   not is a defect.
+1. State the true contract: inputs, outputs, `requires` excluding exactly the false/meaningless domain, equational `ensures` pinning every bare output variable, model functions for true values, `⌊·⌋₀` for scaled truncation.
+2. Check every model name resolves (emitter spec table or stoplist); a new model function needs one of those entries, not just an `@lean` definition.
+3. Annotate callees/helpers first; keep the effect with the definition; `_`-helpers may carry caller-specific contracts.
+4. Try no proof clause. Run the single-file check; read the TAP (`ok` vs `# ASSUMED`, residual goals) before changing anything.
+5. Climb the ladder only as needed: `@by-induction` skeleton (literal pattern, variable named for the trigger) → `@by-proof` body (collapsed-line rules, binders already introduced, end with `fbm_verify`) → admission with the blocker named. Long bodies go in a `@proof` block; shared lemmas go in `@lean`.
+6. Never use `sorry`/`admit`/the forbidden tokens, never park silently: admitted and `-effect` words record why, precisely enough to tell when the blocker lifts.
+7. Validate: single-file prove, full gate, pins — and the interpreter tests when behaviour or expected values changed. Numeric claims get an independent grid beyond the test range.
+8. Report state exactly: what is proven, what is assumed and why, gate file/test counts. Green with assumptions is progress; green described as fully proven when it is not is a defect.
