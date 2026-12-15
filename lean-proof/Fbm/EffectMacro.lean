@@ -42,7 +42,7 @@ syntax (name := fbmEffect) "fbm_effect " ident term
 def FbmEff.stoplist : List Name :=
   [`length, `toNat, `tmod, `tdiv, `land, `lor, `xor, `lnot, `shl, `shr,
    `min, `max, `gcd, `sqrt, `Fbm, `SpecHist2, `SpecIter, `intRange,
-   `iterates, `fact, `ilog2, `ilog10, `hornerP, `hornerQ,
+   `iterates, `fact, `ilog2, `ilog10, `hornerP, `hornerQ, `nexpCalc,
    `Tok, `IOAction, `List, `Int, `Nat, `Stack, `Oracle, `In, `Defs, `Spec,
    `True, `False, `hw, `qq, `defs, `rest, `tail, `o]
 
