@@ -451,6 +451,306 @@ theorem nexp_taylor_error (N : Nat) (X : Int) (m K : Nat)
     exact hdom
   exact lt_of_le_of_lt hscaled hfinal
 
+/- Calculator-grade `nexp` model and bound. The effect pins the word
+    output to `nexpCalc`, the truncation of the scaled Taylor partial
+    sum below. `nexp_off_by_one` is the proven accuracy statement: at
+    most one unit in the last place from the truncated true scaled
+    exponential. Exact equality would need a Diophantine separation
+    bound that is not in Mathlib, so it is not claimed; for N digits
+    in practice, compute at N+1 and drop the last digit. -/
+/-- Number of halvings used by the calculator-grade `nexp` model:
+    reduce `X` to `X / 2^m` with `|X / 2^m| ≤ 1`. -/
+def nexpM (X : Int) : Nat :=
+  if 1 < X.natAbs then Nat.log2 X.natAbs + 1 else 0
+
+/-- Number of Taylor terms used by the calculator-grade `nexp` model. -/
+def nexpK (N X : Int) : Nat :=
+  N.toNat + 2 * X.natAbs + 40
+
+/-- Scaled Taylor model for `nexp`: `10^N` times the `K`-term Taylor
+    partial sum at the reduced argument `X / 2^m`, squared back `m`
+    times. This is a mathematical partial sum, not a transcription of
+    the word body. -/
+noncomputable def nexpTaylor (N X : Int) : Real :=
+  (10 : Real) ^ N.toNat *
+    (∑ j ∈ Finset.range (nexpK N X + 1),
+      ((X : Real) / (2 : Real) ^ nexpM X) ^ j / (j.factorial : Real)) ^
+        (2 ^ nexpM X)
+
+/-- Calculator-grade `nexp` value: truncation toward zero of the
+    scaled Taylor model. -/
+noncomputable def nexpCalc (N X : Int) : Int :=
+  ⌊nexpTaylor N X⌋₀
+
+theorem trunc_bounds (r : Real) :
+    (⌊r⌋₀ : Real) - 1 < r ∧ r < (⌊r⌋₀ : Real) + 1 ∧
+      (0 < ⌊r⌋₀ → (⌊r⌋₀ : Real) ≤ r) ∧
+      (⌊r⌋₀ < 0 → r ≤ (⌊r⌋₀ : Real)) := by
+  unfold Fbm.floor
+  by_cases hr : 0 ≤ r
+  · rw [if_pos hr]
+    refine ⟨?_, Int.lt_floor_add_one r, fun _ => Int.floor_le r, fun h => ?_⟩
+    · have h := Int.floor_le r
+      linarith
+    · have hnonneg : 0 ≤ Int.floor r := Int.floor_nonneg.mpr hr
+      omega
+  · have hr' : r < 0 := lt_of_not_ge hr
+    rw [if_neg hr]
+    have h1 : Int.floor (-r) ≤ -r := Int.floor_le (-r)
+    have h2 : -r < Int.floor (-r) + 1 := Int.lt_floor_add_one (-r)
+    refine ⟨?_, ?_, fun h => ?_, fun _ => ?_⟩
+    · push_cast; linarith
+    · push_cast; linarith
+    · have hpos : 0 ≤ Int.floor (-r) := Int.floor_nonneg.mpr (by linarith)
+      omega
+    · push_cast; linarith
+
+theorem trunc_sub_abs_le_one {a b : Real} (h : |a - b| < 1) :
+    |⌊a⌋₀ - ⌊b⌋₀| ≤ 1 := by
+  have key : ∀ u v : Real, |u - v| < 1 → ⌊u⌋₀ - ⌊v⌋₀ ≤ 1 := by
+    intro u v huv
+    by_contra hnot
+    have hge : 2 ≤ ⌊u⌋₀ - ⌊v⌋₀ := by omega
+    obtain ⟨hu1, hu2, hu3, hu4⟩ := trunc_bounds u
+    obtain ⟨hv1, hv2, hv3, hv4⟩ := trunc_bounds v
+    have hgeR : (2 : Real) ≤ (⌊u⌋₀ : Real) - (⌊v⌋₀ : Real) := by
+      exact_mod_cast hge
+    have hdiff : (1 : Real) < u - v := by
+      by_cases hvpos : 0 ≤ ⌊v⌋₀
+      · have hupos : 0 < ⌊u⌋₀ := by omega
+        have hu := hu3 hupos
+        linarith
+      · by_cases hunonpos : ⌊u⌋₀ ≤ 0
+        · have hvneg : ⌊v⌋₀ < 0 := by omega
+          have hv := hv4 hvneg
+          linarith
+        · have hupos : 0 < ⌊u⌋₀ := by omega
+          have hvneg : ⌊v⌋₀ < 0 := by omega
+          have hu := hu3 hupos
+          have hv := hv4 hvneg
+          have huR : (1 : Real) ≤ (⌊u⌋₀ : Real) := by exact_mod_cast hupos
+          have hvR : (⌊v⌋₀ : Real) ≤ -1 := by exact_mod_cast (show ⌊v⌋₀ ≤ -1 by omega)
+          linarith
+    have habs : u - v ≤ |u - v| := le_abs_self _
+    linarith
+  rw [abs_le]
+  constructor
+  · have h' : |b - a| < 1 := by rwa [abs_sub_comm] at h
+    have := key b a h'
+    omega
+  · exact key a b h
+
+theorem nexpM_reduced_abs_le_one (X : Int) :
+    |(X : Real) / (2 : Real) ^ nexpM X| ≤ 1 := by
+  by_cases h : 1 < X.natAbs
+  · have hlt : X.natAbs < 2 ^ (Nat.log2 X.natAbs + 1) := by
+      rw [Nat.log2_eq_log_two]
+      have h' := Nat.lt_pow_succ_log_self (b := 2) (by norm_num) X.natAbs
+      simpa [Nat.succ_eq_add_one] using h'
+    have hltR : (X.natAbs : Real) < (2 : Real) ^ (Nat.log2 X.natAbs + 1) := by
+      exact_mod_cast hlt
+    unfold nexpM
+    rw [ite_eq_left h, abs_div, abs_pow]
+    have h2 : |(2 : Real)| = 2 := by norm_num
+    rw [h2, int_abs_cast_natAbs, div_le_one (by positivity)]
+    exact hltR.le
+  · have ha : X.natAbs ≤ 1 := by omega
+    unfold nexpM
+    rw [ite_eq_right h]
+    simp only [pow_zero, div_one]
+    rw [int_abs_cast_natAbs]
+    exact_mod_cast ha
+
+theorem nexpM_pow_le (X : Int) :
+    (2 : Real) ^ nexpM X ≤ 2 * max 1 |(X : Real)| := by
+  by_cases h : 1 < X.natAbs
+  · have hle : 2 ^ Nat.log2 X.natAbs ≤ X.natAbs := by
+      rw [Nat.log2_eq_log_two]
+      exact Nat.pow_log_le_self 2 (by omega)
+    have hleR : (2 : Real) ^ Nat.log2 X.natAbs ≤ (X.natAbs : Real) := by
+      exact_mod_cast hle
+    unfold nexpM
+    rw [ite_eq_left h, pow_succ, int_abs_cast_natAbs]
+    have hmax : (X.natAbs : Real) ≤ max 1 (X.natAbs : Real) := le_max_right _ _
+    linarith
+  · have ha : X.natAbs ≤ 1 := by omega
+    unfold nexpM
+    rw [ite_eq_right h]
+    simp only [pow_zero]
+    have hmax : (1 : Real) ≤ max 1 |(X : Real)| := le_max_left _ _
+    linarith
+
+/-- Calculator-grade bound: the truncated Taylor model differs from
+    the truncated true scaled exponential by at most one unit in the
+    last place. Exact equality is not claimed. -/
+theorem nexp_off_by_one (N X : Int) (_hN : 0 ≤ N) :
+    |nexpCalc N X - ⌊(10 : Real) ^ N.toNat * Fbm.exp X⌋₀| ≤ 1 := by
+  have herr := nexp_taylor_error N.toNat X (nexpM X) (nexpK N X)
+    (nexpM_reduced_abs_le_one X) (nexpM_pow_le X) rfl
+  unfold nexpCalc nexpTaylor Fbm.exp
+  apply trunc_sub_abs_le_one
+  rwa [abs_sub_comm] at herr
+
+theorem trunc_eq_of_nonneg {r : Real} {q : Int} (hq : 0 ≤ q)
+    (h1 : (q : Real) ≤ r) (h2 : r < (q : Real) + 1) :
+    ⌊r⌋₀ = q := by
+  have hr : 0 ≤ r := le_trans (by exact_mod_cast hq) h1
+  unfold Fbm.floor
+  rw [ite_eq_left hr, Int.floor_eq_iff]
+  exact ⟨h1, h2⟩
+
+theorem trunc_eq_of_nonpos {r : Real} {q : Int} (hq : q ≤ 0)
+    (h1 : (q : Real) - 1 < r) (h2 : r ≤ (q : Real)) :
+    ⌊r⌋₀ = q := by
+  by_cases hr : 0 ≤ r
+  · have hq0 : q = 0 := by
+      have hqR : (q : Real) ≤ 0 := by exact_mod_cast hq
+      have : (q : Real) = 0 := by linarith
+      exact_mod_cast this
+    have hr0 : r = 0 := by
+      rw [hq0] at h2
+      simp only [Int.cast_zero] at h2
+      linarith
+    rw [hr0, hq0]
+    simp [Fbm.floor]
+  · unfold Fbm.floor
+    rw [ite_eq_right hr]
+    have hfloor : Int.floor (-r) = -q := by
+      rw [Int.floor_eq_iff]
+      constructor <;> push_cast <;> linarith
+    rw [hfloor, neg_neg]
+
+theorem tdiv_eq_trunc_div (a b : Int) (hb : 0 < b) :
+    tdiv a b = ⌊(a : Real) / (b : Real)⌋₀ := by
+  by_cases ha : 0 ≤ a
+  · rw [tdiv_eq_ediv ha hb]
+    symm
+    apply trunc_eq_of_nonneg (Int.ediv_nonneg ha hb.le)
+    · rw [le_div_iff₀ (by exact_mod_cast hb : (0 : Real) < b)]
+      have h := Int.ediv_mul_le (b := b) a (by omega)
+      have hR : ((a / b * b : Int) : Real) ≤ (a : Real) := by exact_mod_cast h
+      push_cast at hR
+      linarith [hR]
+    · rw [div_lt_iff₀ (by exact_mod_cast hb : (0 : Real) < b)]
+      have h := (Int.ediv_lt_iff_lt_mul hb).mp (lt_add_one (a / b))
+      have hR : (a : Real) < (((a / b + 1) * b : Int) : Real) := by exact_mod_cast h
+      push_cast at hR
+      linarith [hR]
+  · have ha' : a < 0 := lt_of_not_ge ha
+    have hneg : tdiv a b = -tdiv (-a) b := by
+      unfold tdiv tmod
+      have hb0 : b ≠ 0 := by omega
+      have h1 : ¬ (-a < 0) := by omega
+      simp only [hb0, ite_false, ha', ite_true, h1]
+      rw [Int.natAbs_neg]
+      have hmod : ((Nat.mod a.natAbs b.natAbs : Nat) : Int) = (-a) % b := by
+        show ((a.natAbs % b.natAbs : Nat) : Int) = (-a) % b
+        rw [Int.natCast_emod, ← Int.natAbs_neg,
+          Int.natAbs_of_nonneg (by omega : (0 : Int) ≤ -a),
+          Int.natAbs_of_nonneg hb.le]
+      have hdvd : b ∣ (-a - ((Nat.mod a.natAbs b.natAbs : Nat) : Int)) := by
+        refine ⟨(-a) / b, ?_⟩
+        have h := Int.mul_ediv_add_emod (-a) b
+        rw [hmod]
+        omega
+      rw [show a - -((Nat.mod a.natAbs b.natAbs : Nat) : Int)
+          = -(-a - ((Nat.mod a.natAbs b.natAbs : Nat) : Int)) by ring,
+        Int.neg_ediv_of_dvd hdvd]
+    rw [hneg, tdiv_eq_ediv (by omega) hb]
+    symm
+    apply trunc_eq_of_nonpos (by have h := Int.ediv_nonneg (show (0:Int) ≤ -a by omega) hb.le; omega)
+    · rw [show ((-( -a / b) : Int) : Real) - 1 = -((( -a / b : Int) : Real) + 1) by push_cast; ring]
+      rw [lt_div_iff₀ (by exact_mod_cast hb : (0 : Real) < b)]
+      have h := (Int.ediv_lt_iff_lt_mul hb).mp (lt_add_one (-a / b))
+      have hR : ((-a : Int) : Real) < (((-a / b + 1) * b : Int) : Real) := by exact_mod_cast h
+      push_cast at hR
+      nlinarith [hR, show (0 : Real) < b by exact_mod_cast hb]
+    · rw [div_le_iff₀ (by exact_mod_cast hb : (0 : Real) < b)]
+      have h := Int.ediv_mul_le (b := b) (-a) (by omega)
+      have hR : (((-a / b) * b : Int) : Real) ≤ ((-a : Int) : Real) := by exact_mod_cast h
+      push_cast at hR
+      push_cast
+      nlinarith [hR, show (0 : Real) < b by exact_mod_cast hb]
+
+/-- Bridge from the Taylor model to the exact integer rational the
+    word forms: Horner numerator/denominator, squared `m` times, then
+    scaled truncating division. -/
+theorem nexpCalc_eq_tdiv (N X : Int) (_hN : 0 ≤ N) :
+    nexpCalc N X =
+      tdiv (10 ^ N.toNat *
+          (hornerP X (2 ^ nexpM X) 1 1 (nexpK N X : Int)) ^
+            (shl 1 (nexpM X : Int)).toNat)
+        ((hornerQ (2 ^ nexpM X) 1 (nexpK N X : Int)) ^
+          (shl 1 (nexpM X : Int)).toNat) := by
+  set m := nexpM X with hm
+  set K := nexpK N X with hK
+  set V : Int := 2 ^ m with hV
+  set P : Int := hornerP X V 1 1 (K : Int) with hP
+  set Q : Int := hornerQ V 1 (K : Int) with hQ
+  have hVpos : 0 < V := by rw [hV]; positivity
+  have hQpos : 0 < Q := by
+    rw [hQ, hornerQ_1]
+    simp only [Int.toNat_natCast]
+    positivity
+  have hshl : (shl 1 (m : Int)).toNat = 2 ^ m := by
+    rw [shl_one_pow (m : Int) (by exact_mod_cast Nat.zero_le m)]
+    have hcast : ((2 ^ m : Nat) : Int) = (2 : Int) ^ m := by norm_cast
+    simp only [Int.toNat_natCast]
+    rw [← hcast, Int.toNat_natCast]
+  rw [hshl, tdiv_eq_trunc_div _ _ (pow_pos hQpos _)]
+  unfold nexpCalc nexpTaylor
+  congr 1
+  have hratio := horner_ratio_real X V (by exact_mod_cast hVpos.ne') (K : Int)
+  simp only [Int.toNat_natCast] at hratio
+  have hVreal : (V : Real) = (2 : Real) ^ m := by
+    rw [hV]; push_cast; ring
+  rw [hVreal] at hratio
+  rw [← hratio, ← hm, ← hP, ← hQ]
+  have hQreal : (Q : Real) ≠ 0 := by exact_mod_cast hQpos.ne'
+  push_cast
+  rw [div_pow]
+  field_simp
+
+theorem floor_log2_natAbs (X : Int) :
+    ⌊Fbm.log2 (X.natAbs : Int)⌋₀ = Nat.log2 X.natAbs := by
+  by_cases ha : X.natAbs = 0
+  · simp [ha, Fbm.log2, Fbm.floor]
+  · have ha1 : 1 ≤ X.natAbs := by omega
+    have hpow_le : 2 ^ Nat.log2 X.natAbs ≤ X.natAbs := by
+      rw [Nat.log2_eq_log_two]
+      exact Nat.pow_log_le_self 2 ha
+    have hlt_pow : X.natAbs < 2 ^ (Nat.log2 X.natAbs + 1) := by
+      rw [Nat.log2_eq_log_two]
+      have h' := Nat.lt_pow_succ_log_self (b := 2) (by norm_num) X.natAbs
+      simpa [Nat.succ_eq_add_one] using h'
+    have hlog2pos : (0 : Real) < Real.log 2 := Real.log_pos (by norm_num)
+    have hlower : (Nat.log2 X.natAbs : Real) ≤ Fbm.log2 (X.natAbs : Int) := by
+      unfold Fbm.log2
+      rw [le_div_iff₀ hlog2pos]
+      have h := Real.log_le_log (by positivity : (0 : Real) < (2 : Real) ^ Nat.log2 X.natAbs)
+        (by exact_mod_cast hpow_le : (2 : Real) ^ Nat.log2 X.natAbs ≤ (X.natAbs : Real))
+      rw [Real.log_pow] at h
+      simp only [Int.cast_natCast]
+      linarith [h]
+    have hupper : Fbm.log2 (X.natAbs : Int) < (Nat.log2 X.natAbs : Real) + 1 := by
+      unfold Fbm.log2
+      rw [div_lt_iff₀ hlog2pos]
+      have h := Real.log_lt_log (by exact_mod_cast ha1 : (0 : Real) < (X.natAbs : Real))
+        (by exact_mod_cast hlt_pow : (X.natAbs : Real) < (2 : Real) ^ (Nat.log2 X.natAbs + 1))
+      rw [Real.log_pow] at h
+      simp only [Int.cast_natCast]
+      push_cast at h
+      linarith [h]
+    have hnonneg : (0 : Real) ≤ Fbm.log2 (X.natAbs : Int) :=
+      le_trans (by positivity) hlower
+    unfold Fbm.floor
+    rw [ite_eq_left hnonneg, Int.floor_eq_iff]
+    constructor
+    · exact_mod_cast hlower
+    · have h := hupper
+      simp only [Int.cast_natCast]
+      linarith [h]
+
 */
 
 __n: 150 ; /* @effect __n: == 150 */ /* fixed digits used by the fast iexp special case */
@@ -532,6 +832,166 @@ __exp_sq: rot swap q< swap rot swap 1 1 rot __horner q> __square_loop2 q< q< dro
  * word below still states the old N-only formula and is no longer
  * used by `nexp` (the count is computed inline).
  */
+/* Calculator-grade nexp composition. fbm_verify cannot peel this
+   word: its program is a long left-nested append chain and head
+   unification whnf-unfolds the whole chain at every step
+   (deterministic timeout at 200000 heartbeats, and at 1600000 in
+   a diagnostic run). So the proof normalizes the append chain
+   once, then peels primitives by hand and composes the proven
+   __log2 / __horner / __square_loop2 specs (plus abs / rot / dig /
+   p/q*S segment specs) at their call points, splitting on the
+   branch flag. The final pure goal is the bridge equation
+   nexpCalc_eq_tdiv with hM / hK identifying the program's m and K
+   with the model's. */
+/* @proof nexp_proof
+   have hM : (if 1 < |X| then ⌊Fbm.log2 |X|⌋₀ + 1 else 0) = (nexpM X : Int) := (by if h : 1 < X.natAbs then (have hX : 1 < |X| := (by rw [Int.abs_eq_natAbs];
+   exact_mod_cast h);
+   rw [if_pos hX];
+   unfold nexpM;
+   rw [if_pos h];
+   push_cast;
+   rw [Int.abs_eq_natAbs, floor_log2_natAbs]) else (have hX : ¬ 1 < |X| := (by rw [Int.abs_eq_natAbs];
+   exact_mod_cast h);
+   rw [if_neg hX];
+   unfold nexpM;
+   rw [if_neg h];
+   simp));
+   have hK : |X| * 2 + (N + 40) = (nexpK N X : Int) := (by unfold nexpK;
+   rw [Int.abs_eq_natAbs];
+   have hN' : ((N.toNat : Nat) : Int) = N := Int.toNat_of_nonneg hw;
+   push_cast;
+   omega);
+   have hcalc := nexpCalc_eq_tdiv N X hw;
+   rw [hcalc];
+   have hAbs : 0 ≤ |X| := abs_nonneg X;
+   have hKnn : 0 ≤ |X| * 2 + (N + 40) := (by omega);
+   unfold nexpProg;
+   simp only [List.append_assoc, List.singleton_append];
+   refine Spec.swap_head ?_;
+   refine Spec.dup_head ?_;
+   refine Spec.qpush_head ?_;
+   refine Spec.swap_head ?_;
+   refine Spec.dup_head ?_;
+   refine Spec.seq (p1 := [Tok.dup, Tok.push 0, Tok.lt, Tok.push lit0, Tok.cond]) (s1 := |X| :: X :: N :: rest) (q1 := N :: qq) (acts1 := []) (d1 := defs) (by apply abs_effect <;> first | assumption | (if hX : X < 0 then (simp [hX, abs_of_neg hX]) else (simp [hX, abs_of_nonneg (le_of_not_gt hX)]))) ?_;
+   refine Spec.dup_head ?_;
+   refine Spec.push_head ?_;
+   refine Spec.gt_head ?_;
+   refine Spec.push_head ?_;
+   refine Spec.push_head ?_;
+   if h : 1 < |X| then (have hflag : (if |X| > 1 then (1 : Int) else 0) = 1 := (by simp [h]);
+   have hm : ⌊Fbm.log2 |X|⌋₀ + 1 = (if 1 < |X| then ⌊Fbm.log2 |X|⌋₀ + 1 else 0) := (by simp [h]);
+   have hmnn : 0 ≤ ⌊Fbm.log2 |X|⌋₀ + 1 := (by have h1 : ⌊Fbm.log2 |X|⌋₀ = (Nat.log2 X.natAbs : Int) := (by rw [Int.abs_eq_natAbs];
+   exact floor_log2_natAbs X);
+   omega);
+   refine Spec.seq (p1 := [Tok.swap, Tok.qpush, Tok.swap, Tok.qpull, Tok.swap]) (s1 := (if |X| > 1 then (1 : Int) else 0) :: lit1 :: lit2 :: |X| :: X :: N :: rest) (q1 := N :: qq) (acts1 := []) (d1 := defs) (by apply rot_effect) ?_;
+   refine Spec.push_head ?_;
+   refine Spec.cond_nonzero_head (by omega) hlookupLit3 (by refine Spec.swap_head ?_;
+   apply Spec.nil_close;
+   intro s q inp orc acts defs' hpre;
+   obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre;
+   exact ⟨rfl, rfl, rfl, rfl⟩) ?_;
+   refine Spec.drop_head ?_;
+   refine Spec.eval_head (S := (⌊Fbm.log2 |X|⌋₀ + 1) :: X :: N :: rest) (defs' := defs) hlookupLit1 (by refine Spec.call_head (S := ⌊Fbm.log2 |X|⌋₀ :: X :: N :: rest) (defs' := defs) hself__x5f__log2 (by exact _x5f__log2_effect defs |X| (X :: N :: rest) hAbs (N :: qq) self__x5f__log2 _x5f__log2_lit0 _x5f__log2_lit1 _x5f__log2_lit2 hself__x5f__log2 hlookup_x5f__log2Lit0 hlookup_x5f__log2Lit1 hlookup_x5f__log2Lit2) ?_;
+   refine Spec.push_head ?_;
+   refine Spec.add_head ?_;
+   apply Spec.nil_close;
+   intro s q inp orc acts defs' hpre;
+   obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre;
+   exact ⟨rfl, rfl, rfl, rfl⟩) ?_;
+   refine Spec.dup_head ?_;
+   refine Spec.qpush_head ?_;
+   refine Spec.seq (p1 := [Tok.swap, Tok.qpush, Tok.swap, Tok.qpull, Tok.swap]) (s1 := N :: X :: (⌊Fbm.log2 |X|⌋₀ + 1) :: rest) (q1 := (⌊Fbm.log2 |X|⌋₀ + 1) :: N :: qq) (acts1 := []) (d1 := defs) (by apply rot_effect) ?_;
+   refine Spec.push_head ?_;
+   refine Spec.add_head ?_;
+   refine Spec.swap_head ?_;
+   refine Spec.dup_head ?_;
+   refine Spec.seq (p1 := [Tok.dup, Tok.push 0, Tok.lt, Tok.push lit4, Tok.cond]) (s1 := |X| :: X :: (N + 40) :: (⌊Fbm.log2 |X|⌋₀ + 1) :: rest) (q1 := (⌊Fbm.log2 |X|⌋₀ + 1) :: N :: qq) (acts1 := []) (d1 := defs) (by apply abs_effect <;> first | assumption | (if hX : X < 0 then (simp [hX, abs_of_neg hX]) else (simp [hX, abs_of_nonneg (le_of_not_gt hX)]))) ?_;
+   refine Spec.push_head ?_;
+   refine Spec.mul_head ?_;
+   refine Spec.seq (p1 := [Tok.qpush, Tok.swap, Tok.qpull, Tok.swap]) (s1 := (N + 40) :: |X| * 2 :: X :: (⌊Fbm.log2 |X|⌋₀ + 1) :: rest) (q1 := (⌊Fbm.log2 |X|⌋₀ + 1) :: N :: qq) (acts1 := []) (d1 := defs) (by apply dig_effect) ?_;
+   refine Spec.add_head ?_;
+   refine Spec.seq (p1 := [Tok.swap, Tok.qpush, Tok.swap, Tok.qpull, Tok.swap]) (s1 := (⌊Fbm.log2 |X|⌋₀ + 1) :: X :: (|X| * 2 + (N + 40)) :: rest) (q1 := (⌊Fbm.log2 |X|⌋₀ + 1) :: N :: qq) (acts1 := []) (d1 := defs) (by apply rot_effect) ?_;
+   refine Spec.push_head ?_;
+   refine Spec.swap_head ?_;
+   refine Spec.pow_head (by omega) ?_;
+   refine Spec.swap_head ?_;
+   refine Spec.seq (p1 := [Tok.swap, Tok.qpush, Tok.swap, Tok.qpull, Tok.swap]) (s1 := (|X| * 2 + (N + 40)) :: ((2 : Int) ^ (⌊Fbm.log2 |X|⌋₀ + 1).toNat) :: X :: rest) (q1 := (⌊Fbm.log2 |X|⌋₀ + 1) :: N :: qq) (acts1 := []) (d1 := defs) (by apply rot_effect) ?_;
+   refine Spec.push_head ?_;
+   refine Spec.push_head ?_;
+   refine Spec.seq (p1 := [Tok.swap, Tok.qpush, Tok.swap, Tok.qpull, Tok.swap]) (s1 := (|X| * 2 + (N + 40)) :: 1 :: 1 :: ((2 : Int) ^ (⌊Fbm.log2 |X|⌋₀ + 1).toNat) :: X :: rest) (q1 := (⌊Fbm.log2 |X|⌋₀ + 1) :: N :: qq) (acts1 := []) (d1 := defs) (by apply rot_effect) ?_;
+   refine Spec.call_head (S := (hornerQ ((2 : Int) ^ (⌊Fbm.log2 |X|⌋₀ + 1).toNat) 1 (|X| * 2 + (N + 40))) :: (hornerP X ((2 : Int) ^ (⌊Fbm.log2 |X|⌋₀ + 1).toNat) 1 1 (|X| * 2 + (N + 40))) :: ((2 : Int) ^ (⌊Fbm.log2 |X|⌋₀ + 1).toNat) :: X :: rest) (defs' := defs) hself__x5f__horner (by exact _x5f__horner_effect defs X ((2 : Int) ^ (⌊Fbm.log2 |X|⌋₀ + 1).toNat) 1 1 (|X| * 2 + (N + 40)) rest hKnn ((⌊Fbm.log2 |X|⌋₀ + 1) :: N :: qq) self__x5f__horner _x5f__horner_lit0 _x5f__horner_lit1 _x5f__horner_lit2 hself__x5f__horner hlookup_x5f__hornerLit0 hlookup_x5f__hornerLit1 hlookup_x5f__hornerLit2) ?_;
+   refine Spec.qpull_head ?_;
+   refine Spec.call_head (S := ((hornerQ ((2 : Int) ^ (⌊Fbm.log2 |X|⌋₀ + 1).toNat) 1 (|X| * 2 + (N + 40))) ^ ((shl 1 (⌊Fbm.log2 |X|⌋₀ + 1)).toNat)) :: ((hornerP X ((2 : Int) ^ (⌊Fbm.log2 |X|⌋₀ + 1).toNat) 1 1 (|X| * 2 + (N + 40))) ^ ((shl 1 (⌊Fbm.log2 |X|⌋₀ + 1)).toNat)) :: ((2 : Int) ^ (⌊Fbm.log2 |X|⌋₀ + 1).toNat) :: X :: rest) (defs' := defs) hself__x5f__square__loop2 (by exact _x5f__square__loop2_effect defs (hornerP X ((2 : Int) ^ (⌊Fbm.log2 |X|⌋₀ + 1).toNat) 1 1 (|X| * 2 + (N + 40))) (hornerQ ((2 : Int) ^ (⌊Fbm.log2 |X|⌋₀ + 1).toNat) 1 (|X| * 2 + (N + 40))) (⌊Fbm.log2 |X|⌋₀ + 1) (((2 : Int) ^ (⌊Fbm.log2 |X|⌋₀ + 1).toNat) :: X :: rest) hmnn (N :: qq) self__x5f__square__loop2 _x5f__square__loop2_lit0 _x5f__square__loop2_lit1 _x5f__square__loop2_lit2 hself__x5f__square__loop2 hlookup_x5f__square__loop2Lit0 hlookup_x5f__square__loop2Lit1 hlookup_x5f__square__loop2Lit2) ?_;
+   refine Spec.qpush_head ?_;
+   refine Spec.qpush_head ?_;
+   refine Spec.drop_head ?_;
+   refine Spec.drop_head ?_;
+   refine Spec.qpull_head ?_;
+   refine Spec.qpull_head ?_;
+   refine Spec.qpull_head ?_;
+   have hQne : ((hornerQ ((2 : Int) ^ (⌊Fbm.log2 |X|⌋₀ + 1).toNat) 1 (|X| * 2 + (N + 40))) ^ ((shl 1 (⌊Fbm.log2 |X|⌋₀ + 1)).toNat)) ≠ 0 := (by apply pow_ne_zero;
+   rw [hornerQ_1];
+   exact ne_of_gt (mul_pos (pow_pos (pow_pos (by norm_num : (0:Int) < 2) _) _) (by exact_mod_cast Nat.factorial_pos _)));
+   refine Spec.seq (p1 := [Tok.push 10, Tok.swap, Tok.pow, Tok.swap, Tok.swap, Tok.qpush, Tok.swap, Tok.qpull, Tok.swap, Tok.mul, Tok.swap, Tok.div]) (s1 := tdiv (10 ^ N.toNat * ((hornerP X ((2 : Int) ^ (⌊Fbm.log2 |X|⌋₀ + 1).toNat) 1 1 (|X| * 2 + (N + 40))) ^ ((shl 1 (⌊Fbm.log2 |X|⌋₀ + 1)).toNat))) ((hornerQ ((2 : Int) ^ (⌊Fbm.log2 |X|⌋₀ + 1).toNat) 1 (|X| * 2 + (N + 40))) ^ ((shl 1 (⌊Fbm.log2 |X|⌋₀ + 1)).toNat)) :: rest) (q1 := qq) (acts1 := []) (d1 := defs) (by apply p_x2fq_x2aS_effect <;> first | assumption | omega | exact ⟨hQne, hw⟩) ?_;
+   apply Spec.nil_close;
+   intro s q inp orc acts defs' hpre;
+   obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre;
+   refine ⟨?_, rfl, rfl, rfl⟩;
+   rw [hm, hM, hK];
+   simp only [Int.toNat_natCast]) else (have hflag : (if |X| > 1 then (1 : Int) else 0) = 0 := (by simp [h]);
+   have hm : (0 : Int) = (if 1 < |X| then ⌊Fbm.log2 |X|⌋₀ + 1 else 0) := (by simp [h]);
+   have hmnn : 0 ≤ (0 : Int) := le_refl 0;
+   refine Spec.seq (p1 := [Tok.swap, Tok.qpush, Tok.swap, Tok.qpull, Tok.swap]) (s1 := (if |X| > 1 then (1 : Int) else 0) :: lit1 :: lit2 :: |X| :: X :: N :: rest) (q1 := N :: qq) (acts1 := []) (d1 := defs) (by apply rot_effect) ?_;
+   refine Spec.push_head ?_;
+   refine Spec.cond_zero_head hflag ?_;
+   refine Spec.drop_head ?_;
+   refine Spec.eval_head (S := (0 : Int) :: X :: N :: rest) (defs' := defs) hlookupLit2 (by refine Spec.drop_head ?_;
+   refine Spec.push_head ?_;
+   apply Spec.nil_close;
+   intro s q inp orc acts defs' hpre;
+   obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre;
+   exact ⟨rfl, rfl, rfl, rfl⟩) ?_;
+   refine Spec.dup_head ?_;
+   refine Spec.qpush_head ?_;
+   refine Spec.seq (p1 := [Tok.swap, Tok.qpush, Tok.swap, Tok.qpull, Tok.swap]) (s1 := N :: X :: ((0 : Int)) :: rest) (q1 := ((0 : Int)) :: N :: qq) (acts1 := []) (d1 := defs) (by apply rot_effect) ?_;
+   refine Spec.push_head ?_;
+   refine Spec.add_head ?_;
+   refine Spec.swap_head ?_;
+   refine Spec.dup_head ?_;
+   refine Spec.seq (p1 := [Tok.dup, Tok.push 0, Tok.lt, Tok.push lit4, Tok.cond]) (s1 := |X| :: X :: (N + 40) :: ((0 : Int)) :: rest) (q1 := ((0 : Int)) :: N :: qq) (acts1 := []) (d1 := defs) (by apply abs_effect <;> first | assumption | (if hX : X < 0 then (simp [hX, abs_of_neg hX]) else (simp [hX, abs_of_nonneg (le_of_not_gt hX)]))) ?_;
+   refine Spec.push_head ?_;
+   refine Spec.mul_head ?_;
+   refine Spec.seq (p1 := [Tok.qpush, Tok.swap, Tok.qpull, Tok.swap]) (s1 := (N + 40) :: |X| * 2 :: X :: ((0 : Int)) :: rest) (q1 := ((0 : Int)) :: N :: qq) (acts1 := []) (d1 := defs) (by apply dig_effect) ?_;
+   refine Spec.add_head ?_;
+   refine Spec.seq (p1 := [Tok.swap, Tok.qpush, Tok.swap, Tok.qpull, Tok.swap]) (s1 := ((0 : Int)) :: X :: (|X| * 2 + (N + 40)) :: rest) (q1 := ((0 : Int)) :: N :: qq) (acts1 := []) (d1 := defs) (by apply rot_effect) ?_;
+   refine Spec.push_head ?_;
+   refine Spec.swap_head ?_;
+   refine Spec.pow_head (by omega) ?_;
+   refine Spec.swap_head ?_;
+   refine Spec.seq (p1 := [Tok.swap, Tok.qpush, Tok.swap, Tok.qpull, Tok.swap]) (s1 := (|X| * 2 + (N + 40)) :: ((2 : Int) ^ ((0 : Int)).toNat) :: X :: rest) (q1 := ((0 : Int)) :: N :: qq) (acts1 := []) (d1 := defs) (by apply rot_effect) ?_;
+   refine Spec.push_head ?_;
+   refine Spec.push_head ?_;
+   refine Spec.seq (p1 := [Tok.swap, Tok.qpush, Tok.swap, Tok.qpull, Tok.swap]) (s1 := (|X| * 2 + (N + 40)) :: 1 :: 1 :: ((2 : Int) ^ ((0 : Int)).toNat) :: X :: rest) (q1 := ((0 : Int)) :: N :: qq) (acts1 := []) (d1 := defs) (by apply rot_effect) ?_;
+   refine Spec.call_head (S := (hornerQ ((2 : Int) ^ ((0 : Int)).toNat) 1 (|X| * 2 + (N + 40))) :: (hornerP X ((2 : Int) ^ ((0 : Int)).toNat) 1 1 (|X| * 2 + (N + 40))) :: ((2 : Int) ^ ((0 : Int)).toNat) :: X :: rest) (defs' := defs) hself__x5f__horner (by exact _x5f__horner_effect defs X ((2 : Int) ^ ((0 : Int)).toNat) 1 1 (|X| * 2 + (N + 40)) rest hKnn (((0 : Int)) :: N :: qq) self__x5f__horner _x5f__horner_lit0 _x5f__horner_lit1 _x5f__horner_lit2 hself__x5f__horner hlookup_x5f__hornerLit0 hlookup_x5f__hornerLit1 hlookup_x5f__hornerLit2) ?_;
+   refine Spec.qpull_head ?_;
+   refine Spec.call_head (S := ((hornerQ ((2 : Int) ^ ((0 : Int)).toNat) 1 (|X| * 2 + (N + 40))) ^ ((shl 1 ((0 : Int))).toNat)) :: ((hornerP X ((2 : Int) ^ ((0 : Int)).toNat) 1 1 (|X| * 2 + (N + 40))) ^ ((shl 1 ((0 : Int))).toNat)) :: ((2 : Int) ^ ((0 : Int)).toNat) :: X :: rest) (defs' := defs) hself__x5f__square__loop2 (by exact _x5f__square__loop2_effect defs (hornerP X ((2 : Int) ^ ((0 : Int)).toNat) 1 1 (|X| * 2 + (N + 40))) (hornerQ ((2 : Int) ^ ((0 : Int)).toNat) 1 (|X| * 2 + (N + 40))) ((0 : Int)) (((2 : Int) ^ ((0 : Int)).toNat) :: X :: rest) hmnn (N :: qq) self__x5f__square__loop2 _x5f__square__loop2_lit0 _x5f__square__loop2_lit1 _x5f__square__loop2_lit2 hself__x5f__square__loop2 hlookup_x5f__square__loop2Lit0 hlookup_x5f__square__loop2Lit1 hlookup_x5f__square__loop2Lit2) ?_;
+   refine Spec.qpush_head ?_;
+   refine Spec.qpush_head ?_;
+   refine Spec.drop_head ?_;
+   refine Spec.drop_head ?_;
+   refine Spec.qpull_head ?_;
+   refine Spec.qpull_head ?_;
+   refine Spec.qpull_head ?_;
+   have hQne : ((hornerQ ((2 : Int) ^ ((0 : Int)).toNat) 1 (|X| * 2 + (N + 40))) ^ ((shl 1 ((0 : Int))).toNat)) ≠ 0 := (by apply pow_ne_zero;
+   rw [hornerQ_1];
+   exact ne_of_gt (mul_pos (pow_pos (pow_pos (by norm_num : (0:Int) < 2) _) _) (by exact_mod_cast Nat.factorial_pos _)));
+   refine Spec.seq (p1 := [Tok.push 10, Tok.swap, Tok.pow, Tok.swap, Tok.swap, Tok.qpush, Tok.swap, Tok.qpull, Tok.swap, Tok.mul, Tok.swap, Tok.div]) (s1 := tdiv (10 ^ N.toNat * ((hornerP X ((2 : Int) ^ ((0 : Int)).toNat) 1 1 (|X| * 2 + (N + 40))) ^ ((shl 1 ((0 : Int))).toNat))) ((hornerQ ((2 : Int) ^ ((0 : Int)).toNat) 1 (|X| * 2 + (N + 40))) ^ ((shl 1 ((0 : Int))).toNat)) :: rest) (q1 := qq) (acts1 := []) (d1 := defs) (by apply p_x2fq_x2aS_effect <;> first | assumption | omega | exact ⟨hQne, hw⟩) ?_;
+   apply Spec.nil_close;
+   intro s q inp orc acts defs' hpre;
+   obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre;
+   refine ⟨?_, rfl, rfl, rfl⟩;
+   rw [hm, hM, hK];
+   simp only [Int.toNat_natCast]) */
 nexp:
   swap dup q< swap
   dup abs dup 1 > [ __log2 ++ ] [ drop 0 ] branch
@@ -544,7 +1004,7 @@ nexp:
   __square_loop2
   q< q< drop2 q> q>
   q> p/q*S
-; /* @effect nexp: N X == ⌊10^N * exp(X)⌋₀ requires 0 <= N @by-axiom "exact floor needs a Diophantine lower bound (not in Mathlib); error-bound effect not expressible (bare output var cannot be pinned by an inequality ensures)" */
+; /* @effect nexp: N X == nexpCalc(N,X) requires 0 <= N @by-proof nexp_proof */ /* calculator-grade: truncated scaled Taylor model; nexp_off_by_one bounds it within 1 ulp of the truncated true value, exact floor not claimed */
 
 /*
  * Cosh/sinh pair (own-series fix, 2026-12-12). The old `ncosh`/`nsinh`
