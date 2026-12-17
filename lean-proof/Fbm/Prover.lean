@@ -3291,6 +3291,7 @@ def FbmPeel.run : TacticM Unit := do
 elab_rules : tactic
   | `(tactic| fbm_verify) => FbmVerify.run #[]
   | `(tactic| fbm_verify [$deps:term,*]) => FbmVerify.run deps.getElems
+  | `(tactic| fbm_peel) => FbmPeel.run
 
 end
 
