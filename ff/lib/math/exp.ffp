@@ -310,6 +310,26 @@ theorem nsinh_off_by_one (N X : Int) (_hN : 0 ≤ N) :
   rw [abs_sub_comm]
   exact nsinh_taylor_error N X
 
+/-- Shared shift-conversion and powered Horner-ratio proof for the even/odd bridges. -/
+private theorem nexp_shift_horner_pow (m K : Nat) (U : Int) :
+    0 < hornerQ (2 ^ m : Int) 1 (K : Int) ∧
+    (shl 1 (m : Int)).toNat = 2 ^ m ∧
+    (∑ j ∈ Finset.range (K + 1),
+        ((U : Real) / (2 : Real) ^ m) ^ j / (j.factorial : Real)) ^ (2 ^ m) =
+      ((hornerP U (2 ^ m : Int) 1 1 (K : Int) : Real) /
+        (hornerQ (2 ^ m : Int) 1 (K : Int) : Real)) ^ (2 ^ m) := by
+  have hVpos : (0 : Int) < 2 ^ m := by positivity
+  have hQpos : 0 < hornerQ (2 ^ m : Int) 1 (K : Int) := by
+    rw [hornerQ_1]; simp only [Int.toNat_natCast]; positivity
+  have hshl : (shl 1 (m : Int)).toNat = 2 ^ m := by
+    rw [shl_one_pow (m : Int) (by exact_mod_cast Nat.zero_le m)]
+    have hcast : ((2 ^ m : Nat) : Int) = (2 : Int) ^ m := by norm_cast
+    simp only [Int.toNat_natCast]; rw [← hcast, Int.toNat_natCast]
+  have hr := horner_ratio_real U (2 ^ m : Int) (by exact_mod_cast hVpos.ne') (K : Int)
+  simp only [Int.toNat_natCast] at hr
+  rw [show ((2 ^ m : Int) : Real) = (2 : Real) ^ m by push_cast; ring] at hr
+  exact ⟨hQpos, hshl, by rw [← hr]⟩
+
 /-- Bridge from the even Taylor model to the exact integer rational `ncosh` forms. -/
 theorem ncoshCalc_eq_tdiv (N X : Int) (_hN : 0 ≤ N) :
     ncoshCalc N X =
@@ -322,28 +342,15 @@ theorem ncoshCalc_eq_tdiv (N X : Int) (_hN : 0 ≤ N) :
           (shl 1 (nexpM X : Int)).toNat) := by
   set m := nexpM X with hm
   set K := nexpK N X with hK
-  set V : Int := 2 ^ m
-  set Pp : Int := hornerP X V 1 1 (K : Int) with hPp
-  set Pn : Int := hornerP (-1 * X) V 1 1 (K : Int) with hPn
-  set Q : Int := hornerQ V 1 (K : Int) with hQ
-  have hVpos : 0 < V := by dsimp [V]; positivity
-  have hQpos : 0 < Q := by
-    dsimp [Q]; rw [hornerQ_1]; simp only [Int.toNat_natCast]; positivity
-  have h2Qpos : 0 < 2 * Q ^ 2 ^ m := mul_pos (by norm_num) (pow_pos hQpos _)
-  have hshl : (shl 1 (m : Int)).toNat = 2 ^ m := by
-    rw [shl_one_pow (m : Int) (by exact_mod_cast Nat.zero_le m)]
-    have hcast : ((2 ^ m : Nat) : Int) = (2 : Int) ^ m := by norm_cast
-    simp only [Int.toNat_natCast]; rw [← hcast, Int.toNat_natCast]
+  obtain ⟨hQpos, hshl, hrp⟩ := nexp_shift_horner_pow m K X
+  obtain ⟨_, _, hrn⟩ := nexp_shift_horner_pow m K (-X)
+  have h2Qpos : 0 < 2 * (hornerQ (2 ^ m : Int) 1 (K : Int)) ^ 2 ^ m :=
+    mul_pos (by norm_num) (pow_pos hQpos _)
   rw [hshl, tdiv_eq_trunc_div _ _ h2Qpos]
   unfold ncoshCalc ncoshTaylor nexpTaylor
   congr 1
-  have hrp := horner_ratio_real X V (by exact_mod_cast hVpos.ne') (K : Int)
-  have hrn := horner_ratio_real (-X) V (by exact_mod_cast hVpos.ne') (K : Int)
-  simp only [Int.toNat_natCast] at hrp hrn
-  rw [show (V : Real) = (2 : Real) ^ m by dsimp [V]; push_cast; ring] at hrp hrn
-  rw [nexpM_neg, nexpK_neg, ← hm, ← hK, ← hrp, ← hrn, ← hPp, ← hQ,
-      show (-X : Int) = -1 * X by ring, ← hPn]
-  have hQreal : (Q : Real) ≠ 0 := by exact_mod_cast hQpos.ne'
+  rw [nexpM_neg, nexpK_neg, ← hm, ← hK, hrp, hrn, show (-X : Int) = -1 * X by ring]
+  have hQreal : (hornerQ (2 ^ m : Int) 1 (K : Int) : Real) ≠ 0 := by exact_mod_cast hQpos.ne'
   push_cast; rw [div_pow, div_pow]; field_simp
 
 /-- Bridge from the odd Taylor model to the exact integer rational `nsinh` forms. -/
@@ -358,28 +365,15 @@ theorem nsinhCalc_eq_tdiv (N X : Int) (_hN : 0 ≤ N) :
           (shl 1 (nexpM X : Int)).toNat) := by
   set m := nexpM X with hm
   set K := nexpK N X with hK
-  set V : Int := 2 ^ m
-  set Pp : Int := hornerP X V 1 1 (K : Int) with hPp
-  set Pn : Int := hornerP (-1 * X) V 1 1 (K : Int) with hPn
-  set Q : Int := hornerQ V 1 (K : Int) with hQ
-  have hVpos : 0 < V := by dsimp [V]; positivity
-  have hQpos : 0 < Q := by
-    dsimp [Q]; rw [hornerQ_1]; simp only [Int.toNat_natCast]; positivity
-  have h2Qpos : 0 < 2 * Q ^ 2 ^ m := mul_pos (by norm_num) (pow_pos hQpos _)
-  have hshl : (shl 1 (m : Int)).toNat = 2 ^ m := by
-    rw [shl_one_pow (m : Int) (by exact_mod_cast Nat.zero_le m)]
-    have hcast : ((2 ^ m : Nat) : Int) = (2 : Int) ^ m := by norm_cast
-    simp only [Int.toNat_natCast]; rw [← hcast, Int.toNat_natCast]
+  obtain ⟨hQpos, hshl, hrp⟩ := nexp_shift_horner_pow m K X
+  obtain ⟨_, _, hrn⟩ := nexp_shift_horner_pow m K (-X)
+  have h2Qpos : 0 < 2 * (hornerQ (2 ^ m : Int) 1 (K : Int)) ^ 2 ^ m :=
+    mul_pos (by norm_num) (pow_pos hQpos _)
   rw [hshl, tdiv_eq_trunc_div _ _ h2Qpos]
   unfold nsinhCalc nsinhTaylor nexpTaylor
   congr 1
-  have hrp := horner_ratio_real X V (by exact_mod_cast hVpos.ne') (K : Int)
-  have hrn := horner_ratio_real (-X) V (by exact_mod_cast hVpos.ne') (K : Int)
-  simp only [Int.toNat_natCast] at hrp hrn
-  rw [show (V : Real) = (2 : Real) ^ m by dsimp [V]; push_cast; ring] at hrp hrn
-  rw [nexpM_neg, nexpK_neg, ← hm, ← hK, ← hrp, ← hrn, ← hPp, ← hQ,
-      show (-X : Int) = -1 * X by ring, ← hPn]
-  have hQreal : (Q : Real) ≠ 0 := by exact_mod_cast hQpos.ne'
+  rw [nexpM_neg, nexpK_neg, ← hm, ← hK, hrp, hrn, show (-X : Int) = -1 * X by ring]
+  have hQreal : (hornerQ (2 ^ m : Int) 1 (K : Int) : Real) ≠ 0 := by exact_mod_cast hQpos.ne'
   push_cast; rw [div_pow, div_pow]; field_simp
 */
 
