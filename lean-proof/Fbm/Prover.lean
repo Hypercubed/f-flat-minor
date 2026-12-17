@@ -3201,6 +3201,93 @@ def FbmVerify.run (_deps : Array Term) : TacticM Unit := do
   throwError msgEnd
 
 
+syntax "fbm_peel" : tactic
+
+/-- Lightweight head-peeling tactic: normalizes `List.append_assoc` /
+    `List.singleton_append` and repeatedly applies `Spec.<prim>_head`
+    (plus `Spec.nil_close` at `[]`) without `tryAutoCallee`,
+    `tryCallSplit`, or `simp_all`. Stops cleanly when the head is
+    non-primitive (`cond`, `eval`, `call`) or `[]`. -/
+def FbmPeel.run : TacticM Unit := do
+  try
+    evalTactic (← `(tactic| set_option linter.unusedSimpArgs false in
+      simp only [List.append_assoc, List.singleton_append, List.nil_append, List.cons_append]))
+  catch _ => pure ()
+  let peelPrim (tac : TSyntax `tactic) : TacticM Bool :=
+    FbmVerify.atomic do
+      try
+        evalTactic tac
+        return true
+      catch _ => return false
+  let peelGuarded (tac : TSyntax `tactic) : TacticM Bool :=
+    FbmVerify.atomic do
+      try
+        evalTactic tac
+        let gs ← getGoals
+        let mut remaining : List MVarId := []
+        for g in gs do
+          let ty ← FbmVerify.goalTy g
+          let fn := ty.getAppFn
+          if fn.isConstOf `Spec then
+            remaining := remaining ++ [g]
+          else
+            setGoals [g]
+            let closed ← g.withContext do
+              try
+                evalTactic (← `(tactic| first | assumption | omega))
+                return (← g.isAssigned)
+              catch _ => return false
+            if !closed then return false
+        setGoals remaining
+        return true
+      catch _ => return false
+  for _ in List.range 512 do
+    let gs ← getGoals
+    let mut active : Array MVarId := #[]
+    for g in gs do
+      if !(← g.isAssigned) then active := active.push g
+    if active.isEmpty then
+      setGoals []
+      return
+    setGoals active.toList
+    let some hd ← FbmVerify.headTok | return
+    let progressed ← match hd with
+      | `nil => do
+          let ok ← peelPrim (← `(tactic| apply Spec.nil_close))
+          if ok then
+            let _ ← FbmVerify.atomic do
+              try
+                evalTactic (← `(tactic| (intro _ _ _ _ _ _ hpre; exact hpre)))
+                return true
+              catch _ => return false
+          return
+      | `Tok.push => peelPrim (← `(tactic| apply Spec.push_head))
+      | `Tok.dup => peelPrim (← `(tactic| apply Spec.dup_head))
+      | `Tok.swap => peelPrim (← `(tactic| apply Spec.swap_head))
+      | `Tok.drop => peelPrim (← `(tactic| apply Spec.drop_head))
+      | `Tok.qpush => peelPrim (← `(tactic| apply Spec.qpush_head))
+      | `Tok.qpull => peelPrim (← `(tactic| apply Spec.qpull_head))
+      | `Tok.gt => peelPrim (← `(tactic| apply Spec.gt_head))
+      | `Tok.lt => peelPrim (← `(tactic| apply Spec.lt_head))
+      | `Tok.eq => peelPrim (← `(tactic| apply Spec.eq_head))
+      | `Tok.mul => peelPrim (← `(tactic| apply Spec.mul_head))
+      | `Tok.nop => peelPrim (← `(tactic| apply Spec.nop_head))
+      | `Tok.add => peelPrim (← `(tactic| apply Spec.add_head))
+      | `Tok.sub => peelPrim (← `(tactic| apply Spec.sub_head))
+      | `Tok.land => peelPrim (← `(tactic| apply Spec.land_head))
+      | `Tok.lor => peelPrim (← `(tactic| apply Spec.lor_head))
+      | `Tok.lnot => peelPrim (← `(tactic| apply Spec.lnot_head))
+      | `Tok.shl => peelPrim (← `(tactic| apply Spec.shl_head))
+      | `Tok.shr => peelPrim (← `(tactic| apply Spec.shr_head))
+      | `Tok.putc => peelPrim (← `(tactic| apply Spec.putc_head))
+      | `Tok.putn => peelPrim (← `(tactic| apply Spec.putn_head))
+      | `Tok.cons => peelPrim (← `(tactic| apply Spec.cons_head))
+      | `Tok.div => peelGuarded (← `(tactic| apply Spec.div_head))
+      | `Tok.mod => peelGuarded (← `(tactic| apply Spec.mod_head))
+      | `Tok.pow => peelGuarded (← `(tactic| apply Spec.pow_head))
+      | _ => pure false
+    if !progressed then return
+
 elab_rules : tactic
   | `(tactic| fbm_verify) => FbmVerify.run #[]
   | `(tactic| fbm_verify [$deps:term,*]) => FbmVerify.run deps.getElems

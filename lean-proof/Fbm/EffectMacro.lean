@@ -889,7 +889,37 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
   -- Int binders: first-seen over inputs, outputs, requires, ensures.
   -- Oracle draws (`clock`/`rand`) drop output/ensures idents: the draw
   -- is the oracle head `o`, not the stated variable.
+  -- Non-oracle words with an `ensures` clause existentially bind fresh
+  -- bare output variables that are referenced by `ensures` (e.g.
+  -- `N X == Y requires 0 ≤ N ensures |Y - ...| ≤ 1`) inside the post
+  -- instead of universally quantifying them.
   let isOracleDraw := prim == "rand" || prim == "clock"
+  let isSpecPost := flag? != some "error" && prim != "getc" && prim != "clock" &&
+    prim != "rand" && flag? != some "exit"
+  let mut inCands : List Name := []
+  for t in inSide.elems do
+    inCands := FbmEff.collectIdents t inCands
+  if let some r := req? then
+    inCands := FbmEff.collectIdents r.raw inCands
+  for w in withNodes do
+    if let some ty := FbmEff.binderType w then
+      inCands := FbmEff.collectIdents ty inCands
+  let mut ensCands : List Name := []
+  if !isOracleDraw then
+    if let some e := ens? then
+      ensCands := FbmEff.collectIdents e.raw ensCands
+  if outSide.namedRest2.isSome then
+    throwError m!"fbm_effect: two-rest pattern is only allowed on the input side"
+  let rest2Name? : Option Name := inSide.namedRest2.map (·.getId)
+  let isFreeVar (n : Name) : Bool :=
+    n != restName && rest2Name? != some n && !withNames.contains n && !FbmEff.stoplist.contains n
+  let mut freshEnsOutVars : List Name := []
+  if isSpecPost && ens?.isSome then
+    for t in outSide.elems do
+      if t.isIdent then
+        let n := t.getId
+        if isFreeVar n && !inCands.contains n && ensCands.contains n && !freshEnsOutVars.contains n then
+          freshEnsOutVars := freshEnsOutVars ++ [n]
   let mut cands : List Name := []
   for t in inSide.elems do
     cands := FbmEff.collectIdents t cands
@@ -901,11 +931,8 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
   if !isOracleDraw then
     if let some e := ens? then
       cands := FbmEff.collectIdents e.raw cands
-  if outSide.namedRest2.isSome then
-    throwError m!"fbm_effect: two-rest pattern is only allowed on the input side"
-  let rest2Name? : Option Name := inSide.namedRest2.map (·.getId)
   let vars := cands.filter fun n =>
-    n != restName && rest2Name? != some n && !withNames.contains n && !FbmEff.stoplist.contains n
+    isFreeVar n && !freshEnsOutVars.contains n
   -- Binders: defs, Int vars, rest, oracle draw, hw, qq, with.
   let defsI := mkIdent `defs
   let qqI := mkIdent `qq
@@ -1019,9 +1046,13 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
       -- no trailing conjunct at all (2.1c-ii: the Python `_spec_post`
       -- emits none, and callers composing over the lemma — e.g. `isqrt`
       -- over `__next_effect` — diverge on a stray `∧ True`).
-      let post ← match ens? with
-        | some e => `(term| fun s' q' acts' d' => s' = $outStack ∧ q' = $qqR ∧ acts' = $trace ∧ d' = $defsR ∧ $e)
-        | none => `(term| fun s' q' acts' d' => s' = $outStack ∧ q' = $qqR ∧ acts' = $trace ∧ d' = $defsR)
+      let mut postBody ← match ens? with
+        | some e => `(term| s' = $outStack ∧ q' = $qqR ∧ acts' = $trace ∧ d' = $defsR ∧ $e)
+        | none => `(term| s' = $outStack ∧ q' = $qqR ∧ acts' = $trace ∧ d' = $defsR)
+      for v in freshEnsOutVars.reverse do
+        let vi := mkIdent v
+        postBody ← `(term| Exists (fun ($vi : Int) => $postBody))
+      let post ← `(term| fun s' q' acts' d' => $postBody)
       if flag? == some "exact" then `(term| SpecExact ($prog) $pre $post)
       else `(term| Spec ($prog) $pre $post)
   -- Proof body: spliced `@by-proof` tactic sequence (2.1c-i) or bare
@@ -1427,6 +1458,7 @@ def elabFbmEffect : CommandElab := fun stx => do
 fbm_effect unit_dup_test [Tok.dup] : A == A A
 fbm_effect unit_requires_test [Tok.mod] requires B ≠ 0 : A B == (tmod (A) (B))
 fbm_effect unit_ensures_test [Tok.dup] ensures True : A == A A
+fbm_effect unit_ensures_exist_test [Tok.dup] ensures A ≤ Y ∧ Y ≤ A @by-proof (fbm_peel; intro s q inp orc acts d' hpre; obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre; exact ⟨A, rfl, rfl, rfl, rfl, Int.le_refl _, Int.le_refl _⟩) : A == Y A
 fbm_effect unit_error_test [Tok.mod] requires B = 0 error : A B == ERROR
 fbm_effect unit_exact_test [Tok.depth] exact : .. R == .. R (R.length : Int)
 fbm_effect unit_io_test [Tok.clock] io : == T

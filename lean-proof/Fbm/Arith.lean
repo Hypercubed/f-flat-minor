@@ -640,3 +640,452 @@ theorem int_abs_cast_natAbs (X : Int) : |(X : Real)| = (X.natAbs : Real) := by
     push_cast
     apply abs_of_nonneg
     positivity
+
+section GeneralMathHelpers
+open scoped Fbm
+
+/- Horner-series model functions and Taylor partial-sum identities
+   (moved from `exp.ffp`). `hornerQ_step`/`hornerP_step` remain local
+   to `exp.ffp` because `tryArithUnfold` only collects file-local `Eq`
+   lemmas. -/
+def hornerQNat (V Q : Int) : Nat → Int
+  | 0 => Q
+  | n + 1 => hornerQNat V (V * ((n + 1 : Nat) : Int) * Q) n
+
+def hornerQ (V Q : Int) (N : Int) : Int := hornerQNat V Q N.toNat
+
+def hornerPNat (U V P Q : Int) : Nat → Int
+  | 0 => P
+  | n + 1 => hornerPNat U V (V * ((n + 1 : Nat) : Int) * Q + U * P) (V * ((n + 1 : Nat) : Int) * Q) n
+
+def hornerP (U V P Q : Int) (N : Int) : Int := hornerPNat U V P Q N.toNat
+
+theorem hornerQNat_succ (V Q : Int) (n : Nat) :
+    hornerQNat V Q (n + 1) = hornerQNat V (V * ((n + 1 : Nat) : Int) * Q) n := rfl
+
+theorem hornerPNat_succ (U V P Q : Int) (n : Nat) :
+    hornerPNat U V P Q (n + 1) = hornerPNat U V (V * ((n + 1 : Nat) : Int) * Q + U * P) (V * ((n + 1 : Nat) : Int) * Q) n := rfl
+
+/-- Closed form for `hornerQNat` (Nat-factorial form):
+    `hornerQNat V Q n = Q * V^n * n!` (so `hornerQ V Q N = Q * V^N.toNat * (N.toNat)!`). -/
+theorem hornerQNat_closed (V Q : Int) (n : Nat) :
+    hornerQNat V Q n = Q * V ^ n * (Nat.factorial n : Int) := by
+  induction n generalizing Q with
+  | zero => simp [hornerQNat]
+  | succ k ih =>
+    rw [hornerQNat_succ, ih, Nat.factorial_succ, pow_succ]
+    push_cast
+    ring
+
+/-- Closed form for `hornerQ` at `Q = 1` (with effective count `N.toNat`, so negative `N` yields `1`). -/
+theorem hornerQ_1 (V : Int) (N : Int) :
+    hornerQ V 1 N = V ^ N.toNat * (Nat.factorial N.toNat : Int) := by
+  show hornerQNat V 1 N.toNat = _
+  rw [hornerQNat_closed]
+  simp
+
+/-- Ratio identity for `hornerPNat` (Nat-level, Finset form): the Horner
+    loop's `P` is `U^n * P + Q * Σ_{j<n} U^j * V^(n-j) * (n!/j!)`. -/
+theorem hornerPNat_ratio (U V P Q : Int) (n : Nat) :
+    hornerPNat U V P Q n
+      = U ^ n * P + Q * ∑ j ∈ Finset.range n,
+          (U ^ j * V ^ (n - j) * ((Nat.factorial n / Nat.factorial j : Nat) : Int)) := by
+  induction n generalizing P Q with
+  | zero => simp [hornerPNat]
+  | succ k ih =>
+    rw [hornerPNat_succ, ih, Finset.sum_range_succ]
+    have hfact : ∀ j : Nat, j ≤ k →
+        Nat.factorial (k + 1) / Nat.factorial j
+          = (k + 1) * (Nat.factorial k / Nat.factorial j) := by
+      intro j hj
+      have hdvd := Nat.factorial_dvd_factorial hj
+      have h2 : Nat.factorial (k + 1)
+          = ((k + 1) * (Nat.factorial k / Nat.factorial j)) * Nat.factorial j := by
+        calc Nat.factorial (k + 1) = (k + 1) * Nat.factorial k := Nat.factorial_succ k
+          _ = (k + 1) * ((Nat.factorial k / Nat.factorial j) * Nat.factorial j) := by rw [Nat.div_mul_cancel hdvd]
+          _ = ((k + 1) * (Nat.factorial k / Nat.factorial j)) * Nat.factorial j := by ring
+      rw [h2]
+      exact Nat.mul_div_left _ (Nat.factorial_pos j)
+    have hsum : ∑ j ∈ Finset.range k,
+          (U ^ j * V ^ (k + 1 - j) * ((Nat.factorial (k + 1) / Nat.factorial j : Nat) : Int))
+        = V * ((k + 1 : Nat) : Int) * ∑ j ∈ Finset.range k,
+          (U ^ j * V ^ (k - j) * ((Nat.factorial k / Nat.factorial j : Nat) : Int)) := by
+      rw [Finset.mul_sum]
+      apply Finset.sum_congr rfl
+      intro j hj
+      have hjk : j ≤ k := le_of_lt (Finset.mem_range.mp hj)
+      have hV : V ^ (k + 1 - j) = V * V ^ (k - j) := by
+        rw [show k + 1 - j = (k - j) + 1 by omega, pow_succ]; ring
+      rw [hfact j hjk, hV]
+      push_cast
+      ring
+    have hk1 : Nat.factorial (k + 1) / Nat.factorial k = k + 1 := by
+      rw [Nat.factorial_succ]; exact Nat.mul_div_left _ (Nat.factorial_pos k)
+    rw [hsum, show k + 1 - k = 1 by omega, pow_one, hk1, pow_succ]
+    push_cast
+    ring
+
+/-- Taylor partial-sum numerator at `P = Q = 1` (with effective count `N.toNat`). -/
+theorem hornerP_11 (U V : Int) (N : Int) :
+    hornerP U V 1 1 N
+      = ∑ j ∈ Finset.range (N.toNat + 1),
+          (U ^ j * V ^ (N.toNat - j) * ((Nat.factorial N.toNat / Nat.factorial j : Nat) : Int)) := by
+  have hn1 : Nat.factorial N.toNat / Nat.factorial N.toNat = 1 :=
+    Nat.div_self (Nat.factorial_pos N.toNat)
+  show hornerPNat U V 1 1 N.toNat = _
+  rw [Finset.sum_range_succ, hornerPNat_ratio, show N.toNat - N.toNat = 0 by omega, pow_zero, hn1]
+  simp only [mul_one, one_mul]
+  ring
+
+/-- Real partial-sum identity: the Horner ratio is the Taylor partial
+    sum `Σ_{j≤N.toNat} (U/V)^j / j!` (using `N.toNat`, so negative `N` sums to `1`). -/
+theorem horner_ratio_real (U V : Int) (hV : (V : Real) ≠ 0) (N : Int) :
+    (hornerP U V 1 1 N : Real) / (hornerQ V 1 N : Real)
+      = ∑ j ∈ Finset.range (N.toNat + 1),
+          ((U : Real) / (V : Real)) ^ j / (Nat.factorial j : Real) := by
+  set n := N.toNat
+  have hQ : (hornerQ V 1 N : Real) = (V : Real) ^ n * (Nat.factorial n : Real) := by
+    rw [hornerQ_1]; push_cast; ring
+  have hPint := hornerP_11 U V N
+  have hP : (hornerP U V 1 1 N : Real)
+      = ∑ j ∈ Finset.range (n + 1),
+          ((U : Real) ^ j * (V : Real) ^ (n - j)
+            * ((Nat.factorial n / Nat.factorial j : Nat) : Real)) := by
+    rw [show ((hornerP U V 1 1 N : Int) : Real) = ((∑ j ∈ Finset.range (n + 1), (U ^ j * V ^ (n - j) * ((Nat.factorial n / Nat.factorial j : Nat) : Int)) : Int) : Real) by rw [hPint]]
+    simp only [Int.cast_sum, Int.cast_mul, Int.cast_pow, Int.cast_natCast]
+  rw [hP, hQ, div_eq_mul_inv, Finset.sum_mul]
+  apply Finset.sum_congr rfl
+  intro j hj
+  have hjle : j ≤ n := Nat.lt_succ_iff.mp (Finset.mem_range.mp hj)
+  have hfact : ((Nat.factorial n / Nat.factorial j : Nat) : Real) * (Nat.factorial j : Real)
+      = (Nat.factorial n : Real) := by
+    exact_mod_cast Nat.div_mul_cancel (Nat.factorial_dvd_factorial hjle)
+  have hjne : (Nat.factorial j : Real) ≠ 0 := by exact_mod_cast Nat.factorial_ne_zero j
+  have hVn : (V : Real) ^ n ≠ 0 := pow_ne_zero n hV
+  rw [div_eq_mul_inv]
+  field_simp
+  rw [div_pow, ← mul_div_assoc, eq_div_iff (pow_ne_zero j hV)]
+  have eV : (V : Real) ^ (n - j) * (V : Real) ^ j = (V : Real) ^ n := by
+    rw [← pow_add, Nat.sub_add_cancel hjle]
+  linear_combination (↑U ^ j * ↑n.factorial) * eV
+    + (↑V ^ (n - j) * ↑V ^ j * ↑U ^ j) * hfact
+
+/-- `10^K ≤ (K + 1)!` for `22 ≤ K`. -/
+theorem factorial_ge_pow10 (K : Nat) (hK : 22 ≤ K) : 10 ^ K ≤ Nat.factorial (K + 1) := by
+  induction K, hK using Nat.le_induction with
+  | base => decide
+  | succ k hk ih =>
+    rw [Nat.factorial_succ, pow_succ']
+    calc 10 * 10 ^ k ≤ (k + 2) * 10 ^ k := Nat.mul_le_mul_right _ (by omega)
+      _ ≤ (k + 2) * Nat.factorial (k + 1) := Nat.mul_le_mul_left _ ih
+
+/-- `Real.exp 1 < 3`. -/
+theorem exp_one_lt_three' : Real.exp 1 < 3 := by
+  have h := Real.exp_bound (x := (1 : Real)) (by norm_num) (n := 5) (by norm_num)
+  have hsum : ∑ m ∈ Finset.range 5, (1 : Real) ^ m / (m.factorial : Real) = 65 / 24 := by
+    norm_num [Finset.sum_range_succ]
+  rw [hsum] at h
+  have h' : Real.exp 1 - 65 / 24 ≤ |Real.exp 1 - 65 / 24| := le_abs_self _
+  norm_num at h
+  linarith
+
+/-- Bounds on toward-zero truncation `⌊r⌋₀`. -/
+theorem trunc_bounds (r : Real) :
+    (⌊r⌋₀ : Real) - 1 < r ∧ r < (⌊r⌋₀ : Real) + 1 ∧
+      (0 < ⌊r⌋₀ → (⌊r⌋₀ : Real) ≤ r) ∧
+      (⌊r⌋₀ < 0 → r ≤ (⌊r⌋₀ : Real)) := by
+  unfold Fbm.floor
+  by_cases hr : 0 ≤ r
+  · rw [ite_eq_left hr]
+    refine ⟨?_, Int.lt_floor_add_one r, fun _ => Int.floor_le r, fun h => ?_⟩
+    · linarith [Int.floor_le r]
+    · have := Int.floor_nonneg.mpr hr; omega
+  · have hr' : r < 0 := lt_of_not_ge hr
+    rw [ite_eq_right hr]
+    have h1 : Int.floor (-r) ≤ -r := Int.floor_le (-r)
+    have h2 : -r < Int.floor (-r) + 1 := Int.lt_floor_add_one (-r)
+    refine ⟨?_, ?_, fun h => ?_, fun _ => ?_⟩
+    · push_cast; linarith
+    · push_cast; linarith
+    · have := Int.floor_nonneg.mpr (by linarith : 0 ≤ -r); omega
+    · push_cast; linarith
+
+/-- Two reals within `< 1` have toward-zero truncations within `≤ 1`. -/
+theorem trunc_sub_abs_le_one {a b : Real} (h : |a - b| < 1) :
+    |⌊a⌋₀ - ⌊b⌋₀| ≤ 1 := by
+  have key : ∀ u v : Real, |u - v| < 1 → ⌊u⌋₀ - ⌊v⌋₀ ≤ 1 := by
+    intro u v huv
+    by_contra hnot
+    have hge : 2 ≤ ⌊u⌋₀ - ⌊v⌋₀ := by omega
+    obtain ⟨hu1, _, hu3, _⟩ := trunc_bounds u
+    obtain ⟨_, hv2, _, hv4⟩ := trunc_bounds v
+    have hgeR : (2 : Real) ≤ (⌊u⌋₀ : Real) - (⌊v⌋₀ : Real) := by exact_mod_cast hge
+    have hdiff : (1 : Real) < u - v := by
+      by_cases hvpos : 0 ≤ ⌊v⌋₀
+      · have := hu3 (by omega); linarith
+      · by_cases hunonpos : ⌊u⌋₀ ≤ 0
+        · have := hv4 (by omega); linarith
+        · have := hu3 (by omega)
+          have := hv4 (by omega)
+          have : (1 : Real) ≤ (⌊u⌋₀ : Real) := by exact_mod_cast (by omega : 1 ≤ ⌊u⌋₀)
+          have : (⌊v⌋₀ : Real) ≤ -1 := by exact_mod_cast (by omega : ⌊v⌋₀ ≤ -1)
+          linarith
+    linarith [le_abs_self (u - v)]
+  rw [abs_le]
+  exact ⟨by have := key b a (by rwa [abs_sub_comm]); omega, key a b h⟩
+
+theorem trunc_eq_of_nonneg {r : Real} {q : Int} (hq : 0 ≤ q)
+    (h1 : (q : Real) ≤ r) (h2 : r < (q : Real) + 1) :
+    ⌊r⌋₀ = q := by
+  have hr : 0 ≤ r := le_trans (by exact_mod_cast hq) h1
+  unfold Fbm.floor
+  rw [ite_eq_left hr, Int.floor_eq_iff]
+  exact ⟨h1, h2⟩
+
+theorem trunc_eq_of_nonpos {r : Real} {q : Int} (hq : q ≤ 0)
+    (h1 : (q : Real) - 1 < r) (h2 : r ≤ (q : Real)) :
+    ⌊r⌋₀ = q := by
+  by_cases hr : 0 ≤ r
+  · have hq0 : q = 0 := by
+      have hqR : (q : Real) ≤ 0 := by exact_mod_cast hq
+      exact_mod_cast (by linarith : (q : Real) = 0)
+    have hr0 : r = 0 := by rw [hq0] at h2; simp only [Int.cast_zero] at h2; linarith
+    rw [hr0, hq0]; simp [Fbm.floor]
+  · unfold Fbm.floor
+    rw [ite_eq_right hr]
+    have hfloor : Int.floor (-r) = -q := by
+      rw [Int.floor_eq_iff]
+      constructor <;> push_cast <;> linarith
+    rw [hfloor, neg_neg]
+
+/-- Sign symmetry of `tdiv` on the numerator for `0 < b`. -/
+theorem tdiv_neg_left (a b : Int) (ha : a < 0) (hb : 0 < b) :
+    tdiv a b = -tdiv (-a) b := by
+  unfold tdiv tmod
+  have hb0 : b ≠ 0 := by omega
+  have h1 : ¬ (-a < 0) := by omega
+  simp only [hb0, ite_false, ha, ite_true, h1, Int.natAbs_neg]
+  have hmod : ((Nat.mod a.natAbs b.natAbs : Nat) : Int) = (-a) % b := by
+    show ((a.natAbs % b.natAbs : Nat) : Int) = (-a) % b
+    rw [Int.natCast_emod, ← Int.natAbs_neg,
+      Int.natAbs_of_nonneg (by omega : (0 : Int) ≤ -a),
+      Int.natAbs_of_nonneg hb.le]
+  have hdvd : b ∣ (-a - ((Nat.mod a.natAbs b.natAbs : Nat) : Int)) := by
+    refine ⟨(-a) / b, ?_⟩
+    have := Int.mul_ediv_add_emod (-a) b
+    rw [hmod]; omega
+  rw [show a - -((Nat.mod a.natAbs b.natAbs : Nat) : Int)
+      = -(-a - ((Nat.mod a.natAbs b.natAbs : Nat) : Int)) by ring,
+    Int.neg_ediv_of_dvd hdvd]
+
+/-- `tdiv a b = ⌊a / b⌋₀` for `0 < b`. -/
+theorem tdiv_eq_trunc_div (a b : Int) (hb : 0 < b) :
+    tdiv a b = ⌊(a : Real) / (b : Real)⌋₀ := by
+  have hbR : (0 : Real) < b := by exact_mod_cast hb
+  by_cases ha : 0 ≤ a
+  · rw [tdiv_eq_ediv ha hb]
+    symm
+    apply trunc_eq_of_nonneg (Int.ediv_nonneg ha hb.le)
+    · rw [le_div_iff₀ hbR]
+      have hR : ((a / b * b : Int) : Real) ≤ (a : Real) := by
+        exact_mod_cast Int.ediv_mul_le (b := b) a (by omega)
+      push_cast at hR; linarith [hR]
+    · rw [div_lt_iff₀ hbR]
+      have hR : (a : Real) < (((a / b + 1) * b : Int) : Real) := by
+        exact_mod_cast (Int.ediv_lt_iff_lt_mul hb).mp (lt_add_one (a / b))
+      push_cast at hR; linarith [hR]
+  · have ha' : a < 0 := lt_of_not_ge ha
+    rw [tdiv_neg_left a b ha' hb, tdiv_eq_ediv (by omega) hb]
+    symm
+    apply trunc_eq_of_nonpos (by have := Int.ediv_nonneg (show (0:Int) ≤ -a by omega) hb.le; omega)
+    · rw [show ((-(-a / b) : Int) : Real) - 1 = -(((-a / b : Int) : Real) + 1) by push_cast; ring,
+          lt_div_iff₀ hbR]
+      have hR : ((-a : Int) : Real) < (((-a / b + 1) * b : Int) : Real) := by
+        exact_mod_cast (Int.ediv_lt_iff_lt_mul hb).mp (lt_add_one (-a / b))
+      push_cast at hR; nlinarith [hR]
+    · rw [div_le_iff₀ hbR]
+      have hR : (((-a / b) * b : Int) : Real) ≤ ((-a : Int) : Real) := by
+        exact_mod_cast Int.ediv_mul_le (b := b) (-a) (by omega)
+      push_cast at hR; push_cast; nlinarith [hR]
+
+/-- `⌊Fbm.log2 |X|⌋₀ = Nat.log2 X.natAbs`. -/
+theorem floor_log2_natAbs (X : Int) :
+    ⌊Fbm.log2 (X.natAbs : Int)⌋₀ = Nat.log2 X.natAbs := by
+  by_cases ha : X.natAbs = 0
+  · simp [ha, Fbm.log2, Fbm.floor]
+  · have ha1 : 1 ≤ X.natAbs := by omega
+    have hpow_le : 2 ^ Nat.log2 X.natAbs ≤ X.natAbs := by
+      rw [Nat.log2_eq_log_two]; exact Nat.pow_log_le_self 2 ha
+    have hlt_pow : X.natAbs < 2 ^ (Nat.log2 X.natAbs + 1) := by
+      rw [Nat.log2_eq_log_two]
+      simpa [Nat.succ_eq_add_one] using Nat.lt_pow_succ_log_self (b := 2) (by norm_num) X.natAbs
+    have hlog2pos : (0 : Real) < Real.log 2 := Real.log_pos (by norm_num)
+    have hlower : (Nat.log2 X.natAbs : Real) ≤ Fbm.log2 (X.natAbs : Int) := by
+      unfold Fbm.log2
+      rw [le_div_iff₀ hlog2pos]
+      have h := Real.log_le_log (by positivity : (0 : Real) < (2 : Real) ^ Nat.log2 X.natAbs)
+        (by exact_mod_cast hpow_le : (2 : Real) ^ Nat.log2 X.natAbs ≤ (X.natAbs : Real))
+      rw [Real.log_pow] at h
+      simp only [Int.cast_natCast] at h ⊢
+      linarith [h]
+    have hupper : Fbm.log2 (X.natAbs : Int) < (Nat.log2 X.natAbs : Real) + 1 := by
+      unfold Fbm.log2
+      rw [div_lt_iff₀ hlog2pos]
+      have h := Real.log_lt_log (by exact_mod_cast ha1 : (0 : Real) < (X.natAbs : Real))
+        (by exact_mod_cast hlt_pow : (X.natAbs : Real) < (2 : Real) ^ (Nat.log2 X.natAbs + 1))
+      rw [Real.log_pow] at h
+      simp only [Int.cast_natCast] at h ⊢
+      push_cast at h; linarith [h]
+    unfold Fbm.floor
+    rw [ite_eq_left (le_trans (by positivity) hlower), Int.floor_eq_iff]
+    exact ⟨by exact_mod_cast hlower, by simp only [Int.cast_natCast]; linarith [hupper]⟩
+
+/- Integer cube-root properties for `Fbm.cbrt` (moved from `cbrt.ffp`). -/
+/-- `Fbm.cbrtNatAux` returns a value satisfying the cube-root bounds,
+    provided the starting guess is below the root and fuel suffices
+    to reach a guess whose cube exceeds `n`. -/
+theorem cbrtNatAux_spec (n guess fuel : Nat) (hguess : guess ^ 3 ≤ n)
+    (hfuel : n < (guess + fuel + 1) ^ 3) :
+    (Fbm.cbrtNatAux n guess fuel) ^ 3 ≤ n ∧
+      n < (Fbm.cbrtNatAux n guess fuel + 1) ^ 3 := by
+  induction fuel generalizing guess with
+  | zero =>
+    simp only [Fbm.cbrtNatAux]
+    exact ⟨hguess, by simpa using hfuel⟩
+  | succ fuel ih =>
+    simp only [Fbm.cbrtNatAux]
+    by_cases h : (guess + 1) ^ 3 ≤ n
+    · simp only [h, if_true]
+      apply ih
+      · exact h
+      · have : guess + 1 + fuel + 1 = guess + (fuel + 1) + 1 := by omega
+        rwa [this]
+    · simp only [h, if_false]
+      push Not at h
+      exact ⟨hguess, h⟩
+
+/-- `Fbm.cbrtNat n` is the greatest `r` with `r^3 ≤ n` (lower bound). -/
+theorem cbrtNat_cube_le (n : Nat) : (Fbm.cbrtNat n) ^ 3 ≤ n := by
+  unfold Fbm.cbrtNat
+  have h := cbrtNatAux_spec n 0 n (by simp) (by
+    have : (0 + n + 1 : Nat) ^ 3 = (n + 1) ^ 3 := by simp
+    rw [this]
+    have h1 : n + 1 ≤ (n + 1) ^ 3 := by
+      calc n + 1 = (n + 1) ^ 1 := by simp
+        _ ≤ (n + 1) ^ 3 := by
+          apply Nat.pow_le_pow_right (by omega : 0 < n + 1) (by omega)
+    omega)
+  exact h.1
+
+/-- `Fbm.cbrtNat n` is the greatest `r` with `r^3 ≤ n` (upper bound). -/
+theorem cbrtNat_lt_succ (n : Nat) : n < (Fbm.cbrtNat n + 1) ^ 3 := by
+  unfold Fbm.cbrtNat
+  have h := cbrtNatAux_spec n 0 n (by simp) (by
+    have : (0 + n + 1 : Nat) ^ 3 = (n + 1) ^ 3 := by simp
+    rw [this]
+    have h1 : n + 1 ≤ (n + 1) ^ 3 := by
+      calc n + 1 = (n + 1) ^ 1 := by simp
+        _ ≤ (n + 1) ^ 3 := by
+          apply Nat.pow_le_pow_right (by omega : 0 < n + 1) (by omega)
+    omega)
+  exact h.2
+
+/-- `Fbm.cbrtNat n ≥ 1` for `n ≥ 1` (used to show the Newton iterate stays positive). -/
+theorem cbrtNat_pos {n : Nat} (hn : 1 ≤ n) : 1 ≤ Fbm.cbrtNat n := by
+  by_contra h
+  push_neg at h
+  have h0 : Fbm.cbrtNat n = 0 := by omega
+  have hlt := cbrtNat_lt_succ n
+  rw [h0] at hlt
+  simp at hlt
+  omega
+
+/-- `Fbm.cbrt X` cubed is `≤ X` (for `X ≥ 0`): the lower half of the root characterization. -/
+theorem cbrt_cube_le {X : Int} (hX : 0 ≤ X) : (Fbm.cbrt X) ^ 3 ≤ X := by
+  have hdef : Fbm.cbrt X = (Fbm.cbrtNat X.toNat : Int) := by
+    unfold Fbm.cbrt
+    rw [if_pos hX]
+  rw [hdef]
+  have h := cbrtNat_cube_le X.toNat
+  have hX2 : (X.toNat : Int) = X := Int.toNat_of_nonneg hX
+  have h' : ((Fbm.cbrtNat X.toNat ^ 3 : Nat) : Int) ≤ (X.toNat : Int) := by
+    exact_mod_cast h
+  rw [hX2] at h'
+  push_cast at h'
+  exact h'
+
+/-- `X < (Fbm.cbrt X + 1)^3` (for `X ≥ 0`): the upper half of the root characterization. -/
+theorem cbrt_lt_succ_cube {X : Int} (hX : 0 ≤ X) : X < (Fbm.cbrt X + 1) ^ 3 := by
+  have hdef : Fbm.cbrt X = (Fbm.cbrtNat X.toNat : Int) := by
+    unfold Fbm.cbrt
+    rw [if_pos hX]
+  rw [hdef]
+  have h := cbrtNat_lt_succ X.toNat
+  have hX2 : (X.toNat : Int) = X := Int.toNat_of_nonneg hX
+  have h' : (X.toNat : Int) < ((Fbm.cbrtNat X.toNat + 1) ^ 3 : Nat) := by
+    exact_mod_cast h
+  rw [hX2] at h'
+  push_cast at h'
+  exact h'
+
+/-- `Fbm.cbrt X ≥ 0` for `X ≥ 0`. -/
+theorem cbrt_nonneg {X : Int} (hX : 0 ≤ X) : 0 ≤ Fbm.cbrt X := by
+  have hdef : Fbm.cbrt X = (Fbm.cbrtNat X.toNat : Int) := by
+    unfold Fbm.cbrt
+    rw [if_pos hX]
+  rw [hdef]
+  exact Nat.cast_nonneg _
+
+/-- `Fbm.cbrt X ≤ X / 3` for `X ≥ 3`: the `__cbrtn` starting value is at or
+    above the root, so `__loop`'s `cbrt(X) ≤ N` precondition holds there. -/
+theorem cbrt_le_div3 {X : Int} (hX : 3 ≤ X) : Fbm.cbrt X ≤ X / 3 := by
+  rw [Int.le_ediv_iff_mul_le (by omega : (0 : Int) < 3)]
+  have hcube := cbrt_cube_le (by omega : (0 : Int) ≤ X)
+  by_cases hr : Fbm.cbrt X ≤ 1
+  · have h1 : Fbm.cbrt X * 3 ≤ 3 := by omega
+    omega
+  · push Not at hr
+    have h3 : Fbm.cbrt X * 3 ≤ (Fbm.cbrt X) ^ 3 := by
+      nlinarith [hr, cbrt_nonneg (by omega : (0 : Int) ≤ X),
+        mul_nonneg (show (0 : Int) ≤ Fbm.cbrt X - 2 by omega)
+          (show (0 : Int) ≤ Fbm.cbrt X - 2 by omega)]
+    omega
+
+/-- `Fbm.cbrt X ≤ 1` for `0 ≤ X ≤ 2` (the small-`X` `__cbrtn` branch, where the
+    starting value is `sgn X = 1`). -/
+theorem cbrt_le_one {X : Int} (hX : 0 ≤ X) (hX2 : X ≤ 2) : Fbm.cbrt X ≤ 1 := by
+  by_contra hcon
+  push Not at hcon
+  have h8 : (2 : Int) ^ 3 ≤ (Fbm.cbrt X) ^ 3 :=
+    cube_mono (by omega) (by omega : (2 : Int) ≤ Fbm.cbrt X)
+  have hle := cbrt_cube_le hX
+  omega
+
+/-- `Fbm.cbrt` is odd: `cbrt(-X) = -cbrt(X)`. -/
+theorem cbrt_neg {X : Int} : Fbm.cbrt (-X) = -Fbm.cbrt X := by
+  unfold Fbm.cbrt
+  by_cases h : 0 ≤ X
+  · rw [if_pos h]
+    by_cases h0 : X = 0
+    · subst h0; rfl
+    · rw [if_neg (by omega : ¬ (0 : Int) ≤ -X)]
+      congr 1
+      have e1 : (-X).natAbs = X.natAbs := Int.natAbs_neg X
+      have e2 : X.natAbs = X.toNat := by
+        apply Nat.cast_injective (R := Int)
+        rw [Int.natAbs_of_nonneg h, Int.toNat_of_nonneg h]
+      rw [e1, e2]
+  · push Not at h
+    rw [if_neg (by omega : ¬ (0 : Int) ≤ X), if_pos (by omega : (0 : Int) ≤ -X)]
+    congr 1
+    have e1 : (-X).toNat = X.natAbs := by
+      apply Nat.cast_injective (R := Int)
+      rw [Int.toNat_of_nonneg (by omega : (0 : Int) ≤ -X), ← Int.natAbs_neg,
+        Int.natAbs_of_nonneg (by omega : (0 : Int) ≤ -X)]
+    rw [e1, neg_neg]
+
+/-- `Fbm.cbrt X = X` for `|X| ≤ 1` (the `icbrt` small case). -/
+theorem cbrt_small {X : Int} (h : X ≤ 1 ∧ -1 ≤ X) : Fbm.cbrt X = X := by
+  rcases (by omega : X = -1 ∨ X = 0 ∨ X = 1) with rfl | rfl | rfl <;> rfl
+
+end GeneralMathHelpers

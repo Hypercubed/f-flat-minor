@@ -87,13 +87,16 @@ clamp: dig max min ;
 
 (`ff/lib/math/arith.ffp`.) An equational `ensures` is not carried as a hypothesis: the emitter substitutes `expr` for `var` in the output stack, so the theorem states the output *is* that expression. That substitution is what "pinning" means, and it only happens when the variable occurs as an exact output element. An equation for a variable that does not occur as an output element pins nothing.
 
-> **The classic trap.** A bare output variable with an *inequality* `ensures` does **not** pin the output:
+> **Non-equational `ensures` (existential output binding).** For non-oracle `Spec` / `SpecExact` words (not `error`, `exit`, `getc`, `clock`, or `rand`), a fresh bare output variable referenced in `ensures` is existentially bound inside the postcondition instead of universally quantified:
 >
-> ```text
-> /* @effect w: N == Y ensures Y <= N + 1 */   -- wrong shape
+> ```forth
+> /* @effect nexp: N X == Y requires 0 <= N
+>    ensures |Y - ⌊10^N * exp(X)⌋₀| <= 1 @by-proof nexp_proof */
 > ```
 >
-> A non-equational `ensures` falls back to a raw Lean proposition carried verbatim, and `Y` is universally quantified: the theorem claims that for *every* `Y` satisfying the inequality, the word leaves that `Y` — generally false, and unprovable. There is no existential reading. If the true contract is a bound rather than a value (an error bound, say), the effect language cannot pin it this way; state the exact value if there is one, state a model expression (§3, model functions), or record the bound as a standalone Lean theorem in `@lean` (§5) and keep the effect itself equational or admitted with the reason named. `nexp` in `ff/lib/math/exp.ffp` is the pattern in action: its effect pins the equational model value `nexpCalc(N,X)` (the truncated scaled Taylor sum, `@by-proof nexp_proof`), and the accuracy bound lives in the standalone `@lean` theorem `nexp_off_by_one`. Mixing an equation and an inequality in one `ensures` also falls back as a whole, so the equation stops pinning too. Keep `ensures` purely equational. (The `rand`/`getc` range `ensures` are special-cased oracle forms, not a general inequality mechanism.)
+> In `EffectMacro.lean`, a bare output identifier `Y` is existentially bound (`Exists (fun (Y : Int) => ... ∧ <ensures>)`) only when it is not on the input side, not in `requires`, not referenced in a `with` binder type, not a rest/`with`/stoplist name, and actually referenced in `ensures`. Otherwise it remains universally quantified — for example, a bare output omitted from `ensures`, or a variable that also appears in `requires` or a `with` binder type. Compound output expressions are not existentially bound. `nexp` in `ff/lib/math/exp.ffp` uses this form to state that its returned value is within 1 ulp of `⌊10^N * exp(X)⌋₀`, discharging the bound via the `@lean` theorem `nexp_off_by_one`.
+>
+> When `ensures` is not equational (including mixed equation + inequality clauses), the emitter skips output substitution and first tries translating the clause as FF expression syntax (so `%` and `/` mean truncating `tmod` / `tdiv`, matching `requires` and `rand`/`getc` `ensures`); only if translation fails with `ExprError` does it pass the text verbatim as a raw Lean term. (Callers using `Spec.call_head` / `Spec.seq` cannot automatically compose past an existential postcondition yet, and the `rand`/`getc` range `ensures` remain special-cased oracle forms.)
 
 Comparison outputs have sugar: a whole output element that is a top-level comparison coerces to 1/0, so `zero?: N == N=0` and the explicit `N == F ensures F = if N = 0 then 1 else 0` are the same contract — the `sugar-explicit` pin (§8) keeps them identical. Prefer whichever reads better; do not nest the comparison inside a larger expression and expect coercion.
 
