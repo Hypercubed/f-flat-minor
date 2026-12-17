@@ -320,7 +320,7 @@ def _emit_expr(ast, rest_name=None, in_floor=False, slot_lookup=None, rest_names
             raise ExprError(
                 "floor(...) is not an effect spelling: "
                 "write ⌊...⌋₀ for the truncated form")
-        return ast[1] + " " + " ".join(_emit_expr(a, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names) for a in ast[2])
+        return ast[1] + " " + " ".join(f"({_emit_expr(a, rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)})" for a in ast[2])
     if kind == "neg":
         return f"(-{_emit_expr(ast[1], rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)})"
     if kind == "not":

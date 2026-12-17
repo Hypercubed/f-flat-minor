@@ -901,6 +901,9 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
     inCands := FbmEff.collectIdents t inCands
   if let some r := req? then
     inCands := FbmEff.collectIdents r.raw inCands
+  for w in withNodes do
+    if let some ty := FbmEff.binderType w then
+      inCands := FbmEff.collectIdents ty inCands
   let mut ensCands : List Name := []
   if !isOracleDraw then
     if let some e := ens? then
