@@ -666,8 +666,8 @@ theorem hornerQNat_succ (V Q : Int) (n : Nat) :
 theorem hornerPNat_succ (U V P Q : Int) (n : Nat) :
     hornerPNat U V P Q (n + 1) = hornerPNat U V (V * ((n + 1 : Nat) : Int) * Q + U * P) (V * ((n + 1 : Nat) : Int) * Q) n := rfl
 
-/-- Closed form for `hornerQ` (Nat-factorial form):
-    `hornerQ V Q N = Q * V^N * N!`. -/
+/-- Closed form for `hornerQNat` (Nat-factorial form):
+    `hornerQNat V Q n = Q * V^n * n!` (so `hornerQ V Q N = Q * V^N.toNat * (N.toNat)!`). -/
 theorem hornerQNat_closed (V Q : Int) (n : Nat) :
     hornerQNat V Q n = Q * V ^ n * (Nat.factorial n : Int) := by
   induction n generalizing Q with
@@ -677,15 +677,15 @@ theorem hornerQNat_closed (V Q : Int) (n : Nat) :
     push_cast
     ring
 
-/-- Closed form for `hornerQ` at `Q = 1`. -/
+/-- Closed form for `hornerQ` at `Q = 1` (with effective count `N.toNat`, so negative `N` yields `1`). -/
 theorem hornerQ_1 (V : Int) (N : Int) :
     hornerQ V 1 N = V ^ N.toNat * (Nat.factorial N.toNat : Int) := by
   show hornerQNat V 1 N.toNat = _
   rw [hornerQNat_closed]
   simp
 
-/-- Ratio identity for `hornerP` (Nat-level, Finset form): the Horner
-    loop's `P` is `U^N * P + Q * Σ_{j<N} U^j * V^(N-j) * (N!/j!)`. -/
+/-- Ratio identity for `hornerPNat` (Nat-level, Finset form): the Horner
+    loop's `P` is `U^n * P + Q * Σ_{j<n} U^j * V^(n-j) * (n!/j!)`. -/
 theorem hornerPNat_ratio (U V P Q : Int) (n : Nat) :
     hornerPNat U V P Q n
       = U ^ n * P + Q * ∑ j ∈ Finset.range n,
@@ -725,7 +725,7 @@ theorem hornerPNat_ratio (U V P Q : Int) (n : Nat) :
     push_cast
     ring
 
-/-- Taylor partial-sum numerator at `P = Q = 1`. -/
+/-- Taylor partial-sum numerator at `P = Q = 1` (with effective count `N.toNat`). -/
 theorem hornerP_11 (U V : Int) (N : Int) :
     hornerP U V 1 1 N
       = ∑ j ∈ Finset.range (N.toNat + 1),
@@ -738,7 +738,7 @@ theorem hornerP_11 (U V : Int) (N : Int) :
   ring
 
 /-- Real partial-sum identity: the Horner ratio is the Taylor partial
-    sum `Σ_{j≤N} (U/V)^j / j!`. -/
+    sum `Σ_{j≤N.toNat} (U/V)^j / j!` (using `N.toNat`, so negative `N` sums to `1`). -/
 theorem horner_ratio_real (U V : Int) (hV : (V : Real) ≠ 0) (N : Int) :
     (hornerP U V 1 1 N : Real) / (hornerQ V 1 N : Real)
       = ∑ j ∈ Finset.range (N.toNat + 1),
@@ -939,5 +939,153 @@ theorem floor_log2_natAbs (X : Int) :
     unfold Fbm.floor
     rw [ite_eq_left (le_trans (by positivity) hlower), Int.floor_eq_iff]
     exact ⟨by exact_mod_cast hlower, by simp only [Int.cast_natCast]; linarith [hupper]⟩
+
+/- Integer cube-root properties for `Fbm.cbrt` (moved from `cbrt.ffp`). -/
+/-- `Fbm.cbrtNatAux` returns a value satisfying the cube-root bounds,
+    provided the starting guess is below the root and fuel suffices
+    to reach a guess whose cube exceeds `n`. -/
+theorem cbrtNatAux_spec (n guess fuel : Nat) (hguess : guess ^ 3 ≤ n)
+    (hfuel : n < (guess + fuel + 1) ^ 3) :
+    (Fbm.cbrtNatAux n guess fuel) ^ 3 ≤ n ∧
+      n < (Fbm.cbrtNatAux n guess fuel + 1) ^ 3 := by
+  induction fuel generalizing guess with
+  | zero =>
+    simp only [Fbm.cbrtNatAux]
+    exact ⟨hguess, by simpa using hfuel⟩
+  | succ fuel ih =>
+    simp only [Fbm.cbrtNatAux]
+    by_cases h : (guess + 1) ^ 3 ≤ n
+    · simp only [h, if_true]
+      apply ih
+      · exact h
+      · have : guess + 1 + fuel + 1 = guess + (fuel + 1) + 1 := by omega
+        rwa [this]
+    · simp only [h, if_false]
+      push Not at h
+      exact ⟨hguess, h⟩
+
+/-- `Fbm.cbrtNat n` is the greatest `r` with `r^3 ≤ n` (lower bound). -/
+theorem cbrtNat_cube_le (n : Nat) : (Fbm.cbrtNat n) ^ 3 ≤ n := by
+  unfold Fbm.cbrtNat
+  have h := cbrtNatAux_spec n 0 n (by simp) (by
+    have : (0 + n + 1 : Nat) ^ 3 = (n + 1) ^ 3 := by simp
+    rw [this]
+    have h1 : n + 1 ≤ (n + 1) ^ 3 := by
+      calc n + 1 = (n + 1) ^ 1 := by simp
+        _ ≤ (n + 1) ^ 3 := by
+          apply Nat.pow_le_pow_right (by omega : 0 < n + 1) (by omega)
+    omega)
+  exact h.1
+
+/-- `Fbm.cbrtNat n` is the greatest `r` with `r^3 ≤ n` (upper bound). -/
+theorem cbrtNat_lt_succ (n : Nat) : n < (Fbm.cbrtNat n + 1) ^ 3 := by
+  unfold Fbm.cbrtNat
+  have h := cbrtNatAux_spec n 0 n (by simp) (by
+    have : (0 + n + 1 : Nat) ^ 3 = (n + 1) ^ 3 := by simp
+    rw [this]
+    have h1 : n + 1 ≤ (n + 1) ^ 3 := by
+      calc n + 1 = (n + 1) ^ 1 := by simp
+        _ ≤ (n + 1) ^ 3 := by
+          apply Nat.pow_le_pow_right (by omega : 0 < n + 1) (by omega)
+    omega)
+  exact h.2
+
+/-- `Fbm.cbrtNat n ≥ 1` for `n ≥ 1` (used to show the Newton iterate stays positive). -/
+theorem cbrtNat_pos {n : Nat} (hn : 1 ≤ n) : 1 ≤ Fbm.cbrtNat n := by
+  by_contra h
+  push_neg at h
+  have h0 : Fbm.cbrtNat n = 0 := by omega
+  have hlt := cbrtNat_lt_succ n
+  rw [h0] at hlt
+  simp at hlt
+  omega
+
+/-- `Fbm.cbrt X` cubed is `≤ X` (for `X ≥ 0`): the lower half of the root characterization. -/
+theorem cbrt_cube_le {X : Int} (hX : 0 ≤ X) : (Fbm.cbrt X) ^ 3 ≤ X := by
+  have hdef : Fbm.cbrt X = (Fbm.cbrtNat X.toNat : Int) := by
+    unfold Fbm.cbrt
+    rw [if_pos hX]
+  rw [hdef]
+  have h := cbrtNat_cube_le X.toNat
+  have hX2 : (X.toNat : Int) = X := Int.toNat_of_nonneg hX
+  have h' : ((Fbm.cbrtNat X.toNat ^ 3 : Nat) : Int) ≤ (X.toNat : Int) := by
+    exact_mod_cast h
+  rw [hX2] at h'
+  push_cast at h'
+  exact h'
+
+/-- `X < (Fbm.cbrt X + 1)^3` (for `X ≥ 0`): the upper half of the root characterization. -/
+theorem cbrt_lt_succ_cube {X : Int} (hX : 0 ≤ X) : X < (Fbm.cbrt X + 1) ^ 3 := by
+  have hdef : Fbm.cbrt X = (Fbm.cbrtNat X.toNat : Int) := by
+    unfold Fbm.cbrt
+    rw [if_pos hX]
+  rw [hdef]
+  have h := cbrtNat_lt_succ X.toNat
+  have hX2 : (X.toNat : Int) = X := Int.toNat_of_nonneg hX
+  have h' : (X.toNat : Int) < ((Fbm.cbrtNat X.toNat + 1) ^ 3 : Nat) := by
+    exact_mod_cast h
+  rw [hX2] at h'
+  push_cast at h'
+  exact h'
+
+/-- `Fbm.cbrt X ≥ 0` for `X ≥ 0`. -/
+theorem cbrt_nonneg {X : Int} (hX : 0 ≤ X) : 0 ≤ Fbm.cbrt X := by
+  have hdef : Fbm.cbrt X = (Fbm.cbrtNat X.toNat : Int) := by
+    unfold Fbm.cbrt
+    rw [if_pos hX]
+  rw [hdef]
+  exact Nat.cast_nonneg _
+
+/-- `Fbm.cbrt X ≤ X / 3` for `X ≥ 3`: the `__cbrtn` starting value is at or
+    above the root, so `__loop`'s `cbrt(X) ≤ N` precondition holds there. -/
+theorem cbrt_le_div3 {X : Int} (hX : 3 ≤ X) : Fbm.cbrt X ≤ X / 3 := by
+  rw [Int.le_ediv_iff_mul_le (by omega : (0 : Int) < 3)]
+  have hcube := cbrt_cube_le (by omega : (0 : Int) ≤ X)
+  by_cases hr : Fbm.cbrt X ≤ 1
+  · have h1 : Fbm.cbrt X * 3 ≤ 3 := by omega
+    omega
+  · push Not at hr
+    have h3 : Fbm.cbrt X * 3 ≤ (Fbm.cbrt X) ^ 3 := by
+      nlinarith [hr, cbrt_nonneg (by omega : (0 : Int) ≤ X),
+        mul_nonneg (show (0 : Int) ≤ Fbm.cbrt X - 2 by omega)
+          (show (0 : Int) ≤ Fbm.cbrt X - 2 by omega)]
+    omega
+
+/-- `Fbm.cbrt X ≤ 1` for `0 ≤ X ≤ 2` (the small-`X` `__cbrtn` branch, where the
+    starting value is `sgn X = 1`). -/
+theorem cbrt_le_one {X : Int} (hX : 0 ≤ X) (hX2 : X ≤ 2) : Fbm.cbrt X ≤ 1 := by
+  by_contra hcon
+  push Not at hcon
+  have h8 : (2 : Int) ^ 3 ≤ (Fbm.cbrt X) ^ 3 :=
+    cube_mono (by omega) (by omega : (2 : Int) ≤ Fbm.cbrt X)
+  have hle := cbrt_cube_le hX
+  omega
+
+/-- `Fbm.cbrt` is odd: `cbrt(-X) = -cbrt(X)`. -/
+theorem cbrt_neg {X : Int} : Fbm.cbrt (-X) = -Fbm.cbrt X := by
+  unfold Fbm.cbrt
+  by_cases h : 0 ≤ X
+  · rw [if_pos h]
+    by_cases h0 : X = 0
+    · subst h0; rfl
+    · rw [if_neg (by omega : ¬ (0 : Int) ≤ -X)]
+      congr 1
+      have e1 : (-X).natAbs = X.natAbs := Int.natAbs_neg X
+      have e2 : X.natAbs = X.toNat := by
+        apply Nat.cast_injective (R := Int)
+        rw [Int.natAbs_of_nonneg h, Int.toNat_of_nonneg h]
+      rw [e1, e2]
+  · push Not at h
+    rw [if_neg (by omega : ¬ (0 : Int) ≤ X), if_pos (by omega : (0 : Int) ≤ -X)]
+    congr 1
+    have e1 : (-X).toNat = X.natAbs := by
+      apply Nat.cast_injective (R := Int)
+      rw [Int.toNat_of_nonneg (by omega : (0 : Int) ≤ -X), ← Int.natAbs_neg,
+        Int.natAbs_of_nonneg (by omega : (0 : Int) ≤ -X)]
+    rw [e1, neg_neg]
+
+/-- `Fbm.cbrt X = X` for `|X| ≤ 1` (the `icbrt` small case). -/
+theorem cbrt_small {X : Int} (h : X ≤ 1 ∧ -1 ≤ X) : Fbm.cbrt X = X := by
+  rcases (by omega : X = -1 ∨ X = 0 ∨ X = 1) with rfl | rfl | rfl <;> rfl
 
 end GeneralMathHelpers

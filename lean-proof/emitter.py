@@ -177,6 +177,12 @@ def _parse_expr(s):
             left = ("not", parse(80))
         elif kind == "op" and val in ("~", "~~~"):
             left = ("lnot", parse(80))
+        elif kind == "op" and val == "|":
+            inner = parse(61)
+            k2, v2 = next_tok()
+            if k2 != "op" or v2 != "|":
+                raise ExprError(f"expected closing '|' in {s!r}")
+            left = ("abs", inner)
         elif kind == "lfloor":
             inner = parse(0)
             k2, v2 = next_tok()
@@ -230,6 +236,8 @@ def _emit_expr(ast, rest_name=None, in_floor=False, slot_lookup=None, rest_names
         return f"({ast[1]}.toNat)"
     if kind == "floorn":
         return f"⌊{_emit_expr(ast[1], rest_name=rest_name, in_floor=True, slot_lookup=slot_lookup, rest_names=rest_names)}⌋₀"
+    if kind == "abs":
+        return f"|{_emit_expr(ast[1], rest_name=rest_name, in_floor=in_floor, slot_lookup=slot_lookup, rest_names=rest_names)}|"
     if kind == "call":
         if ast[1] in ("sum", "product"):
             if len(ast[2]) != 1 or ast[2][0][0] != "rest":
@@ -1790,7 +1798,10 @@ class Effect:
                 # parse errors (empty conjunct, non-variable LHS)
                 # still fail loudly.
                 if "is not an equation" in str(ex):
-                    self.ensures_lean_raw = self.where_text.strip()
+                    try:
+                        self.ensures_lean = translate_expr(self.where_text)
+                    except ExprError:
+                        self.ensures_lean_raw = self.where_text.strip()
                     self.where_eqs = []
                 else:
                     return self.problem(str(ex))

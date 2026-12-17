@@ -43,7 +43,7 @@ theorem sq_step_nat (P : Int) (k : Nat) :
   rw [e, Int.toNat_natCast, e2, Int.toNat_natCast, pow_succ, pow_mul, mul_pow, pow_two]
 
 /-- Taylor-error bound for `nexp`: with `K = N + 2*|X| + 40`, the scaled
-    Taylor error after `2^m` squarings stays below 1 ulp at scale `10^N`. -/
+    Taylor error after `m` successive squarings stays below 1 ulp at scale `10^N`. -/
 theorem nexp_taylor_error (N : Nat) (X : Int) (m K : Nat)
     (hx : |(X : Real) / (2 : Real) ^ m| ≤ 1)
     (hm : (2 : Real) ^ m ≤ 2 * max 1 |(X : Real)|)
@@ -326,7 +326,6 @@ __exp_sq: rot swap q< swap rot swap 1 1 rot __horner q> __square_loop2 q< q< dro
 /* @proof nexp_proof
    have hM : (if 1 < |X| then ⌊Fbm.log2 |X|⌋₀ + 1 else 0) = (nexpM X : Int) := (by if h : 1 < X.natAbs then (have hX : 1 < |X| := (by rw [Int.abs_eq_natAbs]; exact_mod_cast h); rw [if_pos hX]; unfold nexpM; rw [if_pos h]; push_cast; rw [Int.abs_eq_natAbs, floor_log2_natAbs]) else (have hX : ¬ 1 < |X| := (by rw [Int.abs_eq_natAbs]; exact_mod_cast h); rw [if_neg hX]; unfold nexpM; rw [if_neg h]; simp));
    have hK : |X| * 2 + (N + 40) = (nexpK N X : Int) := (by unfold nexpK; rw [Int.abs_eq_natAbs]; have hN' : ((N.toNat : Nat) : Int) = N := Int.toNat_of_nonneg hw; push_cast; omega);
-   rw [nexpCalc_eq_tdiv N X hw];
    have hAbs : 0 ≤ |X| := abs_nonneg X;
    have hKnn : 0 ≤ |X| * 2 + (N + 40) := (by omega);
    set m : Int := if 1 < |X| then ⌊Fbm.log2 |X|⌋₀ + 1 else 0;
@@ -361,8 +360,8 @@ __exp_sq: rot swap q< swap rot swap 1 1 rot __horner q> __square_loop2 q< q< dro
    fbm_peel;
    intro s q inp orc acts defs' hpre;
    obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre;
-   refine ⟨?_, rfl, rfl, rfl⟩;
-   rw [hM, hK];
+   refine ⟨nexpCalc N X, ?_, rfl, rfl, rfl, nexp_off_by_one N X hw⟩;
+   rw [nexpCalc_eq_tdiv N X hw, hM, hK];
    simp only [Int.toNat_natCast] */
 nexp:
   swap dup q< swap
@@ -376,7 +375,7 @@ nexp:
   __square_loop2
   q< q< drop2 q> q>
   q> p/q*S
-; /* @effect nexp: N X == nexpCalc(N,X) requires 0 <= N @by-proof nexp_proof */ /* calculator-grade: truncated scaled Taylor model; nexp_off_by_one bounds it within 1 ulp of the truncated true value, exact floor not claimed */
+; /* @effect nexp: N X == Y requires 0 <= N ensures |Y - ⌊10^N * exp(X)⌋₀| <= 1 @by-proof nexp_proof */ /* calculator-grade: within 1 ulp of the truncated true value, exact floor not claimed */
 
 /*
  * Cosh/sinh pair (own-series fix, 2026-12-12). The old `ncosh`/`nsinh`
