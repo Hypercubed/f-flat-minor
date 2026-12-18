@@ -231,6 +231,150 @@ theorem nexpCalc_eq_tdiv (N X : Int) (_hN : 0 ≤ N) :
   rw [← hratio, ← hm, ← hP, ← hQ]
   have hQreal : (Q : Real) ≠ 0 := by exact_mod_cast hQpos.ne'
   push_cast; rw [div_pow]; field_simp
+
+/- Calculator-grade `ncosh` and `nsinh` models and bounds.
+   Defined from the scaled reduced Taylor partial sums of `exp(X)` and `exp(-X)`:
+   `cosh(x) = (exp(x) + exp(-x)) / 2`, `sinh(x) = (exp(x) - exp(-x)) / 2`.
+   Reuses `nexpM`/`nexpK`, which are invariant under negation of `X`. -/
+theorem nexpM_neg (X : Int) : nexpM (-X) = nexpM X := by
+  unfold nexpM; simp [Int.natAbs_neg]
+
+theorem nexpK_neg (N X : Int) : nexpK N (-X) = nexpK N X := by
+  unfold nexpK; simp [Int.natAbs_neg]
+
+noncomputable def ncoshTaylor (N X : Int) : Real :=
+  (nexpTaylor N X + nexpTaylor N (-X)) / 2
+
+noncomputable def nsinhTaylor (N X : Int) : Real :=
+  (nexpTaylor N X - nexpTaylor N (-X)) / 2
+
+noncomputable def ncoshCalc (N X : Int) : Int :=
+  ⌊ncoshTaylor N X⌋₀
+
+noncomputable def nsinhCalc (N X : Int) : Int :=
+  ⌊nsinhTaylor N X⌋₀
+
+theorem ncosh_taylor_error (N X : Int) :
+    |(10 : Real) ^ N.toNat * Fbm.cosh X - ncoshTaylor N X| < 1 := by
+  have hpos := nexp_taylor_error N.toNat X (nexpM X) (nexpK N X)
+    (nexpM_reduced_abs_le_one X) (nexpM_pow_le X) rfl
+  have hneg := nexp_taylor_error N.toNat (-X) (nexpM (-X)) (nexpK N (-X))
+    (nexpM_reduced_abs_le_one (-X)) (nexpM_pow_le (-X)) rfl
+  have hc : Fbm.cosh X = (Real.exp (X : Real) + Real.exp ((-X : Int) : Real)) / 2 := by
+    unfold Fbm.cosh; rw [Real.cosh_eq]; push_cast; ring
+  have hsplit : (10 : Real) ^ N.toNat * Fbm.cosh X - ncoshTaylor N X =
+      (((10 : Real) ^ N.toNat * Real.exp (X : Real) - nexpTaylor N X) +
+       ((10 : Real) ^ N.toNat * Real.exp ((-X : Int) : Real) - nexpTaylor N (-X))) / 2 := by
+    rw [hc]; unfold ncoshTaylor; ring
+  rw [hsplit, abs_div, show |(2 : Real)| = 2 by norm_num]
+  have htri := abs_add_le
+    ((10 : Real) ^ N.toNat * Real.exp (X : Real) - nexpTaylor N X)
+    ((10 : Real) ^ N.toNat * Real.exp ((-X : Int) : Real) - nexpTaylor N (-X))
+  unfold nexpTaylor at htri ⊢
+  linarith
+
+theorem nsinh_taylor_error (N X : Int) :
+    |(10 : Real) ^ N.toNat * Fbm.sinh X - nsinhTaylor N X| < 1 := by
+  have hpos := nexp_taylor_error N.toNat X (nexpM X) (nexpK N X)
+    (nexpM_reduced_abs_le_one X) (nexpM_pow_le X) rfl
+  have hneg := nexp_taylor_error N.toNat (-X) (nexpM (-X)) (nexpK N (-X))
+    (nexpM_reduced_abs_le_one (-X)) (nexpM_pow_le (-X)) rfl
+  have hs : Fbm.sinh X = (Real.exp (X : Real) - Real.exp ((-X : Int) : Real)) / 2 := by
+    unfold Fbm.sinh; rw [Real.sinh_eq]; push_cast; ring
+  have hsplit : (10 : Real) ^ N.toNat * Fbm.sinh X - nsinhTaylor N X =
+      (((10 : Real) ^ N.toNat * Real.exp (X : Real) - nexpTaylor N X) -
+       ((10 : Real) ^ N.toNat * Real.exp ((-X : Int) : Real) - nexpTaylor N (-X))) / 2 := by
+    rw [hs]; unfold nsinhTaylor; ring
+  rw [hsplit, abs_div, show |(2 : Real)| = 2 by norm_num]
+  have htri := abs_sub
+    ((10 : Real) ^ N.toNat * Real.exp (X : Real) - nexpTaylor N X)
+    ((10 : Real) ^ N.toNat * Real.exp ((-X : Int) : Real) - nexpTaylor N (-X))
+  unfold nexpTaylor at htri ⊢
+  linarith
+
+/-- Calculator-grade bound: `ncoshCalc N X` is within 1 ulp of the
+    truncated true scaled hyperbolic cosine. -/
+theorem ncosh_off_by_one (N X : Int) (_hN : 0 ≤ N) :
+    |ncoshCalc N X - ⌊(10 : Real) ^ N.toNat * Fbm.cosh X⌋₀| ≤ 1 := by
+  unfold ncoshCalc
+  apply trunc_sub_abs_le_one
+  rw [abs_sub_comm]
+  exact ncosh_taylor_error N X
+
+/-- Calculator-grade bound: `nsinhCalc N X` is within 1 ulp of the
+    truncated true scaled hyperbolic sine. -/
+theorem nsinh_off_by_one (N X : Int) (_hN : 0 ≤ N) :
+    |nsinhCalc N X - ⌊(10 : Real) ^ N.toNat * Fbm.sinh X⌋₀| ≤ 1 := by
+  unfold nsinhCalc
+  apply trunc_sub_abs_le_one
+  rw [abs_sub_comm]
+  exact nsinh_taylor_error N X
+
+/-- Shared shift-conversion and powered Horner-ratio proof for the even/odd bridges. -/
+private theorem nexp_shift_horner_pow (m K : Nat) (U : Int) :
+    0 < hornerQ (2 ^ m : Int) 1 (K : Int) ∧
+    (shl 1 (m : Int)).toNat = 2 ^ m ∧
+    (∑ j ∈ Finset.range (K + 1),
+        ((U : Real) / (2 : Real) ^ m) ^ j / (j.factorial : Real)) ^ (2 ^ m) =
+      ((hornerP U (2 ^ m : Int) 1 1 (K : Int) : Real) /
+        (hornerQ (2 ^ m : Int) 1 (K : Int) : Real)) ^ (2 ^ m) := by
+  have hVpos : (0 : Int) < 2 ^ m := by positivity
+  have hQpos : 0 < hornerQ (2 ^ m : Int) 1 (K : Int) := by
+    rw [hornerQ_1]; simp only [Int.toNat_natCast]; positivity
+  have hshl : (shl 1 (m : Int)).toNat = 2 ^ m := by
+    rw [shl_one_pow (m : Int) (by exact_mod_cast Nat.zero_le m)]
+    have hcast : ((2 ^ m : Nat) : Int) = (2 : Int) ^ m := by norm_cast
+    simp only [Int.toNat_natCast]; rw [← hcast, Int.toNat_natCast]
+  have hr := horner_ratio_real U (2 ^ m : Int) (by exact_mod_cast hVpos.ne') (K : Int)
+  simp only [Int.toNat_natCast] at hr
+  rw [show ((2 ^ m : Int) : Real) = (2 : Real) ^ m by push_cast; ring] at hr
+  exact ⟨hQpos, hshl, by rw [← hr]⟩
+
+/-- Bridge from the even Taylor model to the exact integer rational `ncosh` forms. -/
+theorem ncoshCalc_eq_tdiv (N X : Int) (_hN : 0 ≤ N) :
+    ncoshCalc N X =
+      tdiv (10 ^ N.toNat *
+          ((hornerP X (2 ^ nexpM X) 1 1 (nexpK N X : Int)) ^
+              (shl 1 (nexpM X : Int)).toNat +
+           (hornerP (-1 * X) (2 ^ nexpM X) 1 1 (nexpK N X : Int)) ^
+              (shl 1 (nexpM X : Int)).toNat))
+        (2 * (hornerQ (2 ^ nexpM X) 1 (nexpK N X : Int)) ^
+          (shl 1 (nexpM X : Int)).toNat) := by
+  set m := nexpM X with hm
+  set K := nexpK N X with hK
+  obtain ⟨hQpos, hshl, hrp⟩ := nexp_shift_horner_pow m K X
+  obtain ⟨_, _, hrn⟩ := nexp_shift_horner_pow m K (-X)
+  have h2Qpos : 0 < 2 * (hornerQ (2 ^ m : Int) 1 (K : Int)) ^ 2 ^ m :=
+    mul_pos (by norm_num) (pow_pos hQpos _)
+  rw [hshl, tdiv_eq_trunc_div _ _ h2Qpos]
+  unfold ncoshCalc ncoshTaylor nexpTaylor
+  congr 1
+  rw [nexpM_neg, nexpK_neg, ← hm, ← hK, hrp, hrn, show (-X : Int) = -1 * X by ring]
+  have hQreal : (hornerQ (2 ^ m : Int) 1 (K : Int) : Real) ≠ 0 := by exact_mod_cast hQpos.ne'
+  push_cast; rw [div_pow, div_pow]; field_simp
+
+/-- Bridge from the odd Taylor model to the exact integer rational `nsinh` forms. -/
+theorem nsinhCalc_eq_tdiv (N X : Int) (_hN : 0 ≤ N) :
+    nsinhCalc N X =
+      tdiv (10 ^ N.toNat *
+          ((hornerP X (2 ^ nexpM X) 1 1 (nexpK N X : Int)) ^
+              (shl 1 (nexpM X : Int)).toNat -
+           (hornerP (-1 * X) (2 ^ nexpM X) 1 1 (nexpK N X : Int)) ^
+              (shl 1 (nexpM X : Int)).toNat))
+        (2 * (hornerQ (2 ^ nexpM X) 1 (nexpK N X : Int)) ^
+          (shl 1 (nexpM X : Int)).toNat) := by
+  set m := nexpM X with hm
+  set K := nexpK N X with hK
+  obtain ⟨hQpos, hshl, hrp⟩ := nexp_shift_horner_pow m K X
+  obtain ⟨_, _, hrn⟩ := nexp_shift_horner_pow m K (-X)
+  have h2Qpos : 0 < 2 * (hornerQ (2 ^ m : Int) 1 (K : Int)) ^ 2 ^ m :=
+    mul_pos (by norm_num) (pow_pos hQpos _)
+  rw [hshl, tdiv_eq_trunc_div _ _ h2Qpos]
+  unfold nsinhCalc nsinhTaylor nexpTaylor
+  congr 1
+  rw [nexpM_neg, nexpK_neg, ← hm, ← hK, hrp, hrn, show (-X : Int) = -1 * X by ring]
+  have hQreal : (hornerQ (2 ^ m : Int) 1 (K : Int) : Real) ≠ 0 := by exact_mod_cast hQpos.ne'
+  push_cast; rw [div_pow, div_pow]; field_simp
 */
 
 __n: 150 ; /* @effect __n: == 150 */ /* fixed digits used by the fast iexp special case */
@@ -294,7 +438,7 @@ __square_loop2: dup [ q< dup * swap dup * swap q> -- __square_loop2 ] [ drop ] b
  * core out of both. Proven shape: Q = (hornerQ(V,1,K))^(1<<M),
  * P = (hornerP(X,V,1,1,K))^(1<<M).
  */
-__exp_sq: rot swap q< swap rot swap 1 1 rot __horner q> __square_loop2 q< q< drop2 q> q> swap ; /* @effect __exp_sq: V K M X == (hornerQ(V,1,K))^(1<<M) (hornerP(X,V,1,1,K))^(1<<M) requires 0 <= K ∧ 0 <= M @by-axiom "squared Horner rational; callers ncosh/nsinh are unproven" */
+__exp_sq: rot swap q< swap rot swap 1 1 rot __horner q> __square_loop2 q< q< drop2 q> q> swap ; /* @effect __exp_sq: V K M X == (hornerQ(V,1,K))^(1<<M) (hornerP(X,V,1,1,K))^(1<<M) requires 0 <= K ∧ 0 <= M */
 
 /*
  * Countdown exp (Phase 1 restructure): halve X to |X| <= 1 (m halvings
@@ -389,11 +533,55 @@ nexp:
  * square back m times. `__cosh_pair` returns (Q2 P+ P- N) where
  * Q2 = 2*Q_sq, P+ = P+_sq, P- = P-_sq; `ncosh` adds the numerators,
  * `nsinh` subtracts them, then `p/q*S` floors once at scale 10^N.
- * No `@effect`: the contract involves the derived m/K (as in `nexp`),
- * which has no clean single-line effect; the only callers are
- * `ncosh`/`nsinh`, both `@by-axiom`. The words are verified numerically
- * (0 mismatches vs mpmath on N=0..10, X=-10..10 and beyond).
+ * `__cosh_pair`, `ncosh`, `nsinh`, `icosh`, and `isinh` are proven:
+ * `ncosh`/`nsinh` are proven within 1 ulp of the truncated true scaled
+ * value (exact floor not claimed; compute at N+1 and drop the last digit
+ * for N digits in practice), and `icosh`/`isinh` compose those contracts
+ * at N = 0.
  */
+/* @proof cosh_pair_proof
+   have hM : (if 1 < |X| then ⌊Fbm.log2 |X|⌋₀ + 1 else 0) = (nexpM X : Int) := (by if h : 1 < X.natAbs then (have hX : 1 < |X| := (by rw [Int.abs_eq_natAbs]; exact_mod_cast h); rw [if_pos hX]; unfold nexpM; rw [if_pos h]; push_cast; rw [Int.abs_eq_natAbs, floor_log2_natAbs]) else (have hX : ¬ 1 < |X| := (by rw [Int.abs_eq_natAbs]; exact_mod_cast h); rw [if_neg hX]; unfold nexpM; rw [if_neg h]; simp));
+   have hK : |X| * 2 + (N + 40) = (nexpK N X : Int) := (by unfold nexpK; rw [Int.abs_eq_natAbs]; have hN' : ((N.toNat : Nat) : Int) = N := Int.toNat_of_nonneg hw; push_cast; omega);
+   have hAbs : 0 ≤ |X| := abs_nonneg X;
+   have hAbsN : |-1 * X| = |X| := (by rw [show (-1 : Int) * X = -X by ring, abs_neg]);
+   have hKnn : 0 ≤ |X| * 2 + (N + 40) := (by omega);
+   set m : Int := if 1 < |X| then ⌊Fbm.log2 |X|⌋₀ + 1 else 0;
+   have hmnn : 0 ≤ m := (by dsimp [m]; if hm1 : 1 < |X| then (rw [if_pos hm1]; have h1 : ⌊Fbm.log2 |X|⌋₀ = (Nat.log2 X.natAbs : Int) := (by rw [Int.abs_eq_natAbs]; exact floor_log2_natAbs X); omega) else rw [if_neg hm1]);
+   have hMn : nexpM X = m.toNat := (by omega);
+   set V : Int := (2 : Int) ^ m.toNat;
+   set K : Int := |X| * 2 + (N + 40);
+   set Pp : Int := (hornerP X V 1 1 K) ^ (shl 1 m).toNat;
+   set Pn : Int := (hornerP (-1 * X) V 1 1 K) ^ (shl 1 m).toNat;
+   set Q : Int := (hornerQ V 1 K) ^ (shl 1 m).toNat;
+   have hbr1 : Spec [Tok.cond, Tok.drop, Tok.eval] (fun s q _ _ a d => s = lit3 :: (if |X| > 1 then (1 : Int) else 0) :: lit1 :: lit2 :: |X| :: X :: N :: rest ∧ q = N :: X :: N :: qq ∧ a = [] ∧ d = defs) (fun s' q' a d => s' = m :: X :: N :: rest ∧ q' = N :: X :: N :: qq ∧ a = [] ∧ d = defs) := (by if h : 1 < |X| then (have hflag : (if |X| > 1 then (1 : Int) else 0) = 1 := (by simp [h]); refine Spec.cond_nonzero_head (by rw [hflag]; decide) hlookupLit3 (by fbm_peel) ?_; fbm_peel; refine Spec.eval_head (S := (⌊Fbm.log2 |X|⌋₀ + 1) :: X :: N :: rest) (defs' := defs) hlookupLit1 (by refine Spec.call_head (S := ⌊Fbm.log2 |X|⌋₀ :: X :: N :: rest) (defs' := defs) hself__x5f__log2 (by exact _x5f__log2_effect defs |X| (X :: N :: rest) hAbs (N :: X :: N :: qq) self__x5f__log2 _x5f__log2_lit0 _x5f__log2_lit1 _x5f__log2_lit2 hself__x5f__log2 hlookup_x5f__log2Lit0 hlookup_x5f__log2Lit1 hlookup_x5f__log2Lit2) ?_; fbm_peel) ?_; fbm_peel; intro s q inp orc acts defs' hpre; obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre; simp [m, h]) else (have hflag : (if |X| > 1 then (1 : Int) else 0) = 0 := (by simp [h]); refine Spec.cond_zero_head hflag ?_; fbm_peel; refine Spec.eval_head (S := (0 : Int) :: X :: N :: rest) (defs' := defs) hlookupLit2 (by fbm_peel) ?_; fbm_peel; intro s q inp orc acts defs' hpre; obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre; simp [m, h]));
+   have hbr2 : Spec [Tok.cond, Tok.drop, Tok.eval] (fun s q _ _ a d => s = lit8 :: (if |X| > 1 then (1 : Int) else 0) :: lit6 :: lit7 :: |X| :: (-1 * X) :: N :: Pp :: Q :: rest ∧ q = N :: qq ∧ a = [] ∧ d = defs) (fun s' q' a d => s' = m :: (-1 * X) :: N :: Pp :: Q :: rest ∧ q' = N :: qq ∧ a = [] ∧ d = defs) := (by if h : 1 < |X| then (have hflag : (if |X| > 1 then (1 : Int) else 0) = 1 := (by simp [h]); refine Spec.cond_nonzero_head (by rw [hflag]; decide) hlookupLit8 (by fbm_peel) ?_; fbm_peel; refine Spec.eval_head (S := (⌊Fbm.log2 |X|⌋₀ + 1) :: (-1 * X) :: N :: Pp :: Q :: rest) (defs' := defs) hlookupLit6 (by refine Spec.call_head (S := ⌊Fbm.log2 |X|⌋₀ :: (-1 * X) :: N :: Pp :: Q :: rest) (defs' := defs) hself__x5f__log2 (by exact _x5f__log2_effect defs |X| ((-1 * X) :: N :: Pp :: Q :: rest) hAbs (N :: qq) self__x5f__log2 _x5f__log2_lit0 _x5f__log2_lit1 _x5f__log2_lit2 hself__x5f__log2 hlookup_x5f__log2Lit0 hlookup_x5f__log2Lit1 hlookup_x5f__log2Lit2) ?_; fbm_peel) ?_; fbm_peel; intro s q inp orc acts defs' hpre; obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre; simp [m, h]) else (have hflag : (if |X| > 1 then (1 : Int) else 0) = 0 := (by simp [h]); refine Spec.cond_zero_head hflag ?_; fbm_peel; refine Spec.eval_head (S := (0 : Int) :: (-1 * X) :: N :: Pp :: Q :: rest) (defs' := defs) hlookupLit7 (by fbm_peel) ?_; fbm_peel; intro s q inp orc acts defs' hpre; obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre; simp [m, h]));
+   unfold _x5f__cosh__pairProg;
+   simp only [List.append_assoc, List.singleton_append];
+   fbm_peel;
+   refine Spec.seq (p1 := [Tok.cond]) (s1 := |X| :: X :: N :: rest) (q1 := N :: X :: N :: qq) (acts1 := []) (d1 := defs) (by by_cases hX : X < 0 <;> [(refine Spec.cond_nonzero_head (by simp [hX]) hlookupLit0 (by fbm_peel) ?_; fbm_peel; intro s q inp orc acts defs' hpre; obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre; simp [abs_of_neg hX]); (refine Spec.cond_zero_head (by simp [hX]) ?_; fbm_peel; intro s q inp orc acts defs' hpre; obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre; simp [abs_of_nonneg (le_of_not_gt hX)])]) ?_;
+   fbm_peel;
+   refine Spec.seq hbr1 ?_;
+   fbm_peel;
+   refine Spec.seq (p1 := [Tok.cond]) (s1 := |X| :: X :: (N + 40) :: m :: rest) (q1 := N :: X :: N :: qq) (acts1 := []) (d1 := defs) (by by_cases hX : X < 0 <;> [(refine Spec.cond_nonzero_head (by simp [hX]) hlookupLit4 (by fbm_peel) ?_; fbm_peel; intro s q inp orc acts defs' hpre; obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre; simp [abs_of_neg hX]); (refine Spec.cond_zero_head (by simp [hX]) ?_; fbm_peel; intro s q inp orc acts defs' hpre; obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre; simp [abs_of_nonneg (le_of_not_gt hX)])]) ?_;
+   fbm_peel;
+   refine Spec.call_head (S := Pp :: Q :: rest) (defs' := defs) hself__x5f__exp__sq (by exact _x5f__exp__sq_effect defs V K m X rest ⟨hKnn, hmnn⟩ (N :: X :: N :: qq) self__x5f__exp__sq self__x5f__horner self__x5f__square__loop2 _x5f__horner_lit0 _x5f__horner_lit1 _x5f__horner_lit2 _x5f__square__loop2_lit0 _x5f__square__loop2_lit1 _x5f__square__loop2_lit2 hself__x5f__exp__sq hself__x5f__horner hself__x5f__square__loop2 hlookup_x5f__hornerLit0 hlookup_x5f__hornerLit1 hlookup_x5f__hornerLit2 hlookup_x5f__square__loop2Lit0 hlookup_x5f__square__loop2Lit1 hlookup_x5f__square__loop2Lit2) ?_;
+   fbm_peel;
+   refine Spec.seq (p1 := [Tok.cond]) (s1 := |X| :: (-1 * X) :: N :: Pp :: Q :: rest) (q1 := N :: qq) (acts1 := []) (d1 := defs) (by by_cases hX : X * -1 < 0 <;> [(refine Spec.cond_nonzero_head (by rw [if_pos (by omega)]; decide) hlookupLit5 (by fbm_peel) ?_; fbm_peel; intro s q inp orc acts defs' hpre; obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre; rw [show |X| = |X * -1| by rw [Int.mul_comm, hAbsN], abs_of_neg hX]; exact ⟨by ring, rfl, rfl, rfl⟩); (refine Spec.cond_zero_head (by rw [if_neg (by omega)]) ?_; fbm_peel; intro s q inp orc acts defs' hpre; obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre; rw [show |X| = |X * -1| by rw [Int.mul_comm, hAbsN], abs_of_nonneg (le_of_not_gt hX)]; exact ⟨by ring, rfl, rfl, rfl⟩)]) ?_;
+   fbm_peel;
+   refine Spec.seq hbr2 ?_;
+   fbm_peel;
+   refine Spec.seq (p1 := [Tok.cond]) (s1 := |X| :: (-1 * X) :: (N + 40) :: m :: Pp :: Q :: rest) (q1 := N :: qq) (acts1 := []) (d1 := defs) (by by_cases hX : X * -1 < 0 <;> [(refine Spec.cond_nonzero_head (by rw [if_pos (by omega)]; decide) hlookupLit9 (by fbm_peel) ?_; fbm_peel; intro s q inp orc acts defs' hpre; obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre; rw [show |X| = |X * -1| by rw [Int.mul_comm, hAbsN], abs_of_neg hX]; exact ⟨by ring, rfl, rfl, rfl⟩); (refine Spec.cond_zero_head (by rw [if_neg (by omega)]) ?_; fbm_peel; intro s q inp orc acts defs' hpre; obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre; rw [show |X| = |X * -1| by rw [Int.mul_comm, hAbsN], abs_of_nonneg (le_of_not_gt hX)]; exact ⟨by ring, rfl, rfl, rfl⟩)]) ?_;
+   fbm_peel;
+   refine Spec.call_head (S := Pn :: Q :: Pp :: Q :: rest) (defs' := defs) hself__x5f__exp__sq (by exact _x5f__exp__sq_effect defs V K m (-1 * X) (Pp :: Q :: rest) ⟨hKnn, hmnn⟩ (N :: qq) self__x5f__exp__sq self__x5f__horner self__x5f__square__loop2 _x5f__horner_lit0 _x5f__horner_lit1 _x5f__horner_lit2 _x5f__square__loop2_lit0 _x5f__square__loop2_lit1 _x5f__square__loop2_lit2 hself__x5f__exp__sq hself__x5f__horner hself__x5f__square__loop2 hlookup_x5f__hornerLit0 hlookup_x5f__hornerLit1 hlookup_x5f__hornerLit2 hlookup_x5f__square__loop2Lit0 hlookup_x5f__square__loop2Lit1 hlookup_x5f__square__loop2Lit2) ?_;
+   fbm_peel;
+   intro s q inp orc acts defs' hpre;
+   obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre;
+   refine ⟨?_, rfl, rfl, rfl⟩;
+   have hshl1 : shl 1 (nexpM X : Int) = V := (by rw [shl_one_pow (nexpM X : Int) (by exact_mod_cast Nat.zero_le _), Int.toNat_natCast, hMn]);
+   have hshl2 : (shl 1 (nexpM X : Int)).toNat = (shl 1 m).toNat := (by rw [← hM]);
+   rw [hshl2, hshl1];
+   dsimp only [Pn, Pp, Q];
+   rw [← hK]; simp only [Int.mul_comm (hornerQ V 1 K ^ (shl 1 m).toNat) 2] */
 __cosh_pair:
   swap dup q< swap
   dup2 q< q<
@@ -412,11 +600,66 @@ __cosh_pair:
   rot swap drop swap
   q>
   q< q< q< 2 * q> q> q>
-;
+; /* @effect __cosh_pair: N X == 2*(hornerQ(1<<nexpM(X),1,nexpK(N,X)))^(1<<nexpM(X)) (hornerP(X,1<<nexpM(X),1,1,nexpK(N,X)))^(1<<nexpM(X)) (hornerP(-1*X,1<<nexpM(X),1,1,nexpK(N,X)))^(1<<nexpM(X)) N requires 0 <= N @by-proof cosh_pair_proof */
 
-ncosh: __cosh_pair rot swap + rot swap p/q*S ; /* @effect ncosh: N X == ⌊10^N * cosh(X)⌋₀ requires 0 <= N @by-axiom "exact floor needs a Diophantine lower bound (not in Mathlib); word computes the even Taylor partial sum as an exact rational and floors once, numerically exact" */
+/* Calculator-grade ncosh/nsinh compositions. Like nexp_proof, each proof
+   peels __cosh_pair using fbm_peel, invokes the proven __log2 and __exp_sq
+   contracts for X and -1*X, and closes via ncoshCalc_eq_tdiv/nsinhCalc_eq_tdiv
+   plus ncosh_off_by_one/nsinh_off_by_one. Exact floor is not claimed: the
+   returned value is proven within 1 ulp of the truncated true scaled value
+   (compute at N+1 and drop the last digit for N digits in practice). */
+/* @proof ncosh_proof
+   have hQpos : 0 < (hornerQ (shl 1 (nexpM X : Int)) 1 (nexpK N X : Int)) ^ (shl 1 (nexpM X : Int)).toNat := (by rw [shl_one_pow (nexpM X : Int) (by exact_mod_cast Nat.zero_le _)]; apply pow_pos; rw [hornerQ_1]; simp only [Int.toNat_natCast]; positivity);
+   have h2Qne : 2 * (hornerQ (shl 1 (nexpM X : Int)) 1 (nexpK N X : Int)) ^ (shl 1 (nexpM X : Int)).toNat ≠ 0 := (by omega);
+   unfold ncoshProg;
+   simp only [List.append_assoc, List.singleton_append];
+   refine Spec.call_head (S := _) (defs' := defs) hself__x5f__cosh__pair (by exact _x5f__cosh__pair_effect defs N X rest hw qq self__x5f__cosh__pair self__x5f__exp__sq self__x5f__horner self__x5f__log2 self__x5f__square__loop2 _x5f__cosh__pair_lit0 _x5f__cosh__pair_lit1 _x5f__cosh__pair_lit2 _x5f__cosh__pair_lit3 _x5f__cosh__pair_lit4 _x5f__cosh__pair_lit5 _x5f__cosh__pair_lit6 _x5f__cosh__pair_lit7 _x5f__cosh__pair_lit8 _x5f__cosh__pair_lit9 _x5f__horner_lit0 _x5f__horner_lit1 _x5f__horner_lit2 _x5f__log2_lit0 _x5f__log2_lit1 _x5f__log2_lit2 _x5f__square__loop2_lit0 _x5f__square__loop2_lit1 _x5f__square__loop2_lit2 hself__x5f__cosh__pair hself__x5f__exp__sq hself__x5f__horner hself__x5f__log2 hself__x5f__square__loop2 hlookup_x5f__cosh__pairLit0 hlookup_x5f__cosh__pairLit1 hlookup_x5f__cosh__pairLit2 hlookup_x5f__cosh__pairLit3 hlookup_x5f__cosh__pairLit4 hlookup_x5f__cosh__pairLit5 hlookup_x5f__cosh__pairLit6 hlookup_x5f__cosh__pairLit7 hlookup_x5f__cosh__pairLit8 hlookup_x5f__cosh__pairLit9 hlookup_x5f__hornerLit0 hlookup_x5f__hornerLit1 hlookup_x5f__hornerLit2 hlookup_x5f__log2Lit0 hlookup_x5f__log2Lit1 hlookup_x5f__log2Lit2 hlookup_x5f__square__loop2Lit0 hlookup_x5f__square__loop2Lit1 hlookup_x5f__square__loop2Lit2) ?_;
+   fbm_peel;
+   intro s q inp orc acts defs' hpre;
+   obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre;
+   refine ⟨ncoshCalc N X, ?_, rfl, rfl, rfl, ncosh_off_by_one N X hw⟩;
+   rw [ncoshCalc_eq_tdiv N X hw, shl_one_pow (nexpM X : Int) (by exact_mod_cast Nat.zero_le _)]; simp only [Int.toNat_natCast] */
+ncosh: __cosh_pair rot swap + rot swap p/q*S ; /* @effect ncosh: N X == Y requires 0 <= N ensures |Y - ⌊10^N * cosh(X)⌋₀| <= 1 @by-proof ncosh_proof */ /* calculator-grade: within 1 ulp of the truncated true value, exact floor not claimed */
 
-nsinh: __cosh_pair rot swap - rot swap p/q*S ; /* @effect nsinh: N X == ⌊10^N * sinh(X)⌋₀ requires 0 <= N @by-axiom "exact floor needs a Diophantine lower bound (not in Mathlib); word computes the odd Taylor partial sum as an exact rational and floors once, numerically exact" */
+/* @proof nsinh_proof
+   have hQpos : 0 < (hornerQ (shl 1 (nexpM X : Int)) 1 (nexpK N X : Int)) ^ (shl 1 (nexpM X : Int)).toNat := (by rw [shl_one_pow (nexpM X : Int) (by exact_mod_cast Nat.zero_le _)]; apply pow_pos; rw [hornerQ_1]; simp only [Int.toNat_natCast]; positivity);
+   have h2Qne : 2 * (hornerQ (shl 1 (nexpM X : Int)) 1 (nexpK N X : Int)) ^ (shl 1 (nexpM X : Int)).toNat ≠ 0 := (by omega);
+   unfold nsinhProg;
+   simp only [List.append_assoc, List.singleton_append];
+   refine Spec.call_head (S := _) (defs' := defs) hself__x5f__cosh__pair (by exact _x5f__cosh__pair_effect defs N X rest hw qq self__x5f__cosh__pair self__x5f__exp__sq self__x5f__horner self__x5f__log2 self__x5f__square__loop2 _x5f__cosh__pair_lit0 _x5f__cosh__pair_lit1 _x5f__cosh__pair_lit2 _x5f__cosh__pair_lit3 _x5f__cosh__pair_lit4 _x5f__cosh__pair_lit5 _x5f__cosh__pair_lit6 _x5f__cosh__pair_lit7 _x5f__cosh__pair_lit8 _x5f__cosh__pair_lit9 _x5f__horner_lit0 _x5f__horner_lit1 _x5f__horner_lit2 _x5f__log2_lit0 _x5f__log2_lit1 _x5f__log2_lit2 _x5f__square__loop2_lit0 _x5f__square__loop2_lit1 _x5f__square__loop2_lit2 hself__x5f__cosh__pair hself__x5f__exp__sq hself__x5f__horner hself__x5f__log2 hself__x5f__square__loop2 hlookup_x5f__cosh__pairLit0 hlookup_x5f__cosh__pairLit1 hlookup_x5f__cosh__pairLit2 hlookup_x5f__cosh__pairLit3 hlookup_x5f__cosh__pairLit4 hlookup_x5f__cosh__pairLit5 hlookup_x5f__cosh__pairLit6 hlookup_x5f__cosh__pairLit7 hlookup_x5f__cosh__pairLit8 hlookup_x5f__cosh__pairLit9 hlookup_x5f__hornerLit0 hlookup_x5f__hornerLit1 hlookup_x5f__hornerLit2 hlookup_x5f__log2Lit0 hlookup_x5f__log2Lit1 hlookup_x5f__log2Lit2 hlookup_x5f__square__loop2Lit0 hlookup_x5f__square__loop2Lit1 hlookup_x5f__square__loop2Lit2) ?_;
+   fbm_peel;
+   intro s q inp orc acts defs' hpre;
+   obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre;
+   refine ⟨nsinhCalc N X, ?_, rfl, rfl, rfl, nsinh_off_by_one N X hw⟩;
+   rw [nsinhCalc_eq_tdiv N X hw, shl_one_pow (nexpM X : Int) (by exact_mod_cast Nat.zero_le _)]; simp only [Int.toNat_natCast] */
+nsinh: __cosh_pair rot swap - rot swap p/q*S ; /* @effect nsinh: N X == Y requires 0 <= N ensures |Y - ⌊10^N * sinh(X)⌋₀| <= 1 @by-proof nsinh_proof */ /* calculator-grade: within 1 ulp of the truncated true value, exact floor not claimed */
 
-icosh: 0 swap ncosh ; /* @effect icosh: X == ⌊cosh(X)⌋₀ @by-axiom "ncosh callee is unproven" */
-isinh: 0 swap nsinh ; /* @effect isinh: X == ⌊sinh(X)⌋₀ @by-axiom "nsinh callee is unproven" */
+/* @proof icosh_proof
+   unfold icoshProg;
+   simp only [List.append_assoc];
+   fbm_peel;
+   intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre;
+   obtain ⟨hs, hq, ha, hd⟩ := hpre;
+   rw [hs, hq, ha, hd];
+   obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ := ncosh_effect defs 0 X rest (by omega) qq self__x5f__cosh__pair self__x5f__exp__sq self__x5f__horner self__x5f__log2 self__x5f__square__loop2 self_ncosh _x5f__cosh__pair_lit0 _x5f__cosh__pair_lit1 _x5f__cosh__pair_lit2 _x5f__cosh__pair_lit3 _x5f__cosh__pair_lit4 _x5f__cosh__pair_lit5 _x5f__cosh__pair_lit6 _x5f__cosh__pair_lit7 _x5f__cosh__pair_lit8 _x5f__cosh__pair_lit9 _x5f__horner_lit0 _x5f__horner_lit1 _x5f__horner_lit2 _x5f__log2_lit0 _x5f__log2_lit1 _x5f__log2_lit2 _x5f__square__loop2_lit0 _x5f__square__loop2_lit1 _x5f__square__loop2_lit2 hself__x5f__cosh__pair hself__x5f__exp__sq hself__x5f__horner hself__x5f__log2 hself__x5f__square__loop2 hself_ncosh hlookup_x5f__cosh__pairLit0 hlookup_x5f__cosh__pairLit1 hlookup_x5f__cosh__pairLit2 hlookup_x5f__cosh__pairLit3 hlookup_x5f__cosh__pairLit4 hlookup_x5f__cosh__pairLit5 hlookup_x5f__cosh__pairLit6 hlookup_x5f__cosh__pairLit7 hlookup_x5f__cosh__pairLit8 hlookup_x5f__cosh__pairLit9 hlookup_x5f__hornerLit0 hlookup_x5f__hornerLit1 hlookup_x5f__hornerLit2 hlookup_x5f__log2Lit0 hlookup_x5f__log2Lit1 hlookup_x5f__log2Lit2 hlookup_x5f__square__loop2Lit0 hlookup_x5f__square__loop2Lit1 hlookup_x5f__square__loop2Lit2 Rr qq2 inp orc [] defs (X :: 0 :: rest) qq ⟨rfl, rfl, rfl, rfl⟩;
+   obtain ⟨Y, hs1, hq1, ha1, hd1, hY⟩ := hpost;
+   refine ⟨fb + 1, s1, q1, a1, d1, ⟨Y, hs1, hq1, ha1, hd1, (by simpa using hY)⟩, ?_⟩;
+   intro inp1 orc1;
+   simp only [execQ, hself_ncosh];
+   simpa using hue inp1 orc1 */
+icosh: 0 swap ncosh ; /* @effect icosh: X == Y ensures |Y - ⌊cosh(X)⌋₀| <= 1 @by-proof icosh_proof */ /* calculator-grade wrapper around ncosh */
+
+/* @proof isinh_proof
+   unfold isinhProg;
+   simp only [List.append_assoc];
+   fbm_peel;
+   intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre;
+   obtain ⟨hs, hq, ha, hd⟩ := hpre;
+   rw [hs, hq, ha, hd];
+   obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ := nsinh_effect defs 0 X rest (by omega) qq self__x5f__cosh__pair self__x5f__exp__sq self__x5f__horner self__x5f__log2 self__x5f__square__loop2 self_nsinh _x5f__cosh__pair_lit0 _x5f__cosh__pair_lit1 _x5f__cosh__pair_lit2 _x5f__cosh__pair_lit3 _x5f__cosh__pair_lit4 _x5f__cosh__pair_lit5 _x5f__cosh__pair_lit6 _x5f__cosh__pair_lit7 _x5f__cosh__pair_lit8 _x5f__cosh__pair_lit9 _x5f__horner_lit0 _x5f__horner_lit1 _x5f__horner_lit2 _x5f__log2_lit0 _x5f__log2_lit1 _x5f__log2_lit2 _x5f__square__loop2_lit0 _x5f__square__loop2_lit1 _x5f__square__loop2_lit2 hself__x5f__cosh__pair hself__x5f__exp__sq hself__x5f__horner hself__x5f__log2 hself__x5f__square__loop2 hself_nsinh hlookup_x5f__cosh__pairLit0 hlookup_x5f__cosh__pairLit1 hlookup_x5f__cosh__pairLit2 hlookup_x5f__cosh__pairLit3 hlookup_x5f__cosh__pairLit4 hlookup_x5f__cosh__pairLit5 hlookup_x5f__cosh__pairLit6 hlookup_x5f__cosh__pairLit7 hlookup_x5f__cosh__pairLit8 hlookup_x5f__cosh__pairLit9 hlookup_x5f__hornerLit0 hlookup_x5f__hornerLit1 hlookup_x5f__hornerLit2 hlookup_x5f__log2Lit0 hlookup_x5f__log2Lit1 hlookup_x5f__log2Lit2 hlookup_x5f__square__loop2Lit0 hlookup_x5f__square__loop2Lit1 hlookup_x5f__square__loop2Lit2 Rr qq2 inp orc [] defs (X :: 0 :: rest) qq ⟨rfl, rfl, rfl, rfl⟩;
+   obtain ⟨Y, hs1, hq1, ha1, hd1, hY⟩ := hpost;
+   refine ⟨fb + 1, s1, q1, a1, d1, ⟨Y, hs1, hq1, ha1, hd1, (by simpa using hY)⟩, ?_⟩;
+   intro inp1 orc1;
+   simp only [execQ, hself_nsinh];
+   simpa using hue inp1 orc1 */
+isinh: 0 swap nsinh ; /* @effect isinh: X == Y ensures |Y - ⌊sinh(X)⌋₀| <= 1 @by-proof isinh_proof */ /* calculator-grade wrapper around nsinh */

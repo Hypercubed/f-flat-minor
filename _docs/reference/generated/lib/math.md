@@ -144,10 +144,10 @@ Import: `.import <math/exp>`
 |------|--------------|-------------|
 | `iexp` | `x -- ⌊eˣ⌋` | Computes a floored integer exponential using a fixed fast path. |
 | `nexp` | `n x -- nexpCalc(n,x)` | Computes a fixed-point exponential at decimal precision `n`: the truncated scaled Taylor model `nexpCalc`, proven within 1 of `⌊10ⁿ*eˣ⌋₀` (`nexp_off_by_one`); exact floor not claimed. |
-| `ncosh` | `n x -- ⌊cosh(x)*10ⁿ⌋` | Computes fixed-point hyperbolic cosine. |
-| `nsinh` | `n x -- ⌊sinh(x)*10ⁿ⌋` | Computes fixed-point hyperbolic sine. |
-| `icosh` | `x -- ⌊cosh(x)⌋` | Integer hyperbolic cosine wrapper around `ncosh`. |
-| `isinh` | `x -- ⌊sinh(x)⌋` | Integer hyperbolic sine wrapper around `nsinh`. |
+| `ncosh` | `n x -- y` (`\|y - ⌊10ⁿ*cosh(x)⌋₀\| <= 1`) | Computes fixed-point hyperbolic cosine: proven within 1 ulp of `⌊10ⁿ*cosh(x)⌋₀` (`ncosh_off_by_one`); exact floor not claimed. |
+| `nsinh` | `n x -- y` (`\|y - ⌊10ⁿ*sinh(x)⌋₀\| <= 1`) | Computes fixed-point hyperbolic sine: proven within 1 ulp of `⌊10ⁿ*sinh(x)⌋₀` (`nsinh_off_by_one`); exact floor not claimed. |
+| `icosh` | `x -- y` (`\|y - ⌊cosh(x)⌋₀\| <= 1`) | Integer hyperbolic cosine wrapper around `ncosh`, proven within 1 ulp of `⌊cosh(x)⌋₀`. |
+| `isinh` | `x -- y` (`\|y - ⌊sinh(x)⌋₀\| <= 1`) | Integer hyperbolic sine wrapper around `nsinh`, proven within 1 ulp of `⌊sinh(x)⌋₀`. |
 
 ## `pi.ffp`
 
