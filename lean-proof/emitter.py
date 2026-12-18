@@ -845,25 +845,39 @@ def _split_proof_clauses(body):
     return core, by_proof, by_ind, assume, by_shape
 
 
-# One identifier rule for @proof block names, shared by extraction
-# (definition) and @by-proof reference resolution, so every definable
-# name is referenceable and vice versa. Apostrophes are included --
-# Lean identifiers allow primes (proof'), as the expression
-# tokenizer's ident rule already does; dots allow namespaced names.
+# One identifier rule for proof-macro names, shared by definition
+# scanning (in @lean blocks) and @by-proof reference resolution, so
+# every definable name is referenceable and vice versa. Apostrophes
+# are included -- Lean identifiers allow primes (proof'), as the
+# expression tokenizer's ident rule already does; dots allow
+# namespaced names.
 _PROOF_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_'.]*")
+
+# A proof macro is a parameterless tactic macro in an @lean block
+# whose body wraps the verbatim proof text in fbm_unscoped:
+#   macro "NAME" : tactic => `(tactic| fbm_unscoped ( ...body... ))
+# Recognized at line start (allowing leading whitespace) so ordinary
+# macro definitions and mentions in comments/strings pass through as
+# ordinary @lean content.
+_PROOF_MACRO_RE = re.compile(
+    r"^[ \t]*macro\s+\"([A-Za-z_][A-Za-z0-9_'.]*)\"\s*:\s*tactic\s*=>\s*"
+    r"`\(tactic\|\s*fbm_unscoped\s*\(",
+    re.M)
 
 
 def extract_effects(text):
     """Strip ordinary /* */ comments, keeping @effect bodies.
-    Returns (effects_list, lean_blocks, proof_blocks,
+    Returns (effects_list, lean_blocks, removed_proof_blocks,
     text_without_comments); each effects_list entry is `(line, body, offset)`
-    so the caller can attribute the annotation to a source file via the
-    boundary marks. Each proof_blocks entry is
-    `(line, name, body, offset, error)` for a `/* @proof NAME ... */`
-    block, with `error` non-None when the block was rejected."""
+    and each lean_blocks entry is `(line, body, offset)`, so the caller
+    can attribute annotations and @lean blocks to a source file via the
+    boundary marks. Each removed_proof_blocks entry is
+    `(line, name, offset)` for a surviving `/* @proof NAME ... */`
+    block: @proof blocks are removed in favour of proof macros, and
+    the caller reports each one as an error."""
     effects_list = []
     lean_blocks = []
-    proof_blocks = []
+    removed_proof_blocks = []
     for m in re.finditer(r"/\*(.*?)\*/", text, flags=re.S):
         body = m.group(1).strip()
         if body.startswith("@effect"):
@@ -876,33 +890,18 @@ def extract_effects(text):
             try:
                 _check_lean_safe(lean_body, f"@lean block (line {line})")
             except ValueError as ex:
-                lean_blocks.append((line, f"-- ERROR: {ex}"))
+                lean_blocks.append((line, f"-- ERROR: {ex}", m.start()))
                 continue
-            lean_blocks.append((line, lean_body))
+            lean_blocks.append((line, lean_body, m.start()))
         elif body.startswith("@proof"):
             line = text.count("\n", 0, m.start()) + 1
-            pm = re.match(r"@proof(?:\s+(\S+))?(?:\s+(.*))?$", body, re.S)
+            pm = re.match(r"@proof(?:\s+(\S+))?(?:\s+.*)?$", body, re.S)
             pname = pm.group(1) if pm else None
-            pbody = (pm.group(2) or "").strip() if pm else ""
-            if not pname:
-                proof_blocks.append(
-                    (line, None, None, m.start(),
-                     "@proof block has no name"))
-                continue
-            if not _PROOF_NAME_RE.fullmatch(pname):
-                proof_blocks.append(
-                    (line, pname, None, m.start(),
-                     "name is not a valid identifier"))
-                continue
-            pbody = re.sub(r"\s*\n\s*", " ", pbody)
-            try:
-                _check_lean_safe(pbody, f"@proof {pname} block (line {line})")
-            except ValueError as ex:
-                proof_blocks.append((line, pname, None, m.start(), str(ex)))
-                continue
-            proof_blocks.append((line, pname, pbody, m.start(), None))
+            if pname and not _PROOF_NAME_RE.fullmatch(pname):
+                pname = None
+            removed_proof_blocks.append((line, pname, m.start()))
     text2 = re.sub(r"/\*(.*?)\*/", " ", text, flags=re.S)
-    return effects_list, lean_blocks, proof_blocks, text2
+    return effects_list, lean_blocks, removed_proof_blocks, text2
 
 
 # ---------------------------------------------------------------------------
@@ -2723,7 +2722,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     because that word is proven in its own file's run.
 
     Returns (lean_text, problems, (proven, assumed))."""
-    effects_list, lean_blocks, proof_blocks, text2 = extract_effects(text)
+    effects_list, lean_blocks, removed_proof_blocks, text2 = extract_effects(text)
     defs = parse_definitions(text2)
     gen = Gen(defs)
     segments = _file_segments(text)
@@ -2732,38 +2731,48 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
 
     out_lines = [LEAN_HEADER]
     problems = []
-    # Named proof blocks: (owner, NAME) -> (line, collapsed body).
-    # Owner is the file segment containing the block (None for
-    # markerless input, which acts as one pseudo-file). Same-file
-    # duplicate definitions are an error naming the block and both
-    # lines; the name is poisoned so no theorem uses an ambiguous
-    # body. Rejected blocks (bad name, forbidden token) are problems
-    # and register nothing.
-    proof_block_map = {}
-    proof_block_lines = {}
-    proof_block_poisoned = set()
-    for blk_line, blk_name, blk_body, blk_off, blk_err in proof_blocks:
-        blk_owner = _segment_at(segments, blk_off)
-        if blk_err is not None:
-            if blk_name:
+    # Proof macros: (owner, NAME) -> definition line, scanned from
+    # @lean blocks. Owner is the file segment containing the @lean
+    # block (None for markerless input, which acts as one
+    # pseudo-file). Same-file duplicate definitions are an error
+    # naming the macro and both lines; the name is poisoned so no
+    # theorem uses an ambiguous macro. A surviving @proof block is
+    # an error pointing at the macro form, and its name is likewise
+    # poisoned so a reference to it emits no theorem.
+    proof_macro_lines = {}
+    proof_macro_poisoned = set()
+    for lean_line, lean_body, lean_off in lean_blocks:
+        if lean_body.startswith("-- ERROR:"):
+            continue
+        owner = _segment_at(segments, lean_off)
+        for mm in _PROOF_MACRO_RE.finditer(lean_body):
+            macro_name = mm.group(1)
+            macro_line = lean_line + lean_body.count("\n", 0, mm.start()) + 1
+            key = (owner, macro_name)
+            if key in proof_macro_lines:
+                first_line = proof_macro_lines[key]
                 problems.append(
-                    f"@proof {blk_name} block (line {blk_line}): {blk_err}")
-            else:
-                problems.append(f"@proof block (line {blk_line}): {blk_err}")
-            continue
-        key = (blk_owner, blk_name)
-        if key in proof_block_map:
-            first_line = proof_block_lines[key]
+                    f"proof macro {macro_name!r} defined twice in the "
+                    f"same file (lines {first_line} and {macro_line})")
+                proof_macro_poisoned.add(key)
+                continue
+            proof_macro_lines[key] = macro_line
+    for blk_line, blk_name, blk_off in removed_proof_blocks:
+        if blk_name:
             problems.append(
-                f"@proof block {blk_name!r} defined twice in the same "
-                f"file (lines {first_line} and {blk_line})")
-            proof_block_poisoned.add(key)
-            continue
-        proof_block_map[key] = blk_body
-        proof_block_lines[key] = blk_line
-    for key in proof_block_poisoned:
-        proof_block_map.pop(key, None)
-    proof_block_used = set()
+                f"@proof {blk_name} block (line {blk_line}): @proof "
+                f"blocks are removed; define a proof macro in an @lean "
+                f"block instead: macro \"{blk_name}\" : tactic => "
+                f"`(tactic| fbm_unscoped ( ...body... ))")
+            proof_macro_poisoned.add((_segment_at(segments, blk_off),
+                                      blk_name))
+        else:
+            problems.append(
+                f"@proof block (line {blk_line}): @proof blocks are "
+                f"removed; define a proof macro in an @lean block "
+                f"instead: macro \"NAME\" : tactic => "
+                f"`(tactic| fbm_unscoped ( ...body... ))")
+    proof_macro_used = set()
     marked_files = {Path(p).resolve() for p, _s, _e in segments}
     if prove_path is not None:
         if not segments:
@@ -2783,7 +2792,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     # a word defined in another (e.g. the root re-annotating an imported
     # word), and each annotation is classified by its own position.
     effect_owner = {}
-    for lean_line, lean_body in lean_blocks:
+    for lean_line, lean_body, _lean_off in lean_blocks:
         if lean_body.startswith("-- ERROR:"):
             problems.append(
                 f"@lean block (line {lean_line}): {lean_body[len('-- ERROR: '):]}")
@@ -2822,17 +2831,18 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             if _PROOF_NAME_RE.fullmatch(ref):
                 ref_owner = _segment_at(segments, eff_off)
                 ref_key = (ref_owner, ref)
-                if ref_key in proof_block_poisoned:
+                if ref_key in proof_macro_poisoned:
                     msg = (f"@by-proof {ref} refers to an ambiguously "
-                           f"defined @proof block")
+                           f"defined proof macro or a removed @proof block")
                     problems.append(f"{word} (line {src_line}): {msg}")
                     out_lines.append(
                         f"-- {lean_name(word)}: no theorem emitted (src {src_path}:{src_line}): {msg}")
                     out_lines.append("")
                     continue
-                if ref_key in proof_block_map:
-                    by_proof = proof_block_map[ref_key]
-                    proof_block_used.add(ref_key)
+                if ref_key in proof_macro_lines:
+                    # Bare proof-macro invocation: by_proof stays the
+                    # macro name and is emitted as-is.
+                    proof_macro_used.add(ref_key)
         if by_proof is not None:
             try:
                 _check_lean_safe(by_proof, "@by-proof clause")
@@ -2868,12 +2878,12 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         effect_line.setdefault(word, []).append(src_line)
         effect_full.setdefault(word, []).append(re.sub(r"\s*\n\s*", " ", e))
 
-    for (blk_owner, blk_name), blk_line in proof_block_lines.items():
-        if (blk_owner, blk_name) in proof_block_poisoned:
+    for (macro_owner, macro_name), macro_line in proof_macro_lines.items():
+        if (macro_owner, macro_name) in proof_macro_poisoned:
             continue
-        if (blk_owner, blk_name) not in proof_block_used:
+        if (macro_owner, macro_name) not in proof_macro_used:
             problems.append(
-                f"@proof block {blk_name!r} (line {blk_line}): defined "
+                f"proof macro {macro_name!r} (line {macro_line}): defined "
                 f"but never used")
 
     for name in list(effects):
