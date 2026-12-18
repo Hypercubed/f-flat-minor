@@ -375,6 +375,251 @@ theorem nsinhCalc_eq_tdiv (N X : Int) (_hN : 0 ≤ N) :
   rw [nexpM_neg, nexpK_neg, ← hm, ← hK, hrp, hrn, show (-X : Int) = -1 * X by ring]
   have hQreal : (hornerQ (2 ^ m : Int) 1 (K : Int) : Real) ≠ 0 := by exact_mod_cast hQpos.ne'
   push_cast; rw [div_pow, div_pow]; field_simp
+
+/- Exactness proof for `iexp` on `0 ≤ X < 340`.
+   The 150-digit literal `__e` satisfies `e150 / 10^150 ≤ Real.exp 1 < (e150 + 1) / 10^150`,
+   verified from the 97-term rational Taylor partial sum via `Real.exp_bound`.
+   A 160-digit fixed-point outward-rounded interval multiplication checked by Lean's kernel
+   (`by decide`, no `native_decide`) proves `⌊(e150 / 10^150)^X⌋₀ = ⌊Real.exp X⌋₀` for all
+   integers `0 ≤ X < 340`; `X = 340` is the first input where `__e` drifts by `-1`. -/
+def iexpE150 : Nat :=
+  2718281828459045235360287471352662497757247093699959574966967627724076630353547594571382178525166427427466391932003059921817413596629043572900334295260
+
+private def iexpD150 : Nat := 10 ^ 150
+private def iexpS : Nat := 10 ^ 160
+private def iexpRLoS : Nat := iexpE150 * 10 ^ 10
+private def iexpEHiS : Nat :=
+  27182818284590452353602874713526624977572470936999595749669676277240766303535475945713821785251664274274663919320030599218174135966290435729003342952606059193691
+
+/-- Exact rational partial sum `(P_k, Q_k)` for `∑ j ∈ range (k+1), 1 / j!`. -/
+private def ePartial : Nat → Nat × Nat
+  | 0 => (1, 1)
+  | k + 1 =>
+    let (p, q) := ePartial k
+    (p * (k + 1) + 1, q * (k + 1))
+
+private theorem ePartial_snd (k : Nat) : (ePartial k).2 = k.factorial := by
+  induction k with
+  | zero => rfl
+  | succ k ih => simp [ePartial, Nat.factorial_succ, ih, Nat.mul_comm]
+
+private theorem ePartial_ratio (k : Nat) :
+    ((ePartial k).1 : Real) / ((ePartial k).2 : Real) =
+      ∑ j ∈ Finset.range (k + 1), (1 : Real) / (j.factorial : Real) := by
+  induction k with
+  | zero => simp [ePartial]
+  | succ k ih =>
+    rw [Finset.sum_range_succ, ← ih]
+    simp only [ePartial]
+    have hq : ((ePartial k).2 : Real) ≠ 0 := by
+      rw [ePartial_snd]; exact_mod_cast (Nat.factorial_pos k).ne'
+    have hk : ((k + 1 : Nat) : Real) ≠ 0 := by positivity
+    rw [ePartial_snd, Nat.factorial_succ]
+    push_cast
+    field_simp
+
+private theorem exp_one_enclosure_partial (k : Nat) (hk : 1 ≤ k) :
+    ((ePartial k).1 : Real) / ((ePartial k).2 : Real) ≤ Real.exp 1 ∧
+    Real.exp 1 < (((ePartial k).1 + 1 : Nat) : Real) / ((ePartial k).2 : Real) := by
+  have hsum := ePartial_ratio k
+  have hq : (0 : Real) < ((ePartial k).2 : Real) := by
+    rw [ePartial_snd]; exact_mod_cast Nat.factorial_pos k
+  have hbd := Real.exp_bound (x := (1 : Real)) (n := k + 1) (by norm_num) (by omega)
+  have hterm : |Real.exp 1 - ∑ j ∈ Finset.range (k + 1), (1 : Real) / (j.factorial : Real)| ≤
+      1 ^ (k + 1) * (((k + 1).succ : Real) / (((k + 1).factorial : Real) * (k + 1 : Real))) := by
+    simpa [one_pow] using hbd
+  rw [← hsum] at hterm
+  have hlow : ∑ j ∈ Finset.range (k + 1), (1 : Real) / (j.factorial : Real) ≤ Real.exp 1 := by
+    have := Real.sum_le_exp_of_nonneg (x := (1 : Real)) (by norm_num) (k + 1)
+    simpa [one_pow] using this
+  have hrem : 1 ^ (k + 1) * (((k + 1).succ : Real) / (((k + 1).factorial : Real) * (k + 1 : Real))) <
+      1 / ((ePartial k).2 : Real) := by
+    rw [ePartial_snd, one_pow, one_mul, Nat.factorial_succ]
+    have hfk : (0 : Real) < (k.factorial : Real) := by exact_mod_cast Nat.factorial_pos k
+    have hk1 : (0 : Real) < ((k + 1 : Nat) : Real) := by positivity
+    have hineq : ((k + 1).succ : Real) < ((k + 1 : Nat) : Real) * ((k + 1 : Nat) : Real) := by
+      have : (k + 1).succ < (k + 1) * (k + 1) := by nlinarith
+      exact_mod_cast this
+    rw [div_lt_div_iff₀ (by positivity) hfk]
+    push_cast at hineq ⊢
+    nlinarith
+  have hhi : Real.exp 1 < ((ePartial k).1 : Real) / ((ePartial k).2 : Real) + 1 / ((ePartial k).2 : Real) := by
+    have hsub := (abs_le.mp hterm).2
+    linarith
+  constructor
+  · rwa [hsum]
+  · rw [show (((ePartial k).1 + 1 : Nat) : Real) / ((ePartial k).2 : Real) =
+        ((ePartial k).1 : Real) / ((ePartial k).2 : Real) + 1 / ((ePartial k).2 : Real) by
+        push_cast; ring]
+    exact hhi
+
+set_option maxRecDepth 2000 in
+/-- Verified 150-digit enclosure for `Real.exp 1`. -/
+theorem iexp_e150_enclosure :
+    (iexpE150 : Real) / (iexpD150 : Real) ≤ Real.exp 1 ∧
+    Real.exp 1 < ((iexpE150 + 1 : Nat) : Real) / (iexpD150 : Real) := by
+  have hlo : iexpE150 * (ePartial 97).2 ≤ iexpD150 * (ePartial 97).1 := by
+    rw [show iexpD150 = 10 ^ 150 from rfl]; decide
+  have hhi : iexpD150 * ((ePartial 97).1 + 1) ≤ (iexpE150 + 1) * (ePartial 97).2 := by
+    rw [show iexpD150 = 10 ^ 150 from rfl]; decide
+  have hq : (0 : Real) < ((ePartial 97).2 : Real) := by
+    rw [ePartial_snd]; exact_mod_cast Nat.factorial_pos 97
+  have hd : (0 : Real) < (iexpD150 : Real) := by unfold iexpD150; positivity
+  have hloR : (iexpE150 : Real) * ((ePartial 97).2 : Real) ≤
+      (iexpD150 : Real) * ((ePartial 97).1 : Real) := by exact_mod_cast hlo
+  have hhiR : (iexpD150 : Real) * (((ePartial 97).1 + 1 : Nat) : Real) ≤
+      ((iexpE150 + 1 : Nat) : Real) * ((ePartial 97).2 : Real) := by exact_mod_cast hhi
+  have hencl := exp_one_enclosure_partial 97 (by omega)
+  constructor
+  · calc (iexpE150 : Real) / (iexpD150 : Real)
+        ≤ ((ePartial 97).1 : Real) / ((ePartial 97).2 : Real) := by
+          rw [div_le_div_iff₀ hd hq]; linarith
+      _ ≤ Real.exp 1 := hencl.1
+  · calc Real.exp 1
+        < (((ePartial 97).1 + 1 : Nat) : Real) / ((ePartial 97).2 : Real) := hencl.2
+      _ ≤ ((iexpE150 + 1 : Nat) : Real) / (iexpD150 : Real) := by
+          rw [div_le_div_iff₀ hq hd]; linarith
+
+set_option maxRecDepth 2000 in
+private theorem iexp_exp_lt_eHiS : Real.exp 1 < (iexpEHiS : Real) / (iexpS : Real) := by
+  have hcheck : iexpS * ((ePartial 97).1 + 1) ≤ iexpEHiS * (ePartial 97).2 := by
+    rw [show iexpS = 10 ^ 160 from rfl]; decide
+  have hreal : (iexpS : Real) * (((ePartial 97).1 + 1 : Nat) : Real) ≤
+      (iexpEHiS : Real) * ((ePartial 97).2 : Real) := by exact_mod_cast hcheck
+  have hq : (0 : Real) < ((ePartial 97).2 : Real) := by
+    rw [ePartial_snd]; exact_mod_cast Nat.factorial_pos 97
+  have hs : (0 : Real) < (iexpS : Real) := by unfold iexpS; positivity
+  calc Real.exp 1
+      < (((ePartial 97).1 + 1 : Nat) : Real) / ((ePartial 97).2 : Real) :=
+        (exp_one_enclosure_partial 97 (by omega)).2
+    _ ≤ (iexpEHiS : Real) / (iexpS : Real) := by
+        rw [div_le_div_iff₀ hq hs]; linarith
+
+/-- Fixed-point 160-digit outward-rounded interval check across `k = 0 .. n-1`. -/
+private def iexpCheckStep (lo hi : Nat) : Nat → Bool
+  | 0 => true
+  | n + 1 =>
+    (lo / iexpS == hi / iexpS) &&
+    iexpCheckStep ((lo * iexpRLoS) / iexpS) ((hi * iexpEHiS + iexpS - 1) / iexpS) n
+
+set_option maxRecDepth 2000 in
+private theorem iexpCheck_340 : iexpCheckStep iexpS iexpS 340 = true := by decide
+
+private theorem iexpCheckStep_sound (n lo hi k : Nat)
+    (hcheck : iexpCheckStep lo hi n = true) (hk : k < n)
+    (r e : Real) (hr0 : 0 ≤ r) (he0 : 0 ≤ e)
+    (hlo : (lo : Real) / (iexpS : Real) ≤ r)
+    (hhi : e ≤ (hi : Real) / (iexpS : Real))
+    (hre : r ≤ e) :
+    ⌊r * ((iexpE150 : Real) / (iexpD150 : Real)) ^ k⌋₀ =
+    ⌊e * (Real.exp 1) ^ k⌋₀ := by
+  induction n generalizing lo hi k r e with
+  | zero => omega
+  | succ n ih =>
+    simp only [iexpCheckStep, Bool.and_eq_true, beq_iff_eq] at hcheck
+    obtain ⟨heq, hrest⟩ := hcheck
+    have hSposN : 0 < iexpS := by unfold iexpS; positivity
+    have hSpos : (0 : Real) < (iexpS : Real) := by exact_mod_cast hSposN
+    cases k with
+    | zero =>
+      simp only [pow_zero, mul_one]
+      have hfloor_lo : ((lo / iexpS : Nat) : Int) ≤ Int.floor r := by
+        rw [Int.le_floor]
+        have hdm : ((lo / iexpS : Nat) : Real) ≤ (lo : Real) / (iexpS : Real) := by
+          rw [le_div_iff₀ hSpos]
+          exact_mod_cast Nat.div_mul_le_self lo iexpS
+        rw [Int.cast_natCast]; linarith
+      have hfloor_hi : Int.floor e ≤ ((hi / iexpS : Nat) : Int) := by
+        have hlt : e < ((hi / iexpS + 1 : Nat) : Real) := by
+          have hmul : hi < (hi / iexpS + 1) * iexpS := by
+            have := Nat.lt_mul_div_succ hi hSposN
+            simpa [Nat.mul_comm] using this
+          have hdiv_lt : (hi : Real) / (iexpS : Real) < ((hi / iexpS + 1 : Nat) : Real) := by
+            rw [div_lt_iff₀ hSpos]; exact_mod_cast hmul
+          linarith
+        have hfl_lt : Int.floor e < ((hi / iexpS + 1 : Nat) : Int) := by
+          exact Int.floor_lt.mpr (by push_cast at hlt ⊢; exact hlt)
+        omega
+      have hmono : Int.floor r ≤ Int.floor e := Int.floor_mono hre
+      have hq : ((lo / iexpS : Nat) : Int) = ((hi / iexpS : Nat) : Int) := by exact_mod_cast heq
+      have hfl_eq : Int.floor r = Int.floor e := by omega
+      unfold Fbm.floor
+      simp only [hr0, he0, ite_true, hfl_eq]
+    | succ k' =>
+      have hr1_nn : (0 : Real) ≤ (iexpE150 : Real) / (iexpD150 : Real) := by
+        unfold iexpE150 iexpD150; positivity
+      have he1_nn : (0 : Real) ≤ Real.exp 1 := (Real.exp_pos 1).le
+      have hre1 : (iexpE150 : Real) / (iexpD150 : Real) ≤ Real.exp 1 := iexp_e150_enclosure.1
+      have hlo_step : (((lo * iexpRLoS) / iexpS : Nat) : Real) / (iexpS : Real) ≤
+          r * ((iexpE150 : Real) / (iexpD150 : Real)) := by
+        have h1 : (((lo * iexpRLoS) / iexpS : Nat) : Real) * (iexpS : Real) ≤
+            (lo : Real) * (iexpRLoS : Real) := by
+          exact_mod_cast Nat.div_mul_le_self (lo * iexpRLoS) iexpS
+        have h2 : (iexpRLoS : Real) / (iexpS : Real) = (iexpE150 : Real) / (iexpD150 : Real) := by
+          unfold iexpRLoS iexpS iexpD150; push_cast; field_simp; ring
+        have h3 : (((lo * iexpRLoS) / iexpS : Nat) : Real) / (iexpS : Real) ≤
+            ((lo : Real) / (iexpS : Real)) * ((iexpRLoS : Real) / (iexpS : Real)) := by
+          rw [div_mul_div_comm, div_le_div_iff₀ hSpos (mul_pos hSpos hSpos)]
+          nlinarith
+        calc (((lo * iexpRLoS) / iexpS : Nat) : Real) / (iexpS : Real)
+            ≤ ((lo : Real) / (iexpS : Real)) * ((iexpRLoS : Real) / (iexpS : Real)) := h3
+          _ = ((lo : Real) / (iexpS : Real)) * ((iexpE150 : Real) / (iexpD150 : Real)) := by rw [h2]
+          _ ≤ r * ((iexpE150 : Real) / (iexpD150 : Real)) :=
+              mul_le_mul_of_nonneg_right hlo hr1_nn
+      have hhi_step : e * Real.exp 1 ≤
+          (((hi * iexpEHiS + iexpS - 1) / iexpS : Nat) : Real) / (iexpS : Real) := by
+        have hceil : hi * iexpEHiS ≤ ((hi * iexpEHiS + iexpS - 1) / iexpS) * iexpS := by
+          have hmod := Nat.div_add_mod (hi * iexpEHiS + iexpS - 1) iexpS
+          have hlt := Nat.mod_lt (hi * iexpEHiS + iexpS - 1) hSposN
+          rw [Nat.mul_comm] at hmod
+          omega
+        have h1 : (hi : Real) * (iexpEHiS : Real) ≤
+            (((hi * iexpEHiS + iexpS - 1) / iexpS : Nat) : Real) * (iexpS : Real) := by
+          exact_mod_cast hceil
+        have h3 : ((hi : Real) / (iexpS : Real)) * ((iexpEHiS : Real) / (iexpS : Real)) ≤
+            (((hi * iexpEHiS + iexpS - 1) / iexpS : Nat) : Real) / (iexpS : Real) := by
+          rw [div_mul_div_comm, div_le_div_iff₀ (mul_pos hSpos hSpos) hSpos]
+          nlinarith
+        calc e * Real.exp 1
+            ≤ ((hi : Real) / (iexpS : Real)) * ((iexpEHiS : Real) / (iexpS : Real)) :=
+              mul_le_mul hhi iexp_exp_lt_eHiS.le he1_nn (by positivity)
+          _ ≤ (((hi * iexpEHiS + iexpS - 1) / iexpS : Nat) : Real) / (iexpS : Real) := h3
+      have hstep := ih ((lo * iexpRLoS) / iexpS) ((hi * iexpEHiS + iexpS - 1) / iexpS) k'
+        hrest (by omega)
+        (r * ((iexpE150 : Real) / (iexpD150 : Real)))
+        (e * Real.exp 1)
+        (mul_nonneg hr0 hr1_nn)
+        (mul_nonneg he0 he1_nn)
+        hlo_step hhi_step
+        (mul_le_mul hre hre1 hr1_nn he0)
+      simpa [pow_succ', mul_assoc] using hstep
+
+/-- Exact floor theorem for `iexp` across all integers `0 ≤ X < 340`. -/
+theorem iexp_exact_floor (X : Int) (hX0 : 0 ≤ X) (hX340 : X < 340) :
+    tdiv ((iexpE150 : Int) ^ X.toNat) ((10 : Int) ^ (X * 150).toNat) = ⌊Fbm.exp X⌋₀ := by
+  have h10pos : (0 : Int) < (10 : Int) ^ (X * 150).toNat := by positivity
+  rw [tdiv_eq_trunc_div _ _ h10pos]
+  have hSpos : (0 : Real) < (iexpS : Real) := by unfold iexpS; positivity
+  have hbase := iexpCheckStep_sound 340 iexpS iexpS X.toNat iexpCheck_340 (by omega)
+    1 1 (by norm_num) (by norm_num)
+    (by rw [div_self hSpos.ne'])
+    (by rw [div_self hSpos.ne'])
+    (le_refl 1)
+  have hpow_lhs : ((iexpE150 : Real) ^ X.toNat) / ((10 : Real) ^ (X * 150).toNat) =
+      1 * ((iexpE150 : Real) / (iexpD150 : Real)) ^ X.toNat := by
+    have hmul : (X * 150).toNat = 150 * X.toNat := by omega
+    rw [one_mul, div_pow, hmul, show iexpD150 = 10 ^ 150 from rfl, Nat.cast_pow, Nat.cast_ofNat, ← pow_mul]
+  have hpow_rhs : Fbm.exp X = 1 * (Real.exp 1) ^ X.toNat := by
+    unfold Fbm.exp
+    rw [one_mul, ← Real.exp_nat_mul, mul_one]
+    congr 1
+    have hXnat : ((X.toNat : Nat) : Int) = X := Int.toNat_of_nonneg hX0
+    calc (X : Real) = (((X.toNat : Nat) : Int) : Real) := by rw [hXnat]
+      _ = (X.toNat : Real) := by push_cast; rfl
+  rw [show (((iexpE150 : Int) ^ X.toNat : Int) : Real) = (iexpE150 : Real) ^ X.toNat by push_cast; rfl,
+      show (((10 : Int) ^ (X * 150).toNat : Int) : Real) = (10 : Real) ^ (X * 150).toNat by push_cast; rfl,
+      hpow_lhs, hpow_rhs]
+  exact hbase
 */
 
 __n: 150 ; /* @effect __n: == 150 */ /* fixed digits used by the fast iexp special case */
@@ -393,15 +638,19 @@ __log2: dup 1 > [ 1 >> __log2 ++ ] [ drop 0 ] branch ; /* @effect __log2: N == �
 
 /*
  * fixed-precision fast path for floored exponentials
+ * Exact for 0 <= X < 340 (150-digit __e first drifts by -1 at X = 340).
  */
 /* @proof iexp_proof
-   have h10 : (10 : Int) ^ (X*150).toNat ≠ 0 := (by induction (X*150).toNat with | zero => decide | succ k ih => rw [Int.pow_succ]; exact Int.mul_ne_zero ih (by decide));
-   fbm_verify */
+   have h10 : (10 : Int) ^ (X*150).toNat ≠ 0 := (by positivity);
+   fbm_peel;
+   intro s q inp orc acts defs' hpre;
+   obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre;
+   exact ⟨congrArg (· :: rest) (by simpa [iexpE150] using iexp_exact_floor X hw.1 hw.2), rfl, rfl, rfl⟩ */
 iexp:
   dup __e swap ^
   swap __n *
   n->S /
-; /* @effect iexp: X == 2718281828459045235360287471352662497757247093699959574966967627724076630353547594571382178525166427427466391932003059921817413596629043572900334295260^X/10^(X*150) requires 0 <= X ∧ 10^(X*150) != 0 @by-proof iexp_proof */ /* x iexp == ⌊eˣ⌋ */
+; /* @effect iexp: X == Y requires 0 <= X ∧ X < 340 ensures Y = ⌊exp(X)⌋₀ @by-proof iexp_proof */ /* x iexp == ⌊eˣ⌋ (exact for 0 <= x < 340; __e drifts by -1 at x = 340) */
 
 /*
  * Horner-form Taylor series loop (countdown exp, Phase 1).

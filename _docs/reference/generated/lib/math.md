@@ -142,7 +142,7 @@ Import: `.import <math/exp>`
 
 | Word | Stack effect | Description |
 |------|--------------|-------------|
-| `iexp` | `x -- ⌊eˣ⌋` | Computes a floored integer exponential using a fixed fast path. |
+| `iexp` | `x -- ⌊eˣ⌋` | Computes the exact floored integer exponential using a fixed 150-digit fast path (proven exact for `0 ≤ x < 340`; drifts by `-1` at `x = 340`). |
 | `nexp` | `n x -- nexpCalc(n,x)` | Computes a fixed-point exponential at decimal precision `n`: the truncated scaled Taylor model `nexpCalc`, proven within 1 of `⌊10ⁿ*eˣ⌋₀` (`nexp_off_by_one`); exact floor not claimed. |
 | `ncosh` | `n x -- y` (`\|y - ⌊10ⁿ*cosh(x)⌋₀\| <= 1`) | Computes fixed-point hyperbolic cosine: proven within 1 ulp of `⌊10ⁿ*cosh(x)⌋₀` (`ncosh_off_by_one`); exact floor not claimed. |
 | `nsinh` | `n x -- y` (`\|y - ⌊10ⁿ*sinh(x)⌋₀\| <= 1`) | Computes fixed-point hyperbolic sine: proven within 1 ulp of `⌊10ⁿ*sinh(x)⌋₀` (`nsinh_off_by_one`); exact floor not claimed. |
