@@ -167,10 +167,10 @@ Import: `.import <math/trig>`
 
 This file is currently a placeholder and does not define public words yet.
 
-## `prn.ffp`
+## `print.ffp`
 
-Source: `ff/lib/math/prn.ffp`  
-Import: `.import <math/prn>`
+Source: `ff/lib/math/print.ffp`  
+Import: `.import <math/print>`
 
 | Word | Stack effect | Description |
 |------|--------------|-------------|

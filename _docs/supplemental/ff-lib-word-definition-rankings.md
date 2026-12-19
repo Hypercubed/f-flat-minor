@@ -27,7 +27,7 @@ Ranking is by whitespace-separated token count in each word body (text between `
 | 19 | `__seed_taylor_state` | 17 | `ff/lib/math/atan-core.ffp` |
 | 20 | `_atan__scaled` | 17 | `ff/lib/math/atan.ffp` |
 | 21 | `__parts` | 17 | `ff/lib/math/exp.ffp` |
-| 22 | `__needs-zero` | 17 | `ff/lib/math/prn.ffp` |
+| 22 | `__needs-zero` | 17 | `ff/lib/math/print.ffp` |
 | 23 | `__filter` | 17 | `ff/lib/seq/seq.ffp` |
 | 24 | `__F_4_5` | 16 | `ff/lib/math/ack.ffp` |
 | 25 | `__next` | 16 | `ff/lib/math/primes.ffp` |
@@ -53,7 +53,7 @@ Ranking is by whitespace-separated token count in each word body (text between `
 | 45 | `!` | 12 | `ff/lib/math/num.ffp` |
 | 46 | `__inner_witness` | 12 | `ff/lib/math/primes.ffp` |
 | 47 | `__witness_seed` | 12 | `ff/lib/math/primes.ffp` |
-| 48 | `__putn0` | 12 | `ff/lib/math/prn.ffp` |
+| 48 | `__putn0` | 12 | `ff/lib/math/print.ffp` |
 | 49 | `__INDENT` | 11 | `ff/lib/tap.ffp` |
 | 50 | `assert` | 11 | `ff/lib/testing.ffp` |
 | 51 | `bi` | 11 | `ff/lib/core/core.ff` |
@@ -62,7 +62,7 @@ Ranking is by whitespace-separated token count in each word body (text between `
 | 54 | `nck` | 11 | `ff/lib/math/num.ffp` |
 | 55 | `__witness_trivial?` | 11 | `ff/lib/math/primes.ffp` |
 | 56 | `next-prime` | 11 | `ff/lib/math/primes.ffp` |
-| 57 | `qputn` | 11 | `ff/lib/math/prn.ffp` |
+| 57 | `qputn` | 11 | `ff/lib/math/print.ffp` |
 | 58 | `map!` | 11 | `ff/lib/seq/seq.ffp` |
 | 59 | `foldr!` | 11 | `ff/lib/seq/seq.ffp` |
 | 60 | `foldl!` | 11 | `ff/lib/seq/seq.ffp` |
@@ -95,7 +95,7 @@ Ranking is by whitespace-separated token count in each word body (text between `
 | 87 | `__loop` | 8 | `ff/lib/math/cbrt.ffp` |
 | 88 | `nexp` | 8 | `ff/lib/math/exp.ffp` |
 | 89 | `n->K` | 8 | `ff/lib/math/precision.ffp` |
-| 90 | `nputn` | 8 | `ff/lib/math/prn.ffp` |
+| 90 | `nputn` | 8 | `ff/lib/math/print.ffp` |
 | 91 | `__prints` | 8 | `ff/lib/string/str.ffp` |
 | 92 | `dipd` | 7 | `ff/lib/core/core.ff` |
 | 93 | `bxor` | 7 | `ff/lib/core/core.ff` |
@@ -228,9 +228,9 @@ Ranking is by whitespace-separated token count in each word body (text between `
 | 220 | `even?` | 2 | `ff/lib/math/pred.ffp` |
 | 221 | `odd?` | 2 | `ff/lib/math/pred.ffp` |
 | 222 | `__factor_by_2` | 2 | `ff/lib/math/primes.ffp` |
-| 223 | `__dot` | 2 | `ff/lib/math/prn.ffp` |
-| 224 | `__zero` | 2 | `ff/lib/math/prn.ffp` |
-| 225 | `__slash` | 2 | `ff/lib/math/prn.ffp` |
+| 223 | `__dot` | 2 | `ff/lib/math/print.ffp` |
+| 224 | `__zero` | 2 | `ff/lib/math/print.ffp` |
+| 225 | `__slash` | 2 | `ff/lib/math/print.ffp` |
 | 226 | `unit` | 2 | `ff/lib/seq/seq.ffp` |
 | 227 | `pair` | 2 | `ff/lib/seq/seq.ffp` |
 | 228 | `head!` | 2 | `ff/lib/seq/seq.ffp` |
