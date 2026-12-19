@@ -857,12 +857,92 @@ _PROOF_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_'.]*")
 # whose body wraps the verbatim proof text in fbm_unscoped:
 #   macro "NAME" : tactic => `(tactic| fbm_unscoped ( ...body... ))
 # Recognized at line start (allowing leading whitespace) so ordinary
-# macro definitions and mentions in comments/strings pass through as
-# ordinary @lean content.
+# macro definitions pass through as ordinary @lean content. Discovery
+# scans a masked copy of the block (comments and strings blanked, see
+# _mask_lean_noncode) so a commented-out or quoted example definition
+# is not registered -- it must not trigger unused/duplicate errors or
+# poison a live macro of the same name.
 _PROOF_MACRO_RE = re.compile(
     r"^[ \t]*macro\s+\"([A-Za-z_][A-Za-z0-9_'.]*)\"\s*:\s*tactic\s*=>\s*"
     r"`\(tactic\|\s*fbm_unscoped\s*\(",
     re.M)
+
+_RAW_STRING_RE = re.compile(r'r(#+)"')
+_CHAR_LITERAL_RE = re.compile(r"'(?:\\.|[^'\\])'")
+
+
+def _mask_lean_noncode(text):
+    """Blank out Lean comments and raw strings in `text`, preserving
+    length and newlines so offsets and line numbers are unchanged.
+    Handles `--` line comments, nested `/- -/` block comments (doc
+    comments included), and raw strings `r#"..."#`. Ordinary strings
+    and char literals are tracked (so comment markers inside them
+    don't start a comment) but left intact: a definition inside an
+    ordinary string would need escaped quotes, which the discovery
+    regex does not match, while blanking strings would erase the
+    quoted name of a live macro definition. Only used to keep
+    proof-macro discovery from registering commented/quoted example
+    definitions; the pasted @lean text itself is untouched."""
+    out = list(text)
+    i, n = 0, len(text)
+
+    def blank(start, end):
+        for j in range(start, min(end, n)):
+            if out[j] != "\n":
+                out[j] = " "
+
+    while i < n:
+        if text.startswith("--", i):
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+            blank(i, end)
+            i = end
+        elif text.startswith("/-", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if text.startswith("/-", j):
+                    depth += 1
+                    j += 2
+                elif text.startswith("-/", j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            blank(i, j)
+            i = j
+        elif text[i] == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                elif text[j] == '"':
+                    j += 1
+                    break
+                else:
+                    j += 1
+            i = j
+        elif (m := _RAW_STRING_RE.match(text, i)) and (
+                i == 0 or not (text[i - 1].isalnum() or text[i - 1] in "_'")):
+            closer = '"' + m.group(1)
+            end = text.find(closer, m.end())
+            end = n if end < 0 else end + len(closer)
+            blank(i, end)
+            i = end
+        elif text[i] == "'" and (
+                i == 0 or not (text[i - 1].isalnum() or text[i - 1] in "_'")) \
+                and (m := _CHAR_LITERAL_RE.match(text, i)):
+            i = m.end()
+        else:
+            i += 1
+    return "".join(out)
+
+
+def _proof_macro_defs(lean_body):
+    """Yield `(name, offset)` for each live proof-macro definition in
+    an @lean block body, ignoring matches inside comments/strings."""
+    masked = _mask_lean_noncode(lean_body)
+    for mm in _PROOF_MACRO_RE.finditer(masked):
+        yield mm.group(1), mm.start()
 
 
 def extract_effects(text):
@@ -897,9 +977,9 @@ def extract_effects(text):
                 _check_lean_safe(lean_body, f"@lean block (line {line})")
             except ValueError as ex:
                 lean_blocks.append((line, f"-- ERROR: {ex}", m.start()))
-                for mm in _PROOF_MACRO_RE.finditer(lean_body):
+                for macro_name, _off in _proof_macro_defs(lean_body):
                     rejected_lean_macros.append(
-                        (line, mm.group(1), m.start()))
+                        (line, macro_name, m.start()))
                 continue
             lean_blocks.append((line, lean_body, m.start()))
         elif body.startswith("@proof"):
@@ -2765,9 +2845,8 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         if lean_body.startswith("-- ERROR:"):
             continue
         owner = _segment_at(segments, lean_off)
-        for mm in _PROOF_MACRO_RE.finditer(lean_body):
-            macro_name = mm.group(1)
-            macro_line = lean_line + lean_body.count("\n", 0, mm.start()) + 1
+        for macro_name, macro_off in _proof_macro_defs(lean_body):
+            macro_line = lean_line + lean_body.count("\n", 0, macro_off) + 1
             key = (owner, macro_name)
             if key in proof_macro_lines:
                 first_line = proof_macro_lines[key]

@@ -1,0 +1,18 @@
+/* Proof-macro rejected-block pin (emitter level): the second
+   @lean block is rejected for a forbidden token. Its commented-out
+   copy of `inc2_proof` must not be discovered as a rejected-block
+   macro and poison the live definition: the effect theorem must
+   still be emitted, with the @lean rejection as the only problem.
+   Run through emitter.py directly by pins.py, since check.py
+   aborts on generator problems before producing TAP. */
+
+/* @lean
+macro "inc2_proof" : tactic => `(tactic| fbm_unscoped ( fbm_verify ))
+*/
+/* @lean
+theorem pin_rejected : True := by sorry
+/-
+macro "inc2_proof" : tactic => `(tactic| fbm_unscoped ( fbm_verify ))
+-/
+*/
+inc: 1 + ; /* @effect inc: X == Y ensures Y = X + 1 @by-proof inc2_proof */

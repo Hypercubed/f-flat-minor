@@ -9,6 +9,10 @@
    `helperProg` is a proof macro whose name ends in `Prog`; the
    emitter's `...Prog` rewrite for literal @by-proof text must not
    rewrite the bare macro reference, so `inc3` must prove.
+   Commented-out and raw-string example definitions below must not
+   be registered as proof macros: no duplicate/unused diagnostics.
+   (The rejected-@lean-block variant is pinned separately in
+   proof-macro-rejected-comment.ff, at emitter level.)
    Note the expected exit code is 1 — the file intentionally
    contains a failing proof. */
 
@@ -26,6 +30,12 @@ macro "badname_proof" : tactic => `(tactic| fbm_unscoped (
   have h := no_such_name_xyz
   fbm_verify
   ))
+/-
+macro "inc2_proof" : tactic => `(tactic| fbm_unscoped ( fbm_verify ))
+-/
+def pin_example : String := r#"
+macro "fake_proof" : tactic => `(tactic| fbm_unscoped ( fbm_verify ))
+"#
 */
 inc: 1 + ; /* @effect inc: X == Y ensures Y = X + 1 */
 inc2: inc inc ; /* @effect inc2: X == Y ensures Y = X + 2 @by-proof inc2_proof */

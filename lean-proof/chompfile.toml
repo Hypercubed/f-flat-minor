@@ -141,6 +141,7 @@ deps = [
   './pins/caught-false.ff',
   './pins/proof-macro.ff',
   './pins/proof-macro-diagnostics.ff',
+  './pins/proof-macro-rejected-comment.ff',
 ]
 invalidation = 'always'
 validation = 'ok-only'
