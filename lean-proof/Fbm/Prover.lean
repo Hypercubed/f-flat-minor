@@ -3293,6 +3293,23 @@ elab_rules : tactic
   | `(tactic| fbm_verify [$deps:term,*]) => FbmVerify.run deps.getElems
   | `(tactic| fbm_peel) => FbmPeel.run
 
+/-- Deliberate hygiene bypass for proof macros: strip macro scopes
+    from every identifier in the tactic sequence and evaluate it in
+    the use-site context, so a proof body written against effect
+    binders (`N`, `X`, `rest`, `qq`, `defs`), literal names, and
+    callee effect theorems resolves exactly as emitter-pasted text
+    did. This is the single documented place where paste semantics
+    are restored inside Lean; proof macros wrap their verbatim body
+    in `fbm_unscoped ( … )` and nothing else should need it.
+    Resolution is at the use site: a definition-site `open` does not
+    carry, so bodies qualify names (`Fbm.log2`). -/
+elab "fbm_unscoped" "(" tac:tacticSeq ")" : tactic => do
+  let stripped := tac.raw.rewriteBottomUp fun s =>
+    match s with
+    | .ident info rawVal val _ => .ident info rawVal val.eraseMacroScopes []
+    | _ => s
+  evalTactic (⟨stripped⟩ : TSyntax `Lean.Parser.Tactic.tacticSeq)
+
 end
 
 namespace Fbm

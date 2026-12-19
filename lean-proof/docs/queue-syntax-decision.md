@@ -3,6 +3,10 @@
 Draft prepared 2026-11-19 (evening) for the user's decision. Nothing here
 is decided and nothing in the generator changes until he says so.
 
+Historical note (2026-12-18): `@proof` blocks mentioned below were
+replaced by proof macros in `@lean` blocks; read "`@proof` is today's
+workaround" as "a proof macro is today's workaround".
+
 ## Update — user's calls, 2026-11-19 evening
 
 - **Outer parens dropped.** His call: if every effect needs them, none

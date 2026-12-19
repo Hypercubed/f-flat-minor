@@ -197,7 +197,7 @@ Words touching non-frame-polymorphic primitives (`clr`,
 `depth`, `.`, `getc`, `rand`, `clock`, `exit`) keep the old
 direct `run … = Outcome.ok …` theorems. Recursive words stay
 out of scope: they need human induction (`@rec-effect` /
-`@proof` territory, see `PLAN.md` §3.5).
+proof-macro territory, see `PLAN.md` §3.5).
 - `Fbm/Main.lean` — standalone executable entrypoint importing only
   `Fbm.Interp` (sample program printing its `Outcome`); build with
   `lake build fbm-interp`, run with `lake exe fbm-interp`.
@@ -239,7 +239,7 @@ Quotations, `.unsafe`, and `+Fail` / `+IO` are still Phase 8
   definition containing a fold can be proven by applying
   the fold's proven effect as a lemma instead of inlining
   it (generator support for lemma application still to be
-  built; `@proof` is today's workaround).
+  built; a proof macro is today's workaround).
 - **Probably no queue effects at all** (leaning, not
   decided): most words are balanced by design; unbalanced
   queue ops get marked `.unsafe`. Still open: what
