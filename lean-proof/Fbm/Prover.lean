@@ -2520,7 +2520,22 @@ def FbmVerify.tryCallSplit : TacticM Bool := do
     return false
   catch _ => return false
 
-/-- Local (current-file) equality theorems (the `@lean` helper
+/-- Constants from the current file plus imported `ff.lib.*` sidecar modules.
+    Sidecar declarations behave like pasted `@lean` declarations for generic
+    local-helper discovery. -/
+def FbmVerify.localHelperConstants : MetaM (Array (Name × ConstantInfo)) := do
+  let env ← getEnv
+  let mut out : Array (Name × ConstantInfo) :=
+    env.constants.foldStage2 (fun acc n ci => acc.push (n, ci)) #[]
+  for idx in [0:env.header.moduleNames.size] do
+    let mod := env.header.moduleNames[idx]!
+    if (`ff.lib).isPrefixOf mod then
+      if let some data := env.header.moduleData[idx]? then
+        for ci in data.constants do
+          out := out.push (ci.name, ci)
+  return out
+
+/-- Local (current-file or sidecar) equality theorems (the `@lean` helper
     equations like `fact_zero`/`factNat_succ`/`fact_step`): `Prog`
     defs and `Spec` theorems are excluded by the `Eq` check (their
     types are `List Tok` / `Spec`, not `Eq`). Used by `tryArithUnfold`
@@ -2528,12 +2543,9 @@ def FbmVerify.tryCallSplit : TacticM Bool := do
     (tried in later loop iterations) close nil-close leaves. -/
 def FbmVerify.localEqThms : MetaM (Array Name) := do
   try
-    let env ← getEnv
     let mut out : Array Name := #[]
-    let all : Array (Name × ConstantInfo) :=
-      env.constants.foldStage2 (fun acc n ci => acc.push (n, ci)) #[]
+    let all ← FbmVerify.localHelperConstants
     for (n, ci) in all do
-      if (env.getModuleIdxFor? n).isSome then continue
       let ty := ci.type
       let isEq ← forallTelescope ty fun _ body =>
         pure (body.getAppFn.isConstOf `Eq)
@@ -2582,21 +2594,18 @@ def FbmVerify.tryArithUnfold : TacticM Bool := do
     return false
   catch _ => return false
 
-/-- Local (current-file) `Ne` theorems (the `@lean` positivity
+/-- Local (current-file or sidecar) `Ne` theorems (the `@lean` positivity
     facts, e.g. `fact_ne_zero`): `Eq`-shaped helper equations are
     picked up by `tryArithUnfold` via `rw`; guard goals (`/`, `%`
     divisor `e ≠ 0`) need `Ne`-shaped facts, which `omega` can never
     derive when they need induction. Collected the same way
-    (current-file constants only, `Prog` defs and `Spec` theorems
-    excluded by the `Ne` check). -/
+    (current-file plus imported `ff.lib.*` sidecar constants, `Prog`
+    defs and `Spec` theorems excluded by the `Ne` check). -/
 def FbmVerify.localNeThms : MetaM (Array Name) := do
   try
-    let env ← getEnv
     let mut out : Array Name := #[]
-    let all : Array (Name × ConstantInfo) :=
-      env.constants.foldStage2 (fun acc n ci => acc.push (n, ci)) #[]
+    let all ← FbmVerify.localHelperConstants
     for (n, ci) in all do
-      if (env.getModuleIdxFor? n).isSome then continue
       let ty := ci.type
       let isNe ← forallTelescope ty fun _ body =>
         pure (body.getAppFn.isConstOf `Ne)
@@ -2637,8 +2646,9 @@ def FbmVerify.tryNeGuard : TacticM Bool := do
     return false
   catch _ => return false
 
-/-- Local (current-file) `Spec`-family theorems (callee `*_effect` lemmas).
-    Collected like `localEqThms`/`localNeThms` (current-file only, `Prog`
+/-- Local (current-file or sidecar) `Spec`-family theorems (callee
+    `*_effect` lemmas). Collected like `localEqThms`/`localNeThms`
+    (current-file plus imported `ff.lib.*` sidecar constants, `Prog`
     defs excluded by the `Spec`-family check). Used by `tryAutoCallee`
     to `apply` callee lemmas without a dep list (lean-effect-macro:
     `fbm_effect` takes no deps; the tactic resolves callees itself via
@@ -2646,12 +2656,9 @@ def FbmVerify.tryNeGuard : TacticM Bool := do
     handled with `branchOk` guard by the caller. -/
 def FbmVerify.localSpecThms : MetaM (Array Name) := do
   try
-    let env ← getEnv
     let mut out : Array Name := #[]
-    let all : Array (Name × ConstantInfo) :=
-      env.constants.foldStage2 (fun acc n ci => acc.push (n, ci)) #[]
+    let all ← FbmVerify.localHelperConstants
     for (n, ci) in all do
-      if (env.getModuleIdxFor? n).isSome then continue
       let ty := ci.type
       let isSpec ← forallTelescope ty fun _ body =>
         pure (body.getAppFn.isConstOf `Spec || body.getAppFn.isConstOf `SpecExact ||
