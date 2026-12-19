@@ -15,6 +15,8 @@ import type { PreprocessHost } from "./platform.ts";
  */
 export const FILE_MARK_BEGIN = "@ff-file-begin";
 export const FILE_MARK_END = "@ff-file-end";
+export const LOAD_MARK_BEGIN = "@ff-load-begin";
+export const LOAD_MARK_END = "@ff-load-end";
 
 function fileMark(kind: string, path: string): string {
   return `/* ${kind} ${path} */`;
@@ -130,10 +132,12 @@ export class Preprocessor {
             case ".load": {
               const filepath = this.findFile(rest.join(" "), filename);
               const code = this.host.readTextFile(filepath);
-              return this.preprocessLines(
+              const inlined = this.preprocessLines(
                 Preprocessor.tokenize(code),
                 filepath,
               );
+              return `${fileMark(LOAD_MARK_BEGIN, filepath)}\n${inlined}\n` +
+                fileMark(LOAD_MARK_END, filepath);
             }
             case ".import": {
               const filepath = this.findFile(rest.join(" "), filename);

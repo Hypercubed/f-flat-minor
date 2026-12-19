@@ -76,9 +76,10 @@ FBM_ASSUME_RE = re.compile(r"@(?:by-axiom|assume)\s+\"((?:[^\"\\\\]|\\\\.)*)\"")
 SUMMARY_RE = re.compile(
     r"(\d+) theorem\(s\), (\d+) assumed, (\d+) problem\(s\)")
 # Generated files import sidecars (ff.lib.* modules) only when the target
-# or an imported file has a sidecar. Their compiled oleans come from the
-# Ff lake library target, so build it before running Lean on such a file.
-SIDECAR_IMPORT_RE = re.compile(r"^import ff\.", re.M)
+# or an imported/loaded file has a sidecar. Build only those modules (and
+# their Lean dependencies via Lake) so unrelated fixtures in ff/lib cannot
+# block checking this file.
+SIDECAR_IMPORT_RE = re.compile(r"^import (ff\.\S+)", re.M)
 
 
 def resolve_lean(explicit):
@@ -345,10 +346,11 @@ def main():
     problem_lines = [l for l in gen_stderr.splitlines()
                      if l.strip().startswith("- ")]
 
-    if SIDECAR_IMPORT_RE.search(lean_text):
+    sidecar_modules = list(dict.fromkeys(SIDECAR_IMPORT_RE.findall(lean_text)))
+    if sidecar_modules:
         build = subprocess.run(
-            [lake_bin, "build", "Ff"], capture_output=True, text=True,
-            cwd=str(HERE))
+            [lake_bin, "build", *sidecar_modules], capture_output=True,
+            text=True, cwd=str(HERE))
         if build.returncode != 0:
             print("check: sidecar build failed:", file=sys.stderr)
             sys.stderr.write(build.stdout or "")

@@ -24,6 +24,10 @@ deps = [
 ]
 run = '''
   mkdir -p ./build
+  python3 -c 'import fcntl, shutil; from pathlib import Path
+with open("./build/pin_sidecar.lock", "a+") as f:
+    fcntl.flock(f, fcntl.LOCK_EX)
+    shutil.rmtree(Path("../ff/lib/pin_sidecar_tmp"), ignore_errors=True)'
   lake build
   touch $TARGET
 '''

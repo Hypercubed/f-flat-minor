@@ -46,8 +46,10 @@ by the scope guard; a proof macro defined in both @lean and the
 sidecar is reported with both locations; an unused sidecar proof
 macro is reported with the sidecar path and line.
 """
+import fcntl
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -58,6 +60,7 @@ CHECK = [sys.executable, str(ROOT / "check.py"),
          "--generator", "emitter.py"]
 PROVE = str(ROOT.parent / "shell" / "ff-prove.sh")
 SIDECAR_DIR = ROOT.parent / "ff" / "lib" / "pin_sidecar_tmp"
+SIDECAR_LOCK = ROOT / "build" / "pin_sidecar.lock"
 SIDECAR_HEADER = """import Fbm.Prover
 import Fbm.Arith
 import Fbm.EffectMacro
@@ -205,7 +208,18 @@ def main():
                         f"copy poisoned the live macro\n{out}")
 
     # Sidecar pins. Each case uses a temporary pair under ff/lib so
-    # the Ff target compiles it, and removes the directory afterwards.
+    # Lake compiles it on demand, protected by a lock so concurrent
+    # `:build` waits and crashed runs are cleaned before the next build.
+    SIDECAR_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    lock_fh = open(SIDECAR_LOCK, "a+")
+    fcntl.flock(lock_fh, fcntl.LOCK_EX)
+
+    def _on_signal(signum, _frame):
+        clean_sidecar_dir()
+        sys.exit(128 + signum)
+
+    prev_sigterm = signal.signal(signal.SIGTERM, _on_signal)
+    prev_sigint = signal.signal(signal.SIGINT, _on_signal)
     try:
         # Imported file's sidecar model resolves in the target file.
         write_sidecar_case({
@@ -391,8 +405,66 @@ def main():
         if "fbm_effect pininc_effect pinincProg" not in out:
             failures.append("sidecar-unused-macro: ordinary theorem "
                             f"was not emitted\n{out}")
+
+        # .load discovers the loaded file's sidecar without changing
+        # effect ownership: wrapper proves the loaded effect, and direct
+        # checking of the loaded file still works.
+        write_sidecar_case({
+            "loaded_mod.ffp": SIDECAR_BASE_FF,
+            "loaded_mod.lean": SIDECAR_BASE_LEAN,
+            "load_wrapper.ffp": ".load ./loaded_mod.ffp\n",
+        })
+        proc = subprocess.run(
+            [PROVE, "--quiet", "--pp", "node",
+             str(SIDECAR_DIR / "load_wrapper.ffp")],
+            capture_output=True, text=True, cwd=str(ROOT.parent))
+        out = sidecar_out(proc)
+        if proc.returncode != 0:
+            failures.append("sidecar-load: wrapper check failed "
+                            f"(rc {proc.returncode})\n{out}")
+        if not has_ok(out, "pinbase", 1):
+            failures.append("sidecar-load: wrapper did not prove "
+                            f"loaded word\n{out}")
+        if "# proven 1, assumed 0" not in out:
+            failures.append("sidecar-load: expected loaded effect proved "
+                            f"(not assumed)\n{out}")
+        proc = subprocess.run(
+            [PROVE, "--quiet", "--pp", "node",
+             str(SIDECAR_DIR / "loaded_mod.ffp")],
+            capture_output=True, text=True, cwd=str(ROOT.parent))
+        out = sidecar_out(proc)
+        if proc.returncode != 0 or "# proven 1, assumed 0" not in out:
+            failures.append("sidecar-load: direct check of loaded file "
+                            f"failed\n{out}")
+
+        # Forbidden token in a Lean-only transitive ff.lib.* dependency
+        # is rejected and blocks importing the parent sidecar.
+        write_sidecar_case({
+            "trans_dep.lean": SIDECAR_HEADER
+                              + "\ntheorem sneaky : True := by sorry\n",
+            "trans_root.ff": SIDECAR_BASE_FF,
+            "trans_root.lean": SIDECAR_HEADER
+                               + "import ff.lib.pin_sidecar_tmp.trans_dep\n"
+                               + SIDECAR_BASE_LEAN.removeprefix(SIDECAR_HEADER),
+        })
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "emitter.py"),
+             str(SIDECAR_DIR / "trans_root.ff"), "-"],
+            capture_output=True, text=True, cwd=ROOT)
+        out = sidecar_out(proc)
+        if ("sidecar file ff/lib/pin_sidecar_tmp/trans_dep.lean "
+                "contains forbidden token 'sorry'") not in out:
+            failures.append("sidecar-transitive-unsafe: forbidden token in "
+                            f"Lean-only dep not reported\n{out}")
+        if "import ff.lib.pin_sidecar_tmp.trans_root" in proc.stdout:
+            failures.append("sidecar-transitive-unsafe: parent sidecar was "
+                            f"imported despite unsafe dep\n{out}")
     finally:
         clean_sidecar_dir()
+        signal.signal(signal.SIGTERM, prev_sigterm)
+        signal.signal(signal.SIGINT, prev_sigint)
+        fcntl.flock(lock_fh, fcntl.LOCK_UN)
+        lock_fh.close()
 
     if failures:
         print("PINS FAILED:")
@@ -405,7 +477,7 @@ def main():
           "identifier); proof-macro-diagnostics duplicate+unused "
           "reported; rejected-comment copy does not poison; "
           "sidecar import/rename/edit/unsafe/broken/outside/"
-          "dup-macro/unused-macro pins ok")
+          "dup-macro/unused-macro/load/transitive-unsafe pins ok")
     return 0
 
 

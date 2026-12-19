@@ -3,14 +3,14 @@
 ## ADDED Requirements
 
 ### Requirement: Sidecar Lean files paired by convention
-The system SHALL support a sidecar Lean file for an `.ff` / `.ffp` file, discovered by naming convention as the `.lean` file with the same basename in the same directory (`foo.ffp` → `foo.lean`), with no directive in the ff file. When a sidecar exists, the generator SHALL emit an import of the sidecar module in the generated Lean header after the fixed `Fbm.*` imports, and the sidecar's top-level declarations (model definitions, helper lemmas, proof macros) SHALL resolve in effect statements and generated references under the same names they would have in an `@lean` block. The sidecar SHALL write its own imports and be checked as authored. Files without a sidecar SHALL generate byte-identical Lean to before this change, and `@lean` blocks SHALL remain supported unchanged, including coexisting with a sidecar in the same file.
+The system SHALL support a sidecar Lean file for an `.ff` / `.ffp` file, discovered by naming convention as the `.lean` file with the same basename in the same directory (`foo.ffp` → `foo.lean`), with no directive in the ff file. When a sidecar exists, the generator SHALL emit an import of the sidecar module in the generated Lean header after the fixed `Fbm.*` imports, and the sidecar's top-level declarations (model definitions, helper lemmas, proof macros) SHALL resolve in effect statements and generated references under the same names they would have in an `@lean` block. The sidecar SHALL write its own imports and be checked as authored. Files where neither the target nor any flattened imported (or loaded) file has a sidecar SHALL generate byte-identical Lean to before this change, and `@lean` blocks SHALL remain supported unchanged, including coexisting with a sidecar in the same file.
 
 #### Scenario: Pilot file with sidecar
 - **WHEN** `cbrt.ffp`'s models, helpers, and proof macros live in `ff/lib/math/cbrt.lean` and `cbrt.ffp` contains no `@lean` block
 - **THEN** the generated Lean imports the sidecar module, all four words prove with parsed-equal TAP and no `# ASSUMED` change, and no effect statement changes
 
 #### Scenario: No sidecar, no change
-- **WHEN** an ff file has no same-basename `.lean` file beside it
+- **WHEN** neither an ff file nor any of its flattened imported (or loaded) files has a same-basename `.lean` file beside it
 - **THEN** its generated Lean is byte-identical to generation before this change
 
 #### Scenario: Renaming one file of the pair

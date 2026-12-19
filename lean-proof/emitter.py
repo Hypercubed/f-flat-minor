@@ -1007,6 +1007,32 @@ def extract_effects(text):
 # ---------------------------------------------------------------------------
 
 FILE_MARK_RE = re.compile(r"^/\*\s*@ff-file-(begin|end) (.*?)\s*\*/$", re.M)
+LOAD_MARK_RE = re.compile(r"^/\*\s*@ff-load-(begin|end) (.*?)\s*\*/$", re.M)
+
+
+def _load_regions(text):
+    """Return `[(path, start, end)]` for `.load` regions emitted by the
+    preprocessor as `/* @ff-load-begin <path> */` ... `/* @ff-load-end <path> */`.
+    Unlike `@ff-file-*`, these do not change effect ownership."""
+    regions = []
+    stack = []
+    for m in LOAD_MARK_RE.finditer(text):
+        kind, path = m.group(1), m.group(2).strip()
+        if kind == "begin":
+            stack.append((path, m.end()))
+        else:
+            if not stack:
+                raise ValueError(
+                    f"load boundary end without a begin: {path}")
+            opened, start = stack.pop()
+            if opened != path:
+                raise ValueError(
+                    f"load boundary mismatch: begin {opened}, end {path}")
+            regions.append((opened, start, m.start()))
+    if stack:
+        opened, _start = stack[-1]
+        raise ValueError(f"unterminated load boundary: {opened}")
+    return regions
 
 
 def _file_segments(text):
@@ -1111,6 +1137,79 @@ def _sidecar_module(path):
                     for part in rel.with_suffix("").parts)
 
 
+def _split_lean_module(module):
+    """Split a Lean module name into unescaped path components."""
+    parts = []
+    i = 0
+    n = len(module)
+    while i < n:
+        if module[i] == "«":
+            end = module.find("»", i + 1)
+            if end < 0:
+                return None
+            parts.append(module[i + 1:end])
+            i = end + 1
+        else:
+            end = module.find(".", i)
+            if end < 0:
+                end = n
+            part = module[i:end]
+            if not part:
+                return None
+            parts.append(part)
+            i = end
+        if i < n:
+            if module[i] != ".":
+                return None
+            i += 1
+            if i == n:
+                return None
+    return tuple(parts) if parts else None
+
+
+def _module_to_sidecar_path(module):
+    """Resolve an `ff.lib.*` Lean module name to its `.lean` file, if present."""
+    parts = _split_lean_module(module)
+    if not parts or parts[:2] != ("ff", "lib") or len(parts) < 3:
+        return None
+    candidate = REPO_ROOT.joinpath(*parts).with_suffix(".lean")
+    return candidate if candidate.is_file() else None
+
+
+def _screen_sidecar_tree(path, text, problems, memo, visiting):
+    """Screen a sidecar and all transitively imported `ff.lib.*` Lean files
+    for forbidden tokens. Returns True iff the whole reachable closure is safe."""
+    rp = path.resolve()
+    if rp in memo:
+        return memo[rp]
+    if rp in visiting:
+        return True
+    visiting.add(rp)
+    ok = True
+    display = _short_path(path, REPO_ROOT)
+    if text is None:
+        try:
+            text = path.read_text()
+        except OSError as ex:
+            problems.append(f"sidecar {display}: cannot read: {ex}")
+            visiting.discard(rp)
+            memo[rp] = False
+            return False
+    try:
+        _check_lean_safe(text, f"sidecar file {display}")
+    except ValueError as ex:
+        problems.append(str(ex))
+        ok = False
+    for module in _lean_import_modules(text):
+        dep = _module_to_sidecar_path(module)
+        if dep is not None:
+            if not _screen_sidecar_tree(dep, None, problems, memo, visiting):
+                ok = False
+    visiting.discard(rp)
+    memo[rp] = ok
+    return ok
+
+
 def _lean_import_modules(text):
     return _LEAN_IMPORT_RE.findall(_mask_lean_noncode(text))
 
@@ -1151,24 +1250,25 @@ def _order_sidecars(entries):
     return ordered
 
 
-def _discover_sidecars(segments, target_file, problems):
+def _discover_sidecars(segments, load_regions, target_file, problems):
+    file_order = []
     if segments:
-        file_order = []
         seen = set()
         for path, _start, _end in segments:
             rp = Path(path).resolve()
             if rp not in seen:
                 seen.add(rp)
-                file_order.append((path, rp))
+                file_order.append((path, rp, False))
     elif target_file is not None:
-        file_order = [(None, Path(target_file).resolve())]
-    else:
-        file_order = []
+        file_order.append((None, Path(target_file).resolve(), False))
+    for load_path, load_start, _load_end in load_regions:
+        owner = _segment_at(segments, load_start)
+        file_order.append((owner, Path(load_path).resolve(), True))
     target_res = (Path(target_file).resolve()
                   if target_file is not None else None)
     entries = []
     sidecar_seen = set()
-    for owner, file_path in file_order:
+    for owner, file_path, is_loaded in file_order:
         sc = _sidecar_for(file_path)
         if sc is None:
             continue
@@ -1193,7 +1293,9 @@ def _discover_sidecars(segments, target_file, problems):
             "module": module,
             "text": sc_text,
             "display": _short_path(sc, REPO_ROOT),
-            "is_target": target_res is not None and file_path == target_res,
+            "is_target": (not is_loaded
+                          and target_res is not None
+                          and file_path == target_res),
         })
     return _order_sidecars(entries)
 
@@ -2960,6 +3062,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     defs = parse_definitions(text2)
     gen = Gen(defs)
     segments = _file_segments(text)
+    load_regions = _load_regions(text)
     def_files = _def_files(text, segments)
     prove_path = Path(prove_file).resolve() if prove_file else None
     if prove_path is not None:
@@ -2970,16 +3073,14 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         target_file = None
 
     problems = []
-    sidecar_entries = _discover_sidecars(segments, target_file, problems)
+    sidecar_entries = _discover_sidecars(
+        segments, load_regions, target_file, problems)
     sidecar_modules = []
+    screen_memo = {}
     for entry in sidecar_entries:
-        entry["safe"] = True
-        try:
-            _check_lean_safe(entry["text"],
-                             f"sidecar file {entry['display']}")
-        except ValueError as ex:
-            problems.append(str(ex))
-            entry["safe"] = False
+        entry["safe"] = _screen_sidecar_tree(
+            entry["path"], entry["text"], problems, screen_memo, set())
+        if not entry["safe"]:
             continue
         sidecar_modules.append(entry["module"])
     if sidecar_modules:

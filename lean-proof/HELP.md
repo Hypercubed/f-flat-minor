@@ -673,9 +673,10 @@ a sidecar `.lean` file with the same basename beside it:
 `ff/lib/math/cbrt.ffp` pairs with `ff/lib/math/cbrt.lean`. No
 directive declares the pair. When a sidecar exists, the generated
 header imports its module after the fixed `Fbm.*` imports; the
-sidecars of flattened imported files are imported too, in
-dependency order and deduplicated. Files without a sidecar
-generate the same Lean as before. The sidecar writes its own
+sidecars of flattened imported (or `.load`ed) files are imported too, in
+dependency order and deduplicated. Files where neither the target
+nor any flattened imported or loaded file has a sidecar generate
+the same Lean as before. The sidecar writes its own
 imports (typically `Fbm.Prover`, `Fbm.Arith`, `Fbm.EffectMacro`,
 plus needed Mathlib modules) and is checked as authored Lean.
 
@@ -703,16 +704,18 @@ imported sidecars (or a sidecar and an imported `@lean` block)
 defining the same top-level helper name collide in the generated
 file, as pasted `@lean` blocks did; share a module or use unique
 names. Namespaces are a future change.
-- **Safety and diagnostics:** sidecar text gets the forbidden-token
+- **Safety and diagnostics:** sidecar text — including transitively
+imported `ff.lib.*` Lean-only dependencies — gets the forbidden-token
 check before import (`sorry` / `admit` / `axiom` rejected naming
-the sidecar file). Proof-macro discovery reads sidecar text with
+the offending sidecar file, blocking import of the parent sidecar).
+Proof-macro discovery reads sidecar text with
 the same recognition rule as `@lean`; a macro defined in both
 `@lean` and the sidecar of one file is an error naming both
 locations, and unused sidecar macros report the sidecar path and
 line. A sidecar compile error fails that ff file's check with the
-error attributed to the sidecar file. `check.py` builds the `Ff`
-target before running Lean when the generated file imports a
-sidecar; the build is incremental.
+error attributed to the sidecar file. `check.py` builds the
+imported `ff.*` sidecar modules via `lake build` before running Lean;
+the build is incremental.
 - **Proof macros in sidecars:** the sidecar must import
 `Fbm.Prover` for `fbm_unscoped`. A proof macro body resolves its
 names at the use site in the generated file, not in the sidecar:
