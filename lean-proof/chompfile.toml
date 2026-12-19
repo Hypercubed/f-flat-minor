@@ -20,6 +20,7 @@ deps = [
   './Fbm/Prover.lean',
   './Fbm/EffectMacro.lean',
   './Fbm/Main.lean',
+  '../ff/lib/**/*.lean',
 ]
 run = '''
   mkdir -p ./build
@@ -142,6 +143,11 @@ deps = [
   './pins/proof-macro.ff',
   './pins/proof-macro-diagnostics.ff',
   './pins/proof-macro-rejected-comment.ff',
+  '../shell/ff-prove.sh',
+  '../shell/ff-preprocess.sh',
+  '../shell/_ff-common.sh',
+  '../node/bin/ff-preprocess.ts',
+  '../node/src/**/*.ts',
 ]
 invalidation = 'always'
 validation = 'ok-only'

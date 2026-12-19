@@ -29,6 +29,14 @@ Two candidate mechanisms; implementation starts with a probe task and commits to
 
 Decision criteria, in order: works with the existing gate invocation unchanged or minimally changed; incremental (unchanged sidecar not recompiled per check); error attribution names the sidecar file; no new failure mode where a stale sidecar olean silently shadows edited source. The probe result and chosen mechanism are recorded in this file before implementation proceeds past the pilot.
 
+**Probe result (2026-12-18): Lake library target chosen.**
+
+- Lake accepts `srcDir = ".."` (outside the `lean-proof` package root) with `globs = ["ff.lib.+"]`. This covers every `.lean` file under `ff/lib` recursively, including files directly under `ff/lib`, with no module-name gaps. `lake build Ff` built scratch sidecars as modules `ff.lib.math.zzprobe`, `ff.lib.core.zzcore`, and `ff.lib.zzroot`, and `lake env lean` on a generated-style temp file imported and checked all three.
+- **Module naming convention:** the module name is the sidecar path relative to the repo root, with `/` changed to `.` and `.lean` removed. Thus `ff/lib/math/cbrt.lean` is `ff.lib.math.cbrt`; the generated Lean header emits `import ff.lib.math.cbrt`.
+- **Incremental and no stale shadowing:** `:build` needs only the existing `lake build` invocation plus `Ff` in `defaultTargets` (or equivalent); lake recompiles changed sidecar source and reports errors against the sidecar path. Editing a scratch sidecar from 42 to 43 made the next `lake build Ff` recompile it and fail on the now-false theorem (no stale olean), and restoring it recompiled again. Unchanged sidecars are not recompiled.
+- **Orphan sidecars:** the glob compiles orphan `.lean` files under `ff/lib` too, so a broken orphan fails the build loudly; this is documented in HELP.md. The generator ignores orphans because there is no paired ff file.
+- The on-demand route was also probed: `lake env lean -R ../ff/lib -o build/sidecars/math/zzprobe.olean ../ff/lib/math/zzprobe.lean` produced an explicit-name olean, and `LEAN_PATH="$PWD/build/sidecars:$(lake env printenv LEAN_PATH)" lean` imported `math.zzprobe` and detected a recompiled source edit. It was rejected because it needs Python-side timestamp invalidation to avoid stale-olean shadowing and does not cover all paths as cleanly. The lake-library route meets the D3 criteria with minimal integration and built-in incremental compilation.
+
 ### D4. Which sidecars a generated file imports
 
 The target file's sidecar, plus the sidecar of every flattened imported file that has one, in dependency (topological) order, deduplicated. Imported words' effects are asserted rather than re-proved, but their statements can reference model names defined in the imported file's sidecar, so those names must resolve in the generated file. This mirrors today's flattening, where imported files' `@lean` blocks paste into the generated file.
@@ -46,6 +54,8 @@ Sidecar text passes the existing forbidden-token check (`sorry` / `admit` / `axi
 Pilot: `cbrt.ffp` → `ff/lib/math/cbrt.lean`. Self-contained, four proven words, proof macros already converted by step 1. Verification is parsed-equal TAP for `cbrt.ffp`, full gate green with unchanged test count, pins OK, and a generated-Lean diff showing the header import replacing the pasted block with no statement changes.
 
 The documented migration recipe for future files (HELP.md / EFFECT-GUIDE.md): create `foo.lean` with its own imports, move `@lean` content verbatim, delete the `@lean` block, run the single-file check, run the gate. Each file migrates independently; `@lean` and sidecar may coexist in one file during transition, though the recipe prefers moving everything at once.
+
+Pilot measurement (2026-12-18): full `mise exec -- chomp test:lean` gate with the `cbrt` sidecar ran 21 files and 1599 tests, all successful, in 119.6 s wall (the `:test:lean` task itself 113.7 s); pins OK and `lake build Fbm` green. `cbrt.ffp`'s TAP is identical to the pre-migration run (4 proven, 64 assumed), and its generated declarations after `-- @ff-effect-declarations` are identical; only the header gained `import ff.lib.math.cbrt` in place of the pasted `@lean` block. After the first build, lake replayed the unchanged sidecar olean incrementally on gate runs.
 
 ## Risks
 
