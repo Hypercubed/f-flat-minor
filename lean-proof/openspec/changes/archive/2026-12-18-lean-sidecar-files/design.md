@@ -12,7 +12,7 @@ Lean imports must appear at the top of a file and name modules, not paths — th
 
 `foo.ff` / `foo.ffp` pairs with `foo.lean` in the same directory. No directive in the ff file. Rationale: the end-state bar is ff files containing only words and `@effect`s; a directive is one more non-ff line, while the pairing is already visible in the directory listing. Sharing beyond 1:1 needs no directive either — sidecars are real Lean files and import each other (or a shared module) directly. Failure modes are loud: rename either file alone and model/proof-macro names stop resolving at generation or in Lean. The one accepted risk is a stray `foo.lean` not meant as a sidecar being imported; under the convention that name beside that ff file means exactly one thing.
 
-An orphan sidecar (a `.lean` file whose ff partner does not exist) is ignored by the generator. Whether the build integration also compiles it (and thus fails loudly on a broken orphan) depends on D3's outcome and is documented either way.
+An orphan sidecar (a `.lean` file whose ff partner does not exist) is ignored by the generator and, under the D3 mechanism chosen by probe, is never compiled: only sidecars paired with a checked ff file (or its flattened imports) are built.
 
 ### D2. Names and resolution
 
@@ -20,14 +20,22 @@ Sidecar declarations are top-level, unnamespaced, with the same names they had i
 
 The sidecar writes its own imports. Typical header mirrors the generated one (`Fbm.Prover`, `Fbm.Arith`, `Fbm.EffectMacro`) plus whatever Mathlib modules its declarations need. The generator does not inject imports into the sidecar; it is authored Lean, checked as written.
 
-### D3. Compilation and search path — probe first
+### D3. Compilation and search path — on-demand by the checker (probed 2026-12-18)
 
-Two candidate mechanisms; implementation starts with a probe task and commits to one based on evidence:
+Decision: **on-demand compilation by the checker**. `check.py` compiles each needed sidecar (target file plus flattened imports, dependency order per D4) with `lean --root=../ff/lib -o lean-proof/build/sidecars/<path>.olean` and prepends `lean-proof/build/sidecars` to `LEAN_PATH` for the generated file's run. No lakefile change, no gate-invocation change.
 
-- **Lake library target.** Add a `lean_lib` to `lean-proof/lakefile.toml` covering `ff/lib/**/*.lean` (e.g. name `Ff`, `srcDir` pointing at `../ff/lib`), so `lake build` compiles sidecars to oleans and `lake env lean` finds them. Open questions for the probe: whether lake accepts a `srcDir` outside the package root; module naming derived from path (`ff/lib/math/cbrt.lean` → `math.cbrt`? `Ff.Math.Cbrt`? — whatever the target layout yields, documented as the convention); build time added to the gate; orphan sidecars compiled (loud) vs ignored.
-- **On-demand compilation by the checker.** `check.py` (or the emitter) compiles each needed sidecar with `lean` into a build directory under `lean-proof/build/`, with an explicit module name derived from path, and adds that directory to the search path for the generated file's run. More moving parts in Python, but no lakefile surgery and sidecars compile only when their ff file is checked.
+Module naming convention, settled by probe: the module name is the sidecar's path relative to `ff/lib/`, verbatim — `ff/lib/math/cbrt.lean` is module `math.cbrt`, `ff/lib/core/core.lean` is `core.core`, and a hyphenated basename is quoted, `ff/lib/math/atan-core.lean` is `math.«atan-core»`. The generator emits the import in exactly that form. Both mechanisms yield this same naming; there is no capitalized `Ff.Math.Cbrt` form without copying sources into a mirrored tree, which neither route needs.
 
-Decision criteria, in order: works with the existing gate invocation unchanged or minimally changed; incremental (unchanged sidecar not recompiled per check); error attribution names the sidecar file; no new failure mode where a stale sidecar olean silently shadows edited source. The probe result and chosen mechanism are recorded in this file before implementation proceeds past the pilot.
+Probe evidence (dummy sidecars importing `Fbm.Prover`, generated-style temp files, all scratch removed afterwards; base `lean` at `16b7366`, `lake build Fbm` green, 4162 jobs):
+
+- **Lake library target works mechanically.** A scratch `[[lean_lib]] name = "Ff"`, `srcDir = "../ff/lib"`, `globs = ["math.+"]`, `allowNonModules = true` builds dummy `math.cbrt` (first build 21s including dependency checks, no-op rebuild 4.4s) and `math.«atan-core»`; `lake env lean` on a generated-style file importing them succeeds. Lake accepts a `srcDir` outside the package root. A broken orphan sidecar under `math/` is compiled and fails the build loudly, error naming `../ff/lib/math/orphanprobe.lean`.
+- **Lake route fails the stale-olean criterion.** After editing the dummy sidecar's value 42 → 43, running the generated-style check *without* rebuilding still proved the old statement against the stale olean, silently. That path is real: `shell/ff-prove.sh` runs `check.py` directly with no `lake build` first, and the chomp `build` stamp's explicit dep list would need sidecar globs added or the stamp itself goes stale. Fixing this within the lake route means making every check path build first, which changes the gate/check invocation the criteria say to keep.
+- **On-demand route works end to end.** `lean --root=../ff/lib -o build/sidecars/math/cbrt.olean` compiles the dummy in ~3s; a generated-style file with `build/sidecars` prepended to `LEAN_PATH` imports `math.cbrt`, `math.«atan-core»`, `core.core`, and `string.string` with no collisions. A sidecar importing another sidecar (`math.cbrt` importing `math.«atan-core»`) compiles when built in dependency order with the same `LEAN_PATH`. A broken sidecar fails compilation with the error naming `../ff/lib/math/cbrt.lean`, so the checker can fail that ff file's check with sidecar attribution.
+- **On-demand freshness is checkable.** With source-newer-than-olean recompilation (the checker's rule), editing 42 → 43 and rechecking recompiled the sidecar and the old statement then failed — no stale shadowing. Unchanged sidecars cost a stat, not a compile.
+
+Against the criteria, in order: gate invocation unchanged (on-demand) vs lakefile `defaultTargets` plus chomp dep changes (lake); incremental both ways, with on-demand skipping unchanged sidecars entirely; error attribution names the sidecar file both ways, with on-demand attributing inside the failing ff file's own check; stale-olean safety only on-demand, as probed. Orphan sidecars are ignored under on-demand, matching D1, instead of breaking the whole build under lake.
+
+Implementation requirements that follow from the probe: compile sidecars in D4 dependency order; a sidecar recompiles when its source is newer than its olean **or** any earlier sidecar in the same run recompiled (dependents must not keep oleans built against a stale dependency); write oleans via temp file plus atomic rename so parallel single-file checks cannot observe a half-written olean; freshness comparison must not rely on mtime alone if that proves racy in practice (size or content hash are the fallbacks, pilot decides).
 
 **Probe result (2026-12-18): Lake library target chosen.**
 
@@ -59,7 +67,6 @@ Pilot measurement (2026-12-18): full `mise exec -- chomp test:lean` gate with th
 
 ## Risks
 
-- **Build integration unknowns (D3).** The probe exists precisely because lake `srcDir` behavior and module naming are unverified here. If both mechanisms prove awkward, that is a finding to report before scope grows, not a reason to improvise a third.
-- **Gate time.** Sidecar compilation adds to every gate run that touches a migrated file. Incremental compilation (D3 criteria) keeps this proportional to what changed; the pilot measures it.
-- **Stale oleans.** Any mechanism where edited sidecar source can be shadowed by an old compiled artifact would silently verify against yesterday's model. D3's criteria forbid it; the pilot includes an edit-and-recheck test.
+- **Gate time.** Sidecar compilation adds to every gate run that touches a migrated file. The D3 freshness rule keeps this proportional to what changed; the pilot measures it with a real sidecar importing `Fbm.Arith`/Mathlib, heavier than the probe dummy.
+- **Stale oleans.** The lake route demonstrated silent stale-olean verification and was rejected for it (D3). The on-demand freshness rule (source newer than olean, recompilation propagates to dependents, atomic olean writes) is the guard; the pilot includes an edit-and-recheck test.
 - **Collision hazard persists (D2).** Accepted for this change; documented, with namespaces as the named future remedy.
