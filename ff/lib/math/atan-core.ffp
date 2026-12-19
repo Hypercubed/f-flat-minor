@@ -28,7 +28,7 @@ __tail_loop:
     [nip] dip
   ]
   branch
-; /* @effect __tail_loop: U V U2 P Q ODD V2 == U V P Q @by-axiom "recursive-arm composer doom-loop (see tasks 2.1); tailP/tailQ models kept in @lean for resume" */ /* u v u2 p q odd v2 __tail_loop == u v p q */
+; /* @effect __tail_loop: U V U2 P Q ODD V2 == U V P Q @by-axiom "recursive-arm composer doom-loop (see tasks 2.1); tailP/tailQ models now live in atan-core.lean for resume" */ /* u v u2 p q odd v2 __tail_loop == u v p q */
 
 __parts:
   atan_shared_odd_from_precision
