@@ -1,0 +1,26 @@
+/* Proof-macro pin: fbm_unscoped use-site resolution. `inc2_proof`
+   is a tactic macro in an @lean block whose body references
+   use-site binders (`rest`, `qq`) and the callee effect theorem
+   (`inc_effect`) by plain name, and shadows its own `have h`;
+   all of that must resolve exactly as pasted text did, so `inc2`
+   must prove. `badname_proof` references a name that does not
+   exist; `badinc` must FAIL with `Unknown identifier` — scope
+   stripping must not turn unknown names into silent successes.
+   Note the expected exit code is 1 — the file intentionally
+   contains a failing proof. */
+
+/* @lean
+macro "inc2_proof" : tactic => `(tactic| fbm_unscoped (
+  have h := inc_effect
+  have h : rest = rest := rfl
+  have hq : qq = qq := rfl
+  fbm_verify
+  ))
+macro "badname_proof" : tactic => `(tactic| fbm_unscoped (
+  have h := no_such_name_xyz
+  fbm_verify
+  ))
+*/
+inc: 1 + ; /* @effect inc: X == Y ensures Y = X + 1 */
+inc2: inc inc ; /* @effect inc2: X == Y ensures Y = X + 2 @by-proof inc2_proof */
+badinc: 1 + ; /* @effect badinc: X == Y ensures Y = X + 1 @by-proof badname_proof */

@@ -14,6 +14,13 @@ Pins:
       falsehood (`GOAL: B = A`); the true control (`mynip2`) must
       prove. Note the expected exit code here is 1 — the file
       intentionally contains a failing proof.
+  proof-macro.ff — proof macros via fbm_unscoped: a macro body
+      referencing use-site binders (`rest`, `qq`) and a callee
+      effect theorem by plain name, with internal-name shadowing,
+      must prove (`inc2`); a body referencing a nonexistent name
+      must FAIL with `Unknown identifier` (`badinc`). Expected
+      exit code 1 — the file intentionally contains a failing
+      proof.
 """
 import subprocess
 import sys
@@ -61,13 +68,30 @@ def main():
         failures.append("caught-false: mynip2 control did not "
                         f"prove\n{out}")
 
+    # Proof macros: fbm_unscoped use-site resolution proves;
+    # unknown name in a body fails loudly.
+    rc, out = run_pin("proof-macro.ff")
+    if rc == 0:
+        failures.append("proof-macro: expected exit 1 (badinc must "
+                        f"fail), got 0\n{out}")
+    if "ok 2 - inc2:" not in out:
+        failures.append("proof-macro: inc2 did not prove via "
+                        f"fbm_unscoped use-site resolution\n{out}")
+    if "not ok 3 - badinc:" not in out:
+        failures.append("proof-macro: badinc did not fail as "
+                        f"expected\n{out}")
+    if "Unknown identifier" not in out or "no_such_name_xyz" not in out:
+        failures.append("proof-macro: badinc failure is not the "
+                        f"unknown-name error\n{out}")
+
     if failures:
         print("PINS FAILED:")
         for f in failures:
             print(f"---\n{f}")
         return 1
     print("PINS OK: sugar-explicit 2/2 ok; "
-          "caught-false mynip refused (GOAL: B = A), mynip2 ok")
+          "caught-false mynip refused (GOAL: B = A), mynip2 ok; "
+          "proof-macro inc2 ok, badinc refused (Unknown identifier)")
     return 0
 
 

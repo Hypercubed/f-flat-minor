@@ -868,16 +868,22 @@ _PROOF_MACRO_RE = re.compile(
 def extract_effects(text):
     """Strip ordinary /* */ comments, keeping @effect bodies.
     Returns (effects_list, lean_blocks, removed_proof_blocks,
-    text_without_comments); each effects_list entry is `(line, body, offset)`
-    and each lean_blocks entry is `(line, body, offset)`, so the caller
-    can attribute annotations and @lean blocks to a source file via the
-    boundary marks. Each removed_proof_blocks entry is
-    `(line, name, offset)` for a surviving `/* @proof NAME ... */`
-    block: @proof blocks are removed in favour of proof macros, and
-    the caller reports each one as an error."""
+    rejected_lean_macros, text_without_comments); each effects_list
+    entry is `(line, body, offset)` and each lean_blocks entry is
+    `(line, body, offset)`, so the caller can attribute annotations
+    and @lean blocks to a source file via the boundary marks. Each
+    removed_proof_blocks entry is `(line, name, offset)` for a
+    surviving `/* @proof NAME ... */` block: @proof blocks are
+    removed in favour of proof macros, and the caller reports each
+    one as an error. Each rejected_lean_macros entry is
+    `(line, name, offset)` for a proof macro defined in an @lean
+    block rejected for a forbidden token: the block's text is
+    discarded, so the caller poisons the name to keep references
+    from falling through to literal tactic text."""
     effects_list = []
     lean_blocks = []
     removed_proof_blocks = []
+    rejected_lean_macros = []
     for m in re.finditer(r"/\*(.*?)\*/", text, flags=re.S):
         body = m.group(1).strip()
         if body.startswith("@effect"):
@@ -891,6 +897,9 @@ def extract_effects(text):
                 _check_lean_safe(lean_body, f"@lean block (line {line})")
             except ValueError as ex:
                 lean_blocks.append((line, f"-- ERROR: {ex}", m.start()))
+                for mm in _PROOF_MACRO_RE.finditer(lean_body):
+                    rejected_lean_macros.append(
+                        (line, mm.group(1), m.start()))
                 continue
             lean_blocks.append((line, lean_body, m.start()))
         elif body.startswith("@proof"):
@@ -901,7 +910,8 @@ def extract_effects(text):
                 pname = None
             removed_proof_blocks.append((line, pname, m.start()))
     text2 = re.sub(r"/\*(.*?)\*/", " ", text, flags=re.S)
-    return effects_list, lean_blocks, removed_proof_blocks, text2
+    return (effects_list, lean_blocks, removed_proof_blocks,
+            rejected_lean_macros, text2)
 
 
 # ---------------------------------------------------------------------------
@@ -2722,7 +2732,8 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     because that word is proven in its own file's run.
 
     Returns (lean_text, problems, (proven, assumed))."""
-    effects_list, lean_blocks, removed_proof_blocks, text2 = extract_effects(text)
+    (effects_list, lean_blocks, removed_proof_blocks,
+     rejected_lean_macros, text2) = extract_effects(text)
     defs = parse_definitions(text2)
     gen = Gen(defs)
     segments = _file_segments(text)
@@ -2738,7 +2749,11 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     # naming the macro and both lines; the name is poisoned so no
     # theorem uses an ambiguous macro. A surviving @proof block is
     # an error pointing at the macro form, and its name is likewise
-    # poisoned so a reference to it emits no theorem.
+    # poisoned so a reference to it emits no theorem. A proof macro
+    # defined in an @lean block rejected for a forbidden token is
+    # poisoned too: the block is discarded, so without this a
+    # reference would fall through to literal tactic text and emit
+    # a theorem wrapping an undefined tactic.
     proof_macro_lines = {}
     proof_macro_poisoned = set()
     for lean_line, lean_body, lean_off in lean_blocks:
@@ -2772,6 +2787,9 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                 f"removed; define a proof macro in an @lean block "
                 f"instead: macro \"NAME\" : tactic => "
                 f"`(tactic| fbm_unscoped ( ...body... ))")
+    for _blk_line, blk_name, blk_off in rejected_lean_macros:
+        proof_macro_poisoned.add((_segment_at(segments, blk_off),
+                                  blk_name))
     proof_macro_used = set()
     marked_files = {Path(p).resolve() for p, _s, _e in segments}
     if prove_path is not None:
@@ -2833,7 +2851,8 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                 ref_key = (ref_owner, ref)
                 if ref_key in proof_macro_poisoned:
                     msg = (f"@by-proof {ref} refers to an ambiguously "
-                           f"defined proof macro or a removed @proof block")
+                           f"defined proof macro, a removed @proof block, "
+                           f"or a proof macro in a rejected @lean block")
                     problems.append(f"{word} (line {src_line}): {msg}")
                     out_lines.append(
                         f"-- {lean_name(word)}: no theorem emitted (src {src_path}:{src_line}): {msg}")
