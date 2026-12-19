@@ -3317,6 +3317,96 @@ elab "fbm_unscoped" "(" tac:tacticSeq ")" : tactic => do
     | _ => s
   evalTactic (⟨stripped⟩ : TSyntax `Lean.Parser.Tactic.tacticSeq)
 
+/-- Sealing audit (sealed-definitions task 1.1, audit mode only):
+    inspect a finished theorem's proof term and log one
+    `FBM_AUDIT` info line classifying the constants it used
+    against the sealing boundary (design D1): public `Prog`
+    definitions traversed without their effect theorem being
+    applied, effect theorems applied for words the segment does
+    not directly call, sidecar/local model definitions or their
+    equation lemmas referenced beyond the statement, and
+    `@[simp]` lemmas consumed. Emitted only when the emitter's
+    audit mode is on (`FBM_SEALING_AUDIT=1`); the command runs
+    after the theorem and cannot change its verdict. Arguments:
+    theorem name, ff word, own `Prog` name, then the direct
+    callees' effect theorem names. Fields are tab-separated;
+    name lists are comma-separated. -/
+elab "fbm_audit_thm" thm:ident word:str ownProg:str
+    direct:str* : command => do
+  let env ← getEnv
+  let some ci := env.find? thm.getId
+    | logInfo m!"FBM_AUDIT\t{thm.getId}\t{word.getString}\tmissing"
+  let value := match ci with
+    | .thmInfo ti => some ti.value
+    | .defnInfo di => some di.value
+    | _ => none
+  match value with
+  | none =>
+    logInfo m!"FBM_AUDIT\t{thm.getId}\t{word.getString}\tassumed"
+  | some proof =>
+    let used := proof.getUsedConstants
+    let stmt := ci.type.getUsedConstants
+    let moduleOf (n : Name) : String :=
+      match env.getModuleIdxFor? n with
+      | some i => (env.header.moduleNames[i.toNat]!).toString
+      | none => ""
+    let isLocal (n : Name) : Bool :=
+      let m := moduleOf n
+      m == "" || m.startsWith "ff.lib."
+    let effectBase (s : String) : Option String :=
+      match s.splitOn "_effect" with
+      | [base, rest] =>
+        if rest == "" ||
+            (rest.startsWith "_" &&
+             (rest.drop 1).all Char.isDigit) then
+          some (base ++ "_effect")
+        else none
+      | _ => none
+    let directSet := direct.map (·.getString)
+    let ownEffect := (ownProg.getString.dropEnd 4).toString ++ "_effect"
+    let mut sealedProg : Array String := #[]
+    let mut nonDirect : Array String := #[]
+    let mut modelRefs : Array String := #[]
+    let mut simpUsed : Array String := #[]
+    let simpThms : SimpTheorems ← Lean.Elab.Command.liftCoreM getSimpTheorems
+    for n in used do
+      let s := n.toString
+      if isLocal n then
+        if s.endsWith "Prog" && s != ownProg.getString &&
+            !s.startsWith "_x5f_" && !s.startsWith "_" then
+          let eff := (s.dropEnd 4).toString ++ "_effect"
+          if !used.any (fun u =>
+              (effectBase u.toString) == some eff) then
+            sealedProg := sealedProg.push s
+        match effectBase s with
+        | some base =>
+          if base != ownEffect && !directSet.contains base then
+            nonDirect := nonDirect.push s
+        | none => pure ()
+        -- Model definitions and their equation lemmas: a sidecar
+        -- (or local @lean) definition referenced beyond the
+        -- statement, or an equation lemma of one. `Prog`/`lit`
+        -- generated defs are classified above / exempt.
+        let isEqLemma := s.contains ".eq_" || s.endsWith "_unfold"
+        match env.find? n with
+        | some nci =>
+          -- Own-model exemption: a model named after the word
+          -- (nexpCalc/nexpM for nexp) in its defining proof.
+          if !s.startsWith (ownProg.getString.dropEnd 4).toString &&
+              (isEqLemma || ((match nci with | .defnInfo _ => true | _ => false) && !s.endsWith "Prog" &&
+              !(s.startsWith "lit" &&
+                (s.drop 3).all Char.isDigit) &&
+              !stmt.contains n)) then
+            modelRefs := modelRefs.push s
+        | none => pure ()
+      if !s.startsWith "Fbm." &&
+          (effectBase s).isNone &&
+          simpThms.isLemma (.decl n) then
+        simpUsed := simpUsed.push s
+    let join (a : Array String) : String :=
+      String.intercalate "," a.toList
+    logInfo m!"FBM_AUDIT\t{thm.getId}\t{word.getString}\tproven\t{join sealedProg}\t{join nonDirect}\t{join modelRefs}\t{join simpUsed}"
+
 end
 
 namespace Fbm

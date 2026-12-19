@@ -23,6 +23,7 @@ loop-plain `requires` + verbatim `@by-proof`, branch/between/compose
 """
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -3047,6 +3048,98 @@ def _parse_args(argv):
     return src_path, out_path, from_stdin, prove_file
 
 
+
+# ---------------------------------------------------------------------------
+# Sealing audit (sealed-definitions task 1.1, audit mode only).
+# With FBM_SEALING_AUDIT=1 the emitter appends one `fbm_audit_thm`
+# command per proven theorem (proof-term classification in
+# Fbm/Prover.lean) plus static-scan findings as comments, and
+# check.py collects both. Default output is byte-identical.
+# ---------------------------------------------------------------------------
+
+_AUDIT_UNFOLD_RE = re.compile(r"\b(unfold|delta)\s+([A-Za-z_][\w'.]*)")
+_AUDIT_SIMP_RE = re.compile(r"\bsimp(?:\s+only)?\s*\[([^\]]*)\]")
+_AUDIT_SHOW_RE = re.compile(
+    r"\b(show|change)\b[^\n;]*?\b([A-Za-z_]\w*Prog)\b")
+_AUDIT_IDENT_RE = re.compile(r"[A-Za-z_][\w'.]*")
+_AUDIT_DEF_RE = re.compile(
+    r"^(?:noncomputable\s+|private\s+|protected\s+)*def\s+"
+    r"([A-Za-z_][\w'.]*)", re.M)
+
+
+def _audit_static_scan(owner, body, sealed_names):
+    """Direct unfolding forms naming a sealed definition in one
+    proof body. Returns [(owner, form, name)]. Comments and raw
+    strings are masked first, so examples in comments do not
+    count. This is a lint over the realistic forms, not a proof
+    of absence (design D3)."""
+    masked = _mask_lean_noncode(body)
+    out = []
+    for m in _AUDIT_UNFOLD_RE.finditer(masked):
+        if m.group(2) in sealed_names:
+            out.append((owner, m.group(1), m.group(2)))
+    for m in _AUDIT_SIMP_RE.finditer(masked):
+        for name in _AUDIT_IDENT_RE.findall(m.group(1)):
+            if name in sealed_names:
+                out.append((owner, "simp", name))
+    for m in _AUDIT_SHOW_RE.finditer(masked):
+        if m.group(2) in sealed_names:
+            out.append((owner, m.group(1), m.group(2)))
+    return out
+
+
+def _audit_lines(ctxs, defs, lean_blocks, sidecar_entries):
+    """Audit commands + static findings for the proven theorems."""
+    sealed = {lean_name(w) + "Prog" for w in defs
+              if not w.startswith("_")}
+    # Model definitions from sidecars / @lean blocks, for the
+    # static scan's simp-list matching.
+    for _line, body, _off in lean_blocks:
+        if not body.startswith("-- ERROR:"):
+            sealed.update(_AUDIT_DEF_RE.findall(body))
+    for entry in sidecar_entries:
+        if entry["safe"]:
+            sealed.update(_AUDIT_DEF_RE.findall(entry["text"]))
+    lines = []
+    for ctx in ctxs:
+        direct = sorted(
+            lean_name(c) + "_effect"
+            for c in _direct_callees_of_tokens(defs.get(ctx.name, []), defs))
+        args = " ".join(f'"{d}"' for d in direct)
+        lines.append(
+            f'fbm_audit_thm {ctx.ln}_effect{ctx.suffix} '
+            f'"{ctx.name}" "{ctx.ln}Prog"'
+            + (f" {args}" if args else ""))
+        if ctx.by_proof and not ctx.by_proof_macro:
+            for owner, form, name in _audit_static_scan(
+                    ctx.name, ctx.by_proof, sealed):
+                lines.append(
+                    f"-- FBM_AUDIT_STATIC\t{owner}\t{form}\t{name}")
+    # Proof-macro bodies: scan each macro definition's text chunk
+    # (definition to next macro definition or end of block).
+    bodies = []
+    for _line, body, _off in lean_blocks:
+        if not body.startswith("-- ERROR:"):
+            bodies.append(body)
+    for entry in sidecar_entries:
+        if entry["safe"]:
+            bodies.append(entry["text"])
+    for body in bodies:
+        defs_at = list(_proof_macro_defs(body))
+        for i, (macro_name, off) in enumerate(defs_at):
+            end = defs_at[i + 1][1] if i + 1 < len(defs_at) else len(body)
+            for owner, form, name in _audit_static_scan(
+                    macro_name, body[off:end], sealed):
+                # Own-body unfolding is exempt (design D1): a
+                # macro named <word>_proof unfolding <word>Prog.
+                if macro_name.endswith("_proof") and name == \
+                        lean_name(macro_name[:-6]) + "Prog":
+                    continue
+                lines.append(
+                    f"-- FBM_AUDIT_STATIC\t{owner}\t{form}\t{name}")
+    return lines
+
+
 def generate(text, src_path=Path("<stdin>"), prove_file=None):
     """Generate Lean from flat ff text.
 
@@ -3475,6 +3568,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     # still report zero declarations rather than counting the helper.
     out_lines.append(DECLARATIONS_MARKER)
     proven = assumed = 0
+    proven_ctxs = []
     for ctx in ctxs:
         if not ctx.emit():
             continue
@@ -3486,6 +3580,10 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             assumed += 1
         else:
             proven += 1
+            proven_ctxs.append(ctx)
+    if os.environ.get("FBM_SEALING_AUDIT") == "1":
+        out_lines.extend(_audit_lines(
+            proven_ctxs, defs, lean_blocks, sidecar_entries))
 
     output = "\n".join(out_lines)
     return output, problems, (proven, assumed)

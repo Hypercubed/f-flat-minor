@@ -2,7 +2,7 @@
 
 ## 1. Probe and inventory
 
-- [ ] 1.1 Inventory current leakage: instrument or statically analyse a full gate run to list, per theorem, sealed-candidate definitions unfolded through `whnf` and non-default ambient lemmas consumed by simplification. Report counts per file; this is the audit-mode baseline and the input to the default ruleset contents.
+- [x] 1.1 Inventory current leakage: instrument or statically analyse a full gate run to list, per theorem, sealed-candidate definitions unfolded through `whnf` and non-default ambient lemmas consumed by simplification. Report counts per file; this is the audit-mode baseline and the input to the default ruleset contents.
 - [ ] 1.2 Probe the enforcement mechanism on one pilot file: allowance encoding on `fbm_effect`, `fbm_verify` candidate restriction, permitted-unfolding check in the `whnf` path, and `simp only` over a named set in place of `simp_all`. Decide whether sealed definitions also carry `irreducible` in generated code, with the owning proof reopening its own definition. Record the decision and measured gate-time effect in design.md before building further.
 - [ ] 1.3 Probe the `@by-proof` audit forms against current ff/lib proof bodies and proof macros: enumerate the direct unfolding forms to catch, confirm each is detectable by text scan without false positives on comments and strings, and name any form that cannot be caught so the docs can state the limit.
 - [ ] 1.4 Inventory `@lean` block definitions across ff/lib: which are model functions to seal, which are helper lemmas that form their public interface, and which names currently need `FbmEff.stoplist` entries. Name every special case in design.md; no new silent stoplist entries.
