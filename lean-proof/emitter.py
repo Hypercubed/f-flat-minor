@@ -1582,7 +1582,8 @@ class Slot:
 class Effect:
     def __init__(self, gen, name, idx, n_effects, in_elems, out_elems,
                  cond, where_text, else_error, by_proof, by_ind, by_assume,
-                 effect_body, src_line, out_lines, problems, by_shape=None):
+                 effect_body, src_line, out_lines, problems, by_shape=None,
+                 by_proof_macro=False):
         self.gen = gen
         self.name = name
         self.ln = lean_name(name)
@@ -1595,6 +1596,7 @@ class Effect:
         self.where_text = where_text
         self.is_error = (len(out_elems) == 1 and out_elems[0] == "ERROR")
         self.by_proof = by_proof
+        self.by_proof_macro = by_proof_macro
         self.by_induction = by_ind
         self.by_assume = by_assume
         self.by_shape = by_shape
@@ -2647,9 +2649,12 @@ class Effect:
                 tac = ""
             # The verbatim block was written for the word it was
             # copied from: its `XProg` token is that word's Prog, so
-            # substitute this word's own Prog name.
-            tac = re.sub(r"[A-Za-z_][A-Za-z0-9_']*Prog",
-                         f"{self.ln}Prog", tac)
+            # substitute this word's own Prog name. A bare proof-macro
+            # reference is exempt: the name is the macro's, even when
+            # it happens to end in `Prog`.
+            if not self.by_proof_macro:
+                tac = re.sub(r"[A-Za-z_][A-Za-z0-9_']*Prog",
+                             f"{self.ln}Prog", tac)
             parts.append(f"@by-proof ({tac})" if tac else "@by-proof (skip)")
         elif self.by_assume is not None:
             just = self.by_assume.replace("\\", "\\\\").replace('"', '\\"')
@@ -3015,12 +3020,17 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                              if src is not None else
                              "imported primitive (proven in its own file's run)")
                 assumed_here = True
+        by_proof_macro = (
+            by_proof is not None
+            and _PROOF_NAME_RE.fullmatch(by_proof.strip()) is not None
+            and (owner, by_proof.strip()) in proof_macro_lines
+            and (owner, by_proof.strip()) not in proof_macro_poisoned)
         ctx = Effect(gen, name, idx, n_effects, in_elems, out_elems, cond,
                      where_text, else_error=False, by_proof=by_proof,
                      by_ind=by_ind, by_assume=by_assume,
                      effect_body=effect_body, src_line=src_line,
                      out_lines=out_lines, problems=problems,
-                     by_shape=by_shape)
+                     by_shape=by_shape, by_proof_macro=by_proof_macro)
         if not ctx.prepare():
             continue
         ctx.is_assumed = assumed_here

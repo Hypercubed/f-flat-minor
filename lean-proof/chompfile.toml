@@ -139,6 +139,8 @@ deps = [
   './pins/pins.py',
   './pins/sugar-explicit.ff',
   './pins/caught-false.ff',
+  './pins/proof-macro.ff',
+  './pins/proof-macro-diagnostics.ff',
 ]
 invalidation = 'always'
 validation = 'ok-only'

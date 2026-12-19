@@ -18,9 +18,16 @@ Pins:
       referencing use-site binders (`rest`, `qq`) and a callee
       effect theorem by plain name, with internal-name shadowing,
       must prove (`inc2`); a body referencing a nonexistent name
-      must FAIL with `Unknown identifier` (`badinc`). Expected
-      exit code 1 — the file intentionally contains a failing
-      proof.
+      must FAIL with `Unknown identifier` (`badinc`); a proof
+      macro whose name ends in `Prog` (`helperProg`) must be
+      invoked as-is, not rewritten by the literal-text `...Prog`
+      substitution (`inc3` proves). Expected exit code 1 — the
+      file intentionally contains a failing proof.
+  proof-macro-diagnostics.ff — a duplicate proof-macro definition
+      and a defined-but-unused proof macro must both be reported
+      as emitter problems naming the macro (and both definition
+      lines for the duplicate), with no theorem emitted for the
+      ambiguous reference. Expected exit code 1.
 """
 import subprocess
 import sys
@@ -35,7 +42,8 @@ CHECK = [sys.executable, str(ROOT / "check.py"),
 def run_pin(name):
     proc = subprocess.run([*CHECK, str(HERE / name)],
                           capture_output=True, text=True, cwd=ROOT)
-    return proc.returncode, proc.stdout
+    # Emitter diagnostics surface on stderr; TAP on stdout.
+    return proc.returncode, proc.stdout + proc.stderr
 
 
 def main():
@@ -83,6 +91,27 @@ def main():
     if "Unknown identifier" not in out or "no_such_name_xyz" not in out:
         failures.append("proof-macro: badinc failure is not the "
                         f"unknown-name error\n{out}")
+    if "ok 4 - inc3:" not in out:
+        failures.append("proof-macro: inc3 did not prove via the "
+                        f"Prog-suffixed proof macro helperProg\n{out}")
+
+    # Proof-macro diagnostics: duplicate and unused definitions
+    # reported by name, ambiguous reference emits no theorem.
+    rc, out = run_pin("proof-macro-diagnostics.ff")
+    if rc == 0:
+        failures.append("proof-macro-diagnostics: expected exit 1 "
+                        f"(diagnostics must fire), got 0\n{out}")
+    if ("proof macro 'dup_proof' defined twice in the same file "
+            "(lines 8 and 9)") not in out:
+        failures.append("proof-macro-diagnostics: duplicate "
+                        f"definition not reported with both lines\n{out}")
+    if "proof macro 'unused_proof' (line 10): defined but never used" \
+            not in out:
+        failures.append("proof-macro-diagnostics: unused macro "
+                        f"not reported\n{out}")
+    if "0 theorem(s)" not in out:
+        failures.append("proof-macro-diagnostics: ambiguous "
+                        f"reference emitted a theorem\n{out}")
 
     if failures:
         print("PINS FAILED:")
@@ -91,7 +120,9 @@ def main():
         return 1
     print("PINS OK: sugar-explicit 2/2 ok; "
           "caught-false mynip refused (GOAL: B = A), mynip2 ok; "
-          "proof-macro inc2 ok, badinc refused (Unknown identifier)")
+          "proof-macro inc2/inc3 ok, badinc refused (Unknown "
+          "identifier); proof-macro-diagnostics duplicate+unused "
+          "reported")
     return 0
 
 
