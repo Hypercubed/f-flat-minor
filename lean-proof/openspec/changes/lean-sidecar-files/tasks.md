@@ -2,9 +2,9 @@
 
 ## 1. Probe: compilation mechanism
 
-- [ ] 1.1 Probe the lake-library route: add a scratch `lean_lib` covering `ff/lib/**/*.lean` (srcDir outside package root), build one dummy sidecar, confirm `lake env lean` on a generated-style temp file can import it, and record the module name the layout yields. Remove scratch configuration after the probe.
-- [ ] 1.2 Probe the on-demand route: compile a dummy sidecar with `lean` into `lean-proof/build/` under an explicit module name, confirm the generated file imports it via search path, and confirm edit-and-recheck picks up source changes (no stale-olean shadowing).
-- [ ] 1.3 Choose the mechanism against design D3's criteria, record the decision and evidence in `design.md`, and settle the module-naming convention. If neither route is acceptable, stop and report before implementing further.
+- [x] 1.1 Probe the lake-library route: add a scratch `lean_lib` covering `ff/lib/**/*.lean` (srcDir outside package root), build one dummy sidecar, confirm `lake env lean` on a generated-style temp file can import it, and record the module name the layout yields. Remove scratch configuration after the probe.
+- [x] 1.2 Probe the on-demand route: compile a dummy sidecar with `lean` into `lean-proof/build/` under an explicit module name, confirm the generated file imports it via search path, and confirm edit-and-recheck picks up source changes (no stale-olean shadowing).
+- [x] 1.3 Choose the mechanism against design D3's criteria, record the decision and evidence in `design.md`, and settle the module-naming convention. If neither route is acceptable, stop and report before implementing further.
 
 ## 2. Generator: sidecar discovery and import
 
