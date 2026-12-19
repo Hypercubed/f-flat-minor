@@ -1,6 +1,6 @@
 name = "fbm"
 version = "0.1.0"
-defaultTargets = ["Fbm", "fbm-interp"]
+defaultTargets = ["Fbm", "fbm-interp", "Ff"]
 edition = "2022-12-08"
 
 [[require]]
@@ -17,3 +17,11 @@ allowNonModules = true
 [[lean_exe]]
 name = "fbm-interp"
 root = "Fbm.Main"
+
+# Sidecar Lean files beside ff files under ff/lib. Module names come from
+# the repo-relative path: ff/lib/math/cbrt.lean -> ff.lib.math.cbrt.
+[[lean_lib]]
+name = "Ff"
+srcDir = ".."
+globs = ["ff.lib.+"]
+allowNonModules = true

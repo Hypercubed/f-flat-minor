@@ -75,6 +75,11 @@ ASSUMED_RE = re.compile(r"^-- ASSUMED:\s*(.*)$")
 FBM_ASSUME_RE = re.compile(r"@(?:by-axiom|assume)\s+\"((?:[^\"\\\\]|\\\\.)*)\"")
 SUMMARY_RE = re.compile(
     r"(\d+) theorem\(s\), (\d+) assumed, (\d+) problem\(s\)")
+# Generated files import sidecars (ff.lib.* modules) only when the target
+# or an imported/loaded file has a sidecar. Build only those modules (and
+# their Lean dependencies via Lake) so unrelated fixtures in ff/lib cannot
+# block checking this file.
+SIDECAR_IMPORT_RE = re.compile(r"^import (ff\.\S+)", re.M)
 
 
 def resolve_lean(explicit):
@@ -340,6 +345,17 @@ def main():
         n_theorems, n_problems = int(summary.group(1)), int(summary.group(2))
     problem_lines = [l for l in gen_stderr.splitlines()
                      if l.strip().startswith("- ")]
+
+    sidecar_modules = list(dict.fromkeys(SIDECAR_IMPORT_RE.findall(lean_text)))
+    if sidecar_modules:
+        build = subprocess.run(
+            [lake_bin, "build", *sidecar_modules], capture_output=True,
+            text=True, cwd=str(HERE))
+        if build.returncode != 0:
+            print("check: sidecar build failed:", file=sys.stderr)
+            sys.stderr.write(build.stdout or "")
+            sys.stderr.write(build.stderr or "")
+            return 1
 
     with tempfile.NamedTemporaryFile(prefix="lean-check-", suffix=".lean",
                                      mode="w", delete=False) as f:

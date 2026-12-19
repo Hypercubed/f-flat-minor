@@ -666,6 +666,71 @@ prepare-computed fields, not the flags).
 `@lean` blocks (v37): `/* @lean ... */` is emitted verbatim
 in file order (same `sorry`/`admit`/`axiom` rejection).
 
+## Sidecar Lean files (ff/lib)
+
+An `.ff` / `.ffp` file under `ff/lib` may keep its pure Lean in
+a sidecar `.lean` file with the same basename beside it:
+`ff/lib/math/cbrt.ffp` pairs with `ff/lib/math/cbrt.lean`. No
+directive declares the pair. When a sidecar exists, the generated
+header imports its module after the fixed `Fbm.*` imports; the
+sidecars of flattened imported (or `.load`ed) files are imported too, in
+dependency order and deduplicated. Files where neither the target
+nor any flattened imported or loaded file has a sidecar generate
+the same Lean as before. The sidecar writes its own
+imports (typically `Fbm.Prover`, `Fbm.Arith`, `Fbm.EffectMacro`,
+plus needed Mathlib modules) and is checked as authored Lean.
+
+- **Module naming:** repo-relative path from the repo root, `/`
+to `.` and `.lean` removed: `ff/lib/math/cbrt.lean` →
+`ff.lib.math.cbrt` (a component that is not a plain Lean
+identifier is escaped as `«...»`). The `Ff` Lake library target
+(`srcDir = ".."`, `globs = ["ff.lib.+"]`) compiles every `.lean`
+file under `ff/lib`; `lake env lean` finds it in
+`.lake/build/lib/lean`. Sidecars outside `ff/lib` are out of
+scope. Orphan sidecars are ignored by the generator, but the glob
+still compiles them, so a broken orphan fails the build loudly.
+- **What goes where:** put a file's models, helper lemmas,
+standalone theorems, and proof macros in its sidecar. `@lean`
+blocks remain supported unchanged and may coexist with a sidecar
+in the same file; moving all of a file's Lean to its sidecar is
+the direction, but full migration and `@lean` removal are future
+decisions. Keep shared spec definitions and mirrors in
+`Fbm/Arith.lean`; sidecars may import each other directly.
+- **Names and collisions:** sidecar declarations are top-level and
+unnamespaced, with the same names they had in `@lean`. The model
+stoplist is unchanged: a model name needs an emitter spec entry or
+`FbmEff.stoplist`; a sidecar does not add stoplist entries. Two
+imported sidecars (or a sidecar and an imported `@lean` block)
+defining the same top-level helper name collide in the generated
+file, as pasted `@lean` blocks did; share a module or use unique
+names. Namespaces are a future change.
+- **Safety and diagnostics:** sidecar text — including transitively
+imported `ff.lib.*` Lean-only dependencies — gets the forbidden-token
+check before import (`sorry` / `admit` / `axiom` rejected naming
+the offending sidecar file, blocking import of the parent sidecar).
+Proof-macro discovery reads sidecar text with
+the same recognition rule as `@lean`; a macro defined in both
+`@lean` and the sidecar of one file is an error naming both
+locations, and unused sidecar macros report the sidecar path and
+line. A sidecar compile error fails that ff file's check with the
+error attributed to the sidecar file. `check.py` builds the
+imported `ff.*` sidecar modules via `lake build` before running Lean;
+the build is incremental.
+- **Proof macros in sidecars:** the sidecar must import
+`Fbm.Prover` for `fbm_unscoped`. A proof macro body resolves its
+names at the use site in the generated file, not in the sidecar:
+sidecar-local `open`s do not carry into `fbm_unscoped` bodies
+(qualify names such as `Fbm.log2`), and an unknown name in a body
+reports at the macro invocation in the generated theorem, not at
+the sidecar line. Ordinary sidecar declarations are checked
+normally in the sidecar.
+- **Migration recipe (per file):** create `foo.lean` beside
+`foo.ff` / `foo.ffp` with its imports; move the `@lean` content
+verbatim; delete the `@lean` block from the ff file without
+changing word bodies or effect statements; run the single-file
+check; run the gate and pins. Each file migrates independently,
+and `@lean` and a sidecar may coexist during a transition.
+
 ## Checking: check.py (v21)
 
 `emitter.py` is a pure translator — it never runs Lean. `check.py`
@@ -786,9 +851,9 @@ the assumptions later. A word that needs a proof no escape hatch
 can express ends in the terminal state `needs @by-proof` — the
 checker says so and stops, it never invents a proof.
 
-Proof macros: a long proof body lives in an `@lean` block as a
-parameterless tactic macro wrapping the verbatim body in
-`fbm_unscoped`:
+Proof macros: a long proof body lives in an `@lean` block or the
+file's sidecar as a parameterless tactic macro wrapping the
+verbatim body in `fbm_unscoped`:
 
 ```
 /* @lean
