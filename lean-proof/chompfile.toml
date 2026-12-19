@@ -43,7 +43,7 @@ with open("./build/pin_sidecar.lock", "a+") as f:
 # seq.ffp (pulls core transitively). Core theorems therefore run
 # multiple times (once per suite that inlines them). String and
 # time are skipped (no separate suites; string defs still inline
-# transitively where math/prn imports them).
+# transitively where math/print imports them).
 [[task]]
 name = 'core-flat'
 target = './build/core.flat.ff'
@@ -208,7 +208,7 @@ deps = [
   '../ff/lib/math/exp.ffp',
   '../ff/lib/math/log.ffp',
   '../ff/lib/math/primes.ffp',
-  '../ff/lib/math/prn.ffp',
+  '../ff/lib/math/print.ffp',
   '../ff/lib/math/sqrt.ffp',
   '../ff/lib/seq/seq.ffp',
   '../ff/__tests__/primitives.test.ffp',
@@ -217,5 +217,5 @@ serial = true
 invalidation = 'always'
 validation = 'ok-only'
 run = '''
-  FF_SHELL_TRACE=0 prove --exec "../shell/ff-prove.sh"  ../ff/__tests__/primitives.test.ffp ../ff/lib/core/core.ff ../ff/lib/math/num.ffp ../ff/lib/math/ack.ffp ../ff/lib/math/pred.ffp ../ff/lib/math/arith.ffp ../ff/lib/math/precision.ffp ../ff/lib/math/atan-shared.ffp ../ff/lib/math/atan-core.ffp ../ff/lib/math/pi.ffp ../ff/lib/math/atan.ffp ../ff/lib/math/atanh-core.ffp ../ff/lib/math/atanh.ffp ../ff/lib/math/cbrt.ffp ../ff/lib/math/gcd.ffp ../ff/lib/math/exp.ffp ../ff/lib/math/log.ffp ../ff/lib/math/primes.ffp ../ff/lib/math/prn.ffp ../ff/lib/math/sqrt.ffp ../ff/lib/seq/seq.ffp
+  FF_SHELL_TRACE=0 prove --exec "../shell/ff-prove.sh"  ../ff/__tests__/primitives.test.ffp ../ff/lib/core/core.ff ../ff/lib/math/num.ffp ../ff/lib/math/ack.ffp ../ff/lib/math/pred.ffp ../ff/lib/math/arith.ffp ../ff/lib/math/precision.ffp ../ff/lib/math/atan-shared.ffp ../ff/lib/math/atan-core.ffp ../ff/lib/math/pi.ffp ../ff/lib/math/atan.ffp ../ff/lib/math/atanh-core.ffp ../ff/lib/math/atanh.ffp ../ff/lib/math/cbrt.ffp ../ff/lib/math/gcd.ffp ../ff/lib/math/exp.ffp ../ff/lib/math/log.ffp ../ff/lib/math/primes.ffp ../ff/lib/math/print.ffp ../ff/lib/math/sqrt.ffp ../ff/lib/seq/seq.ffp
 '''
