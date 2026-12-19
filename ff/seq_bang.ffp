@@ -1,0 +1,20 @@
+.import <prelude>
+
+2 3 4 sum! .
+clr
+5 sum! .
+clr
+product! .
+clr
+5 product! .
+clr
+2 3 4 product! .
+clr
+10 3 2 [-] 0 foldr! .
+clr
+10 3 2 [-] 0 foldl! .
+clr
+10 3 2 [-] reduce! .
+clr
+10 3 2 [-] reduce_l! .
+clr

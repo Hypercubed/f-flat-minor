@@ -2,10 +2,10 @@
 
 /* Logarithm and combinatorics */
 
-!: dup [ dup -- ! * ] [ drop 1 ] branch ; /* n ! == n! */
-nck: dup2 - ! swap ! * [ ! ] dip / ; /* n k nck == C(n,k) */
+!: dup [ dup -- ! * ] [ drop 1 ] branch ; /* @effect !: N == fact(N) requires 0 <= N @by-induction N - 1 */
+nck: dup2 - ! swap ! * [ ! ] dip / ; /* @effect nck: N K == fact(N)/(fact(K)*fact(N-K)) requires 0 <= K ∧ K <= N */ /* n k nck == C(n,k) */
 
 /* Knuth operators */
 
-^^: -- dup [ [ dup ] swap times [ ^ ] ] dip times ;
-^^^: -- dup [ [ dup ] swap times [ ^^ ] ] dip times ;
+^^: -- dup [ [ dup ] swap times [ ^ ] ] dip times ; /* @effect ^^: A B == T @by-shape "hyperoperation spec inexpressible; nested-times beyond composer" */
+^^^: -- dup [ [ dup ] swap times [ ^^ ] ] dip times ; /* @effect ^^^: A B == P @by-shape "hyperoperation spec inexpressible; nested-times beyond composer" */
