@@ -176,7 +176,7 @@ __needs-zero: dup dup 1 > rot -- swap drop swap dup rot * dig swap n->S < and ;
      @by-proof needs_zero_proof */
 ```
 
-(`ff/lib/math/prn.ffp`, line-wrapped here for print; in the source each effect is one comment.) The rules, each with its reason:
+(`ff/lib/math/print.ffp`, line-wrapped here for print; in the source each effect is one comment.) The rules, each with its reason:
 
 - **Inline bodies are collapsed to one line; proof-macro bodies are ordinary Lean.** The emitter replaces every newline-plus-indent with a single space in an inline `@by-proof` clause before splicing it. Consequences for inline bodies: parenthesise every inner `by` block (`:= (by omega); fbm_verify`), because a bare `by tac` absorbs the following `;`-separated tactics once newlines are gone; branch with tactic `if h : cond then (…) else (…)`; and never put a `--` comment inside a multi-line inline body — after collapse it comments out the rest of the proof. A proof-macro body gets no collapse: its newline layout must parse as a Lean tactic sequence, so a `(by tac;` line whose continuation sits at outer indent does not parse inside the macro quotation — indent the continuation as Lean requires, or collapse that body to one line yourself (`nexp_proof` in `exp.ffp` is collapsed for exactly this reason).
 - **The binders are already introduced.** The theorem's binders — `defs`, the effect variables, the named rest, `hw` (the `requires` hypothesis), `qq` (the queue), and any generated `with` hypotheses (callee lookup facts) — are in context when your tactics run. Do not `intro` them again; refer to them by name. `hw` is how a body uses the `requires` fact (`Int.toNat_of_nonneg hw` in `range_proof`, `core.ff`).
