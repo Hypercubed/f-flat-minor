@@ -223,6 +223,7 @@ def main():
             failures.append(f"snapshot-parse: missing {needle!r}\n{out}")
     for absent in ("outside a definition body",
                    "does not match an effect input slot",
+                   "cannot appear in the outputs",
                    'unbound name "A\'"'):
         if absent in out:
             failures.append(f"snapshot-parse: unexpected {absent!r}\n{out}")

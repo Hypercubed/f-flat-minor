@@ -1465,14 +1465,18 @@ def _validate_snapshot_bounds(word, snaps, effect_cases, src_path=None):
             elif e not in ("...", "∅"):
                 for v in _expr_idents(e):
                     bound.add(v)
-        # Rests a quotation shorthand `[A -- C]` may expand with:
-        # every named rest in the inputs (including slot sides,
-        # where parse_effect put the expanded spelling), plus the
-        # anonymous `rest` parse_effect uses when none is named.
-        slot_rests = {"rest"}
+        # Rests a quotation shorthand `[A -- C]` may expand with,
+        # in input order: every named rest in the inputs (including
+        # slot sides, where parse_effect put the expanded
+        # spelling), plus the anonymous `rest` parse_effect uses
+        # when none is named.
+        slot_rests = []
         for e in in_elems:
-            slot_rests.update(
-                re.findall(r"\.\.([A-Za-z_][A-Za-z0-9_']*)", e))
+            for r in re.findall(r"\.\.([A-Za-z_][A-Za-z0-9_']*)", e):
+                if r not in slot_rests:
+                    slot_rests.append(r)
+        if "rest" not in slot_rests:
+            slot_rests.append("rest")
         effect_binders = set(bound)
         introduced = set()
         arm_witnesses = set()
@@ -1503,7 +1507,13 @@ def _validate_snapshot_bounds(word, snaps, effect_cases, src_path=None):
                 elif v not in witnesses:
                     witnesses.append(v)
 
-            for elem in snap.picture + (snap.queue or []):
+            picture_elems = [(snap.picture, i)
+                             for i in range(len(snap.picture))]
+            if snap.queue:
+                picture_elems += [(snap.queue, i)
+                                  for i in range(len(snap.queue))]
+            for elems, elem_idx in picture_elems:
+                elem = elems[elem_idx]
                 rest_name = _quot_rest_name(elem)
                 if rest_name is not None:
                     if rest_name not in bound:
@@ -1515,10 +1525,21 @@ def _validate_snapshot_bounds(word, snaps, effect_cases, src_path=None):
                     continue
                 if elem.startswith("["):
                     norm = re.sub(r"\s+", " ", elem.strip())
-                    if norm in slot_elems or any(
-                            re.sub(r"\s+", " ",
-                                   _expand_quot_shorthand(elem, r))
-                            in slot_elems for r in slot_rests):
+                    if norm in slot_elems:
+                        continue
+                    # The shorthand `[A -- C]` matches the expanded
+                    # slot `[..R A -- ..R C]`; normalize the picture
+                    # to the expanded spelling so segment emission
+                    # sees the same element either way.
+                    expanded = None
+                    for r in slot_rests:
+                        cand = _expand_quot_shorthand(elem, r)
+                        if cand != elem and re.sub(
+                                r"\s+", " ", cand) in slot_elems:
+                            expanded = cand
+                            break
+                    if expanded is not None:
+                        elems[elem_idx] = expanded
                         continue
                     s = _parse_quot_slot(elem)
                     if s is not None and s[0] == "cons_out":
