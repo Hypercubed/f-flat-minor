@@ -21,3 +21,7 @@ admw: bury /* @snapshot mid: C A B @by-axiom "trust bury" */ swap ; /* @effect a
 finproof: bury /* @snapshot mid: C A B */ swap ; /* @effect finproof: A B C == C B A @by-proof fbm_verify */
 
 finadm: bury /* @snapshot mid: C A B */ swap ; /* @effect finadm: A B C == C B A @by-axiom "trust swap" */
+
+++: 1 + ;
+
+litw: 0 swap ++ /* @snapshot span: 0 K' ensures K' = N + 1 ∧ 0 <= K' */ drop ; /* @effect litw: N == 0 requires 0 <= N */

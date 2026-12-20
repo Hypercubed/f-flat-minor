@@ -230,7 +230,7 @@ def main():
         failures.append("snapshot: expected exit 1 (wrong segment "
                         f"must fail), got 0\n{out}")
     for needle in (
-            "# proven 5, assumed 2",
+            "# proven 6, assumed 2",
             "ok 1 - rot: @snapshot after-bury (line 11)",
             "ok 3 - rot: A B C == C B A",
             "not ok 4 - wrong: @snapshot after-swap (line 13)",
@@ -244,6 +244,8 @@ def main():
             "ok 19 - finproof: @snapshot final segment",
             "ok 21 - finadm: @snapshot mid (line 23)",
             "# ASSUMED: segment final segment: \"trust swap\"",
+            "ok 24 - litw: @snapshot span (line 27)",
+            "ok 26 - litw: N == 0",
     ):
         if needle not in out:
             failures.append(f"snapshot: missing {needle!r}\n{out}")

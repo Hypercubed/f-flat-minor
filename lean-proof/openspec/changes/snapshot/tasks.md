@@ -28,9 +28,9 @@
 
 ## 5. Pilots
 
-- [ ] 5.1 Choose pilots from current `@by-proof` words per design D7 (at least one shape-plus-arithmetic word, at least one wrapper word, plus `rot` as the notation example) and record the choice with current proof-macro sizes.
-- [ ] 5.2 Convert the pilots to snapshots, deleting or shrinking their proof macros, and record before/after proof-body sizes, segment counts, and which segments default automation closed. A pilot whose hand proof merely relocates is reported as a finding and addressed by stronger segment automation or better snapshot points before the change is called done.
-- [ ] 5.3 Confirm pilot word bodies and effect statements are unchanged except for added snapshot comments and removed or shrunk proof material, with per-file gates green for every touched file.
+- [x] 5.1 Choose pilots from current `@by-proof` words per design D7 (at least one shape-plus-arithmetic word, at least one wrapper word, plus `rot` as the notation example) and record the choice with current proof-macro sizes.
+- [x] 5.2 Convert the pilots to snapshots, deleting or shrinking their proof macros, and record before/after proof-body sizes, segment counts, and which segments default automation closed. A pilot whose hand proof merely relocates is reported as a finding and addressed by stronger segment automation or better snapshot points before the change is called done.
+- [x] 5.3 Confirm pilot word bodies and effect statements are unchanged except for added snapshot comments and removed or shrunk proof material, with per-file gates green for every touched file.
 
 ## 6. Docs and regression
 

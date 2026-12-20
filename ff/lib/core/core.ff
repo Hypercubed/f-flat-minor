@@ -32,7 +32,7 @@ dip: swap slip ; .inline /* @effect dip: ..R A [..R -- ..S] == ..S A */
 dipd: swap [dip] dip ; .inline /* @effect dipd: ..R A B [..R -- ..S] == ..S A B */
 dig: swapd swap ; .inline /* @effect dig: A B C == B C A */
 bury: swap swapd ; .inline /* @effect bury: A B C == C A B */
-rot: bury swap ; .inline /* @effect rot: A B C == C B A */
+rot: bury /* @snapshot after-bury: C A B */ swap ; .inline /* @effect rot: A B C == C B A */
 over: dupd swap ; .inline /* @effect over: A B == A B A */
 dup2: over over ; .inline /* @effect dup2: A B == A B A B */
 run: dup slip ; .inline /* @effect run: ..R [..R -- ..S] == ..S [..R -- ..S] */
@@ -90,6 +90,6 @@ loop: _loop drop ; /* @effect loop: A [X -- F X] N == iterates(F,N,A) [X -- F X]
 times: loop drop ; /* @effect times: A [X -- F X] N == iterates(F,N,A) when 0 <= N */
 seq: swap times ; /* @effect seq: A N [X -- F X] == iterates(F,N,A) when 0 <= N */
 
-range: over - [succ] seq ; /* @effect range: A B == intRange(A,B+1) when 0 <= B - A @by-proof range_proof */
+range: over - /* @snapshot span: A K' ensures K' = B - A ∧ A + K'.toNat = B ∧ 0 <= K' */ [succ] seq ; /* @effect range: A B == intRange(A,B+1) when 0 <= B - A @by-proof fbm_verify [seq_effect, succ_effect] */
 
-count: 0 swap ++ [succ] seq drop ; /* @effect count: N == intRange(0,N+1) when 0 <= N @by-proof count_proof */
+count: 0 swap ++ /* @snapshot span: 0 K' ensures K' = N + 1 ∧ K'.toNat = N + 1 ∧ 0 <= K' */ [succ] seq drop ; /* @effect count: N == intRange(0,N+1) when 0 <= N @by-proof fbm_verify [seq_effect, succ_effect] */

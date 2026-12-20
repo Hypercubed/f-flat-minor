@@ -2834,14 +2834,30 @@ def FbmVerify.progFirstTwo (prog : Expr) : MetaM (Option Name × Option Name) :=
     matches (a one-token or unknown-second program can only match
     by `isDefEq`, which fails fast on length mismatch). Built once
     per proof by the caller. -/
+/- Per-candidate two-token prefix cache, shared across proofs in
+    one generated file: a candidate theorem's program prefix never
+    changes once the theorem exists, but recomputing it
+    (`lemmaProg` + `whnf` over append chains of `Prog` defs) for
+    every candidate in every proof times out on exp-scale files
+    (the `icosh` snapshot segments: even `[push 0, swap]` spent
+    its whole heartbeat budget rebuilding the index). -/
+initialize fbmProgIndexCache :
+    IO.Ref (Lean.NameMap (Option Name × Option Name)) ←
+  IO.mkRef {}
+
 def FbmVerify.indexSpecThms (thms : Array Name) :
     MetaM (Array ((Option Name × Option Name) × Array Name) × Array Name) := do
   let mut index : Array ((Option Name × Option Name) × Array Name) := #[]
   let mut unknown : Array Name := #[]
   for d in thms do
-    let (h1, h2) ← match ← FbmVerify.lemmaProg d with
-      | none => pure ((none : Option Name), (none : Option Name))
-      | some lp => FbmVerify.progFirstTwo lp
+    let (h1, h2) ← match (← fbmProgIndexCache.get).find? d with
+      | some hit => pure hit
+      | none => do
+        let computed ← match ← FbmVerify.lemmaProg d with
+          | none => pure ((none : Option Name), (none : Option Name))
+          | some lp => FbmVerify.progFirstTwo lp
+        fbmProgIndexCache.modify (·.insert d computed)
+        pure computed
     match h1 with
     | none => unknown := unknown.push d
     | some _ =>
@@ -2854,6 +2870,52 @@ def FbmVerify.indexSpecThms (thms : Array Name) :
           break
       if !found then index := index.push (key, #[d])
   return (index, unknown)
+
+/-- Side-goal closer for `tryAutoCallee` (snapshot pilots, design
+    D7): the simple closers cannot discharge two callee side-goal
+    shapes that snapshot segments routinely produce -- a pure
+    post-reconciliation goal (e.g. `SpecHist2 .. = intRange ..`
+    under snapshot facts, or `|Y - floor (10^0 * cosh X)| <= 1`
+    against a `floor (cosh X)` post), which `simp_all` closes from
+    the context, and a quotation-body hypothesis
+    (`∀ X R qr, Spec body ..`, e.g. `seq`'s `[succ]` body), which
+    a nested `fbm_verify` closes. Both are shape-guarded: an
+    unguarded `simp_all` in the side-closer list times out
+    `_loop`'s induction proof (it fires on lookup/program goals
+    at every auto-callee attempt), so `simp_all` runs only on
+    pure Eq/inequality goals mentioning no `lookup`, `Spec`,
+    token, or `Prog` constant, and the nested verify only on
+    `∀`-quantified `Spec` goals. Anything else fails, leaving
+    the caller's atomic rollback to discard the callee attempt. -/
+syntax "fbm_side_close" : tactic
+
+elab_rules : tactic
+  | `(tactic| fbm_side_close) => do
+    let g ← getMainGoal
+    let ty ← FbmVerify.goalTy g
+    let isForallSpec ← forallTelescope ty fun _ body =>
+      pure (body.getAppFn.isConstOf `Spec ||
+        body.getAppFn.isConstOf `SpecExact)
+    if isForallSpec && ty.isForall then
+      evalTactic (← `(tactic| intros; fbm_verify))
+    else
+      let fn := ty.getAppFn
+      let pureHead := fn.isConstOf `Eq || fn.isConstOf `LE.le ||
+        fn.isConstOf `LT.lt || fn.isConstOf `Ne ||
+        fn.isConstOf `And || fn.isConstOf `Or ||
+        fn.isConstOf `Not || fn.isConstOf `Iff
+      let badConst := ty.find? fun e => match e with
+        | .const n _ =>
+          let s := n.toString
+          s == "lookup" || s == "Spec" || s == "SpecExact" ||
+            s.startsWith "Tok." || s.endsWith "Prog"
+        | _ => false
+      if pureHead && badConst.isNone then
+        evalTactic (← `(tactic| first | simpa | simp_all))
+      else if ty.isForall then
+        evalTactic (← `(tactic| intros; first | omega | fbm_verify))
+      else
+        throwError "fbm_side_close: goal shape not side-closeable"
 
 /-- Auto-apply a callee `Spec` lemma (no-dep compositional).
     The candidate list is computed once per proof (caller passes the
@@ -2917,10 +2979,47 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
       let t : Term ← `(term| $(mkIdent d))
       let ok ← FbmVerify.atomic do
         try
-          evalTactic (← `(tactic| apply $t <;> (first | rfl | assumption | contradiction | omega | decide)))
+          evalTactic (← `(tactic| apply $t <;> (first | rfl | assumption | contradiction | omega | fbm_side_close | decide)))
           return true
         catch _ => return false
       if ok then return true
+      -- Quotation-body callees (`seq`, `times`, `loop`, ...): the
+      -- strict attempt cannot close the `∀ X R qr, Spec body ..`
+      -- hypothesis plus the post-reconciliation goal in one
+      -- combinator pass, yet the main loop closes both (intro +
+      -- body callee, `simp_all` on the pure goal) -- exactly how
+      -- an explicit dep (`fbm_verify [seq_effect, succ_effect]`,
+      -- the old `range`/`count` macros) already commits. Mirror
+      -- that commit for auto-callees, guarded to attempts whose
+      -- side goals are all main-loop shapes and at least one is
+      -- a quotation-body hypothesis, so sibling-case attempts
+      -- without a body hypothesis keep strict backtracking.
+      let okBody ← FbmVerify.atomic do
+        try
+          evalTactic (← `(tactic| apply $t))
+          let gs ← getGoals
+          let mut hasBody := false
+          let mut allOk := true
+          for g in gs do
+            if ← g.isAssigned then continue
+            let ty ← FbmVerify.goalTy g
+            let isForallSpec ← forallTelescope ty fun _ body =>
+              pure (body.getAppFn.isConstOf `Spec ||
+                body.getAppFn.isConstOf `SpecExact)
+            if isForallSpec && ty.isForall then
+              hasBody := true
+            else
+              let fn := ty.getAppFn
+              let okShape := ty.isSort || ty.isForall ||
+                fn.isConstOf `Spec || fn.isConstOf `SpecExact ||
+                fn.isConstOf `Eq || fn.isConstOf `LE.le ||
+                fn.isConstOf `LT.lt || fn.isConstOf `Ne ||
+                fn.isConstOf `And || fn.isConstOf `Or ||
+                fn.isConstOf `Not || fn.isConstOf `Iff
+              if !okShape then allOk := false
+          return hasBody && allOk
+        catch _ => return false
+      if okBody then return true
     return false
   catch _ => return false
 

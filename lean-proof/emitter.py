@@ -3623,6 +3623,8 @@ _MACRO_STOPLIST = {
     "shl", "shr", "min", "max", "gcd", "sqrt", "Fbm", "SpecHist2",
     "SpecIter", "intRange", "iterates", "fact", "ilog2", "ilog10",
     "hornerP", "hornerQ", "nexpCalc", "nexpM", "nexpK", "Tok",
+    "exp", "cosh", "sinh", "atan", "atan_ratio", "atanh",
+    "atanh_ratio", "ln", "log10", "log2", "pi", "cbrt", "floor",
     "IOAction", "List", "Int", "Nat", "Stack", "Oracle", "In", "Defs",
     "Spec", "True", "False", "hw", "qq", "defs", "rest", "tail", "o",
     # Lean keywords appearing in translated expressions; the macro's
@@ -4393,12 +4395,20 @@ def _binder_info(synth):
     fresh = []
     if ensures is not None:
         for e in outs:
-            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", e):
-                if e not in in_cands and e in ens_cands \
-                        and e not in with_names \
-                        and e not in _MACRO_STOPLIST \
-                        and e != rest_name and e not in fresh:
-                    fresh.append(e)
+            # Bare output elements, plus primed witnesses inside a
+            # rendered stack term (prepare() collapses a picture
+            # with a literal element, e.g. `0 K'`, into one
+            # `[(K')] ++ [(0)] ++ (rest)` element; the primed
+            # witness is still existential in the segment post).
+            cands = [e] if re.fullmatch(
+                r"[A-Za-z_][A-Za-z0-9_']*", e) else [
+                v for v in idents_of(e) if v.endswith("'")]
+            for v in cands:
+                if v not in in_cands and v in ens_cands \
+                        and v not in with_names \
+                        and v not in _MACRO_STOPLIST \
+                        and v != rest_name and v not in fresh:
+                    fresh.append(v)
     vars_ = []
     for text in ins + outs + ([cond] if cond else []) + \
             ([ensures] if ensures else []):
