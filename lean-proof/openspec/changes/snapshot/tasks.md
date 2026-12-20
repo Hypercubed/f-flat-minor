@@ -2,9 +2,9 @@
 
 ## 1. Probe segment obligations
 
-- [ ] 1.1 Hand-write segment obligations and composition for `rot` with a snapshot after `bury`, one branch word with a snapshot inside an arm and one after the merge, and one recursive word with an invariant snapshot and a `decreases` measure. Confirm `Spec.seq` / `execQ_append` compose every shape, or name and prove the exact additional composition lemma needed. Record findings in design.md before emitter work.
-- [ ] 1.2 Confirm snapshot picture spellings against current effect notation: framed rest, preserved queue, exact-stack and exact-queue markers, queue picture after `|`. Decide `ensures` versus `where` aliasing per design D2 and record the decision.
-- [ ] 1.3 Confirm segment emission route: reuse `fbm_effect` statement machinery per segment where the shape allows, or a sibling segment declaration in `Fbm/EffectMacro.lean` where it does not. The final effect statement must remain unchanged either way.
+- [x] 1.1 Hand-write segment obligations and composition for `rot` with a snapshot after `bury`, one branch word with a snapshot inside an arm and one after the merge, and one recursive word with an invariant snapshot and a `decreases` measure. Confirm `Spec.seq` / `execQ_append` compose every shape, or name and prove the exact additional composition lemma needed. Record findings in design.md before emitter work. (Done 2026-12-20: `lean-proof/probes/snapshot-probe.lean`; verdict and findings in design.md "Probe findings". One additional lemma needed, `Spec.seqMid` for non-equational `ensures`, proved in the probe.)
+- [x] 1.2 Confirm snapshot picture spellings against current effect notation: framed rest, preserved queue, exact-stack and exact-queue markers, queue picture after `|`. Decide `ensures` versus `where` aliasing per design D2 and record the decision. (Done 2026-12-20: spellings confirmed in design.md probe findings; `where` alias accepted via the emitter's existing normalization.)
+- [x] 1.3 Confirm segment emission route: reuse `fbm_effect` statement machinery per segment where the shape allows, or a sibling segment declaration in `Fbm/EffectMacro.lean` where it does not. The final effect statement must remain unchanged either way. (Done 2026-12-20: reuse `fbm_effect` where the shape allows; raw `Spec` statement for non-equational-`ensures` segments and duplicate-output pictures, per probe findings.)
 
 ## 2. Parse snapshots and segment bodies
 
