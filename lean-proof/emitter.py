@@ -1915,7 +1915,9 @@ def parse_definitions(text):
 
 def _is_list_splice_elem(elem):
     e = elem.strip()
-    if re.fullmatch(r"[a-z][A-Za-z0-9_']*", e):
+    if re.fullmatch(r"[a-z][A-Za-z0-9_]*", e):
+        # A primed lowercase name is a scalar witness (snapshot
+        # pictures), not a list splice.
         return True
     m = re.match(r"^([A-Za-z_][A-Za-z0-9_']*)\s*\(", e)
     if m and m.group(1) in KNOWN_LIST_FUNCS:
@@ -2462,6 +2464,22 @@ class Effect:
         self.ensures_lean_raw = None
         self.cond_lean = None
         self.head = "Spec"
+        # Snapshot segment overrides: a synthetic segment Effect
+        # reuses the general statement machinery with its own theorem
+        # name, segment Prog application, and provenance doc comment.
+        self.theorem_name = None
+        self.prog_app_override = None
+        self.doc_override = None
+        self.force_general = False
+        self.force_flag = ...  # ... = decide as today; else flag/None
+        self.by_proof_generated = False
+        self.snapshot_assumed = False
+        self.snapshot_assumed_labels = []
+        self.snap_with_items = []
+        self.snap_ins = []
+        self.snap_outs = []
+        self.has_snapshots = False
+        self.snapshots = None
 
     def problem(self, msg):
         self.problems.append(f"{self.name}: {msg}")
@@ -2479,7 +2497,7 @@ class Effect:
         except ValueError as ex:
             return self.problem(str(ex))
         self.prog, self.lits, self.raw_lits = prog, lits, raw_lits
-        if self.by_shape is not None:
+        if self.by_shape is not None and not self.has_snapshots:
             # Shape-only axiom: only the Prog is needed. Skip the
             # head/IO/literal-body computation and the slot processing
             # (no body processing, no callee hypotheses, no requires).
@@ -2968,6 +2986,8 @@ class Effect:
         return self.spec_lit_bodies
 
     def _prog_app(self):
+        if self.prog_app_override is not None:
+            return self.prog_app_override
         lits = self.gen.prog_lits.get(self.name, [])
         self_args = "".join(f" {v}" for v in self.gen.prog_self_vars.get(self.name, []))
         lit_args = "".join(f" lit{i}" for i in range(len(lits)))
@@ -2996,9 +3016,9 @@ class Effect:
     def emit(self):
         """Write the doc comment and the `fbm_effect` declaration.
         Returns True when a declaration was emitted."""
-        if self.by_shape is not None:
+        if self.by_shape is not None and not self.force_general:
             return self._emit_shape()
-        if self.name in ("eval", "cons", "?"):
+        if self.name in ("eval", "cons", "?") and not self.force_general:
             return self._emit_quot()
         return self._emit_general()
 
@@ -3045,12 +3065,13 @@ class Effect:
         except (ExprError, ValueError) as ex:
             return self.problem(str(ex))
         just = self.by_shape.replace("\\", "\\\\").replace('"', '\\"')
-        parts = [f"fbm_effect {self.ln}_effect{suffix}", prog]
+        parts = [f"fbm_effect {self.theorem_name or f'{self.ln}_effect{suffix}'}", prog]
         if with_items:
             parts.append("with " + with_items)
         parts.append(f'@by-shape "{just}"')
         self.out_lines.append(f"-- ASSUMED: {self.by_shape}")
-        self.out_lines.append(f"/- {name}: @effect {self.effect_body} -/")
+        self.out_lines.append(self.doc_override or
+                              f"/- {name}: @effect {self.effect_body} -/")
         self.out_lines.append(" ".join(parts)
                                + " : " + ins
                                + " == " + outs)
@@ -3465,14 +3486,21 @@ class Effect:
             with_items.extend(c_binders)
             with_items.extend(c_hyps)
         # --- statement parts. ---
-        parts = [f"fbm_effect {self.ln}_effect{self.suffix}", self._prog_app()]
+        self.snap_ins = list(ins)
+        self.snap_outs = list(outs)
+        self.snap_with_items = list(with_items)
+        parts = [f"fbm_effect {self.theorem_name or f'{self.ln}_effect{self.suffix}'}",
+                 self._prog_app()]
         if self.cond_lean is not None:
             parts.append(f"requires {self.cond_lean}")
         if self.ensures_lean is not None:
             parts.append(f"ensures ({self.ensures_lean})")
         elif self.ensures_lean_raw is not None:
             parts.append(f"ensures ({self.ensures_lean_raw})")
-        if self.is_error:
+        if self.force_flag is not ...:
+            if self.force_flag is not None:
+                parts.append(self.force_flag)
+        elif self.is_error:
             parts.append("error")
         elif self.by_induction is not None and self.head == "SpecExact":
             parts.append("exact")
@@ -3504,10 +3532,21 @@ class Effect:
             # substitute this word's own Prog name. A bare proof-macro
             # reference is exempt: the name is the macro's, even when
             # it happens to end in `Prog`.
-            if not self.by_proof_macro:
+            if not self.by_proof_macro and not self.by_proof_generated:
                 tac = re.sub(r"[A-Za-z_][A-Za-z0-9_']*Prog",
                              f"{self.ln}Prog", tac)
-            parts.append(f"@by-proof ({tac})" if tac else "@by-proof (skip)")
+            if tac and "\n" in tac and self.by_proof_generated:
+                # A generated multi-line tactic (snapshot composition)
+                # cannot ride the parenthesised one-line form: the
+                # tacticSeq inside parens ends at the first newline.
+                # Emit it unparenthesised and indented; the stack
+                # colon goes on its own line below.
+                indented = "\n".join(
+                    "  " + line if line.strip() else line
+                    for line in tac.splitlines())
+                parts.append("@by-proof\n" + indented)
+            else:
+                parts.append(f"@by-proof ({tac})" if tac else "@by-proof (skip)")
         elif self.by_assume is not None:
             just = self.by_assume.replace("\\", "\\\\").replace('"', '\\"')
             parts.append(f'@by-axiom "{just}"')
@@ -3524,11 +3563,1747 @@ class Effect:
             parts.append(f"@by-proof (fbm_verify [{self.ln}Prog])")
         if self.by_assume is not None:
             self.out_lines.append(f"-- ASSUMED: {self.by_assume}")
-        self.out_lines.append(f"/- {self.name}: @effect {self.effect_body} -/")
-        self.out_lines.append(" ".join(parts)
-                               + " : " + " ".join(ins)
-                               + " == " + " ".join(outs))
+        elif self.snapshot_assumed:
+            self.out_lines.append(
+                "-- ASSUMED: segment "
+                + "; segment ".join(self.snapshot_assumed_labels))
+        self.out_lines.append(self.doc_override or
+                              f"/- {self.name}: @effect {self.effect_body} -/")
+        joined = " ".join(parts)
+        if "\n" in joined:
+            self.out_lines.append(
+                joined + "\n  : " + " ".join(ins)
+                + " == " + " ".join(outs))
+        else:
+            self.out_lines.append(joined
+                                   + " : " + " ".join(ins)
+                                   + " == " + " ".join(outs))
         return True
+
+
+# ---------------------------------------------------------------------------
+# Snapshot segment emission (snapshot change, tasks 3.1-3.5).
+#
+# A snapshotted body is proved as segment obligations composed to the
+# unchanged final @effect statement. Each segment obligation is a
+# synthetic Effect reusing the general statement machinery (task 1.3:
+# `fbm_effect` where the picture shape allows, a raw `Spec` statement
+# where it does not -- queue assertions, lowercase/compound/literal
+# picture elements that the macro's element splitter would glue into
+# applications, and @by-shape segments). Segment programs are named
+# Prog definitions (a parenthesised prog applied to a literal argument
+# silently elaborates a sorry program, per the probe). Composition is
+# `Spec.seqMid` (predicate midpoint: existential witnesses plus
+# ensures facts) with the final segment rebuilding the effect post.
+# Cumulative ensures facts ride every segment post so they survive
+# composition bullets; the final segment post is the effect post.
+#
+# A snapshot inside a quotation immediately executed by `?`/`eval`
+# splits the arm; the conditional/eval unit must be isolated as its
+# own top-level segment by snapshots (or the effect boundaries), and
+# its proof plugs the arm segment chain into `Spec.cond_nonzero_post`
+# / `Spec.eval_post` concrete hbody (not branch effect theorems).
+# A proof clause on the merge snapshot (or the @effect, when the unit
+# is the final segment) covers the final arm segment, mirroring the
+# final-segment rule one level in.
+#
+# Recursive words: a `decreases` snapshot (or an @by-induction clause
+# on the recursive segment) generates a strong-induction composition
+# over the whole word, with the recursive-call segment (isolated as
+# exactly the self call) discharged from the induction hypothesis
+# through `Spec.call`, and a separate strict-decrease obligation.
+# ---------------------------------------------------------------------------
+
+class _SnapProblem(ValueError):
+    """A clean problem with a snapshotted word's segment emission."""
+
+
+_MACRO_STOPLIST = {
+    "length", "toNat", "tmod", "tdiv", "land", "lor", "xor", "lnot",
+    "shl", "shr", "min", "max", "gcd", "sqrt", "Fbm", "SpecHist2",
+    "SpecIter", "intRange", "iterates", "fact", "ilog2", "ilog10",
+    "hornerP", "hornerQ", "nexpCalc", "nexpM", "nexpK", "Tok",
+    "IOAction", "List", "Int", "Nat", "Stack", "Oracle", "In", "Defs",
+    "Spec", "True", "False", "hw", "qq", "defs", "rest", "tail", "o",
+    # Lean keywords appearing in translated expressions; the macro's
+    # syntax-level ident collection never sees these as idents.
+    "if", "then", "else", "fun", "let", "match", "with", "by",
+    "have", "show", "exact", "intro", "obtain", "refine", "rw",
+}
+
+
+class _Seg:
+    def __init__(self, **kw):
+        self.kind = "top"          # top / arm / cond / eval
+        self.tokens = []
+        self.lit_offset = 0
+        self.in_elems = []
+        self.in_queue = None
+        self.out_elems = []
+        self.out_queue = None
+        self.ending = None         # ending Snapshot, or None (final)
+        self.clause_kind = None
+        self.clause = None
+        self.clause_macro = False
+        self.facts_before = []     # [(fact_name, lean_term)]
+        self.ensures_entries = []  # post ensures [(fact_name, lean)]
+        self.where_text = None
+        self.arm_group = None
+        self.generated_proof = None
+        self.inline_induction = False
+        self.admitted = None       # justification label, or None
+        self.synth = None
+        self.binder_info = None
+        self.raw = False
+        for k, v in kw.items():
+            setattr(self, k, v)
+
+
+def _snap_label_ident(snap):
+    return snap.label.replace("-", "_")
+
+
+def _raw_token_expansion(tok):
+    ints = _char_literal_ints(tok)
+    return len(ints) if ints is not None else 1
+
+
+def _raw_index_to_defs(raw_toks, raw_index):
+    return sum(_raw_token_expansion(t) for t in raw_toks[:raw_index])
+
+
+def _body_raw_tokens(text, word):
+    masked = _mask_comments(text)
+    span = None
+    for w, start, end in _definition_spans(masked):
+        if w == word:
+            span = (start, end)
+    if span is None:
+        raise _SnapProblem(f"{word}: no definition body for @snapshot")
+    return _split_bracketed(masked[span[0]:span[1]])
+
+
+def _lit_consumption(gen, word, tok):
+    if isinstance(tok, str) and tok.startswith("["):
+        inner = _literal_inner_tokens(tok)
+        _p, inner_lits, _r = _inline_tokens(
+            inner, gen.defs, (word,), gen.frontier)
+        return len(inner_lits) + 1
+    if isinstance(tok, str) and tok in gen.defs and tok not in PRIMS \
+            and tok != word and tok not in gen.frontier:
+        _p, lits, _r = gen.compute_prog(tok)
+        return len(lits)
+    return 0
+
+
+def _segment_prog(gen, word, tokens, lit_offset):
+    """(parts, self_vars, lit_vars) for a token slice, mirroring
+    `Gen.comp_prog_lean` token by token with global lit indices."""
+    parts = []
+    self_vars = set()
+    lit_vars = set()
+    next_lit = lit_offset
+    for tok in tokens:
+        if isinstance(tok, str) and tok.startswith("["):
+            inner = _literal_inner_tokens(tok)
+            _p, inner_lits, _r = _inline_tokens(
+                inner, gen.defs, (word,), gen.frontier)
+            m = len(inner_lits)
+            parts.append(f"[Tok.push lit{next_lit + m}]")
+            lit_vars.add(next_lit + m)
+            next_lit += m + 1
+        elif isinstance(tok, int) or tok in PRIMS:
+            parts.append(f"[{_tok_lean(tok)}]")
+        elif isinstance(tok, str) and tok in gen.defs:
+            if tok == word or tok in gen.frontier:
+                parts.append(f"[Tok.call {_self_var(tok)}]")
+                self_vars.add(_self_var(tok))
+                continue
+            _p, wlits, _r = gen.compute_prog(tok)
+            m = len(wlits)
+            wln = lean_name(tok)
+            wself = gen.prog_self_vars.get(tok, [])
+            self_vars.update(wself)
+            args = list(wself) + [f"lit{next_lit + k}" for k in range(m)]
+            lit_vars.update(next_lit + k for k in range(m))
+            parts.append(wln + "Prog" + (" " + " ".join(args) if args else ""))
+            next_lit += m
+        else:
+            raise _SnapProblem(f"{word}: unsupported token {tok!r} "
+                               f"in a snapshot segment")
+    return parts, sorted(self_vars), sorted(lit_vars)
+
+
+def _prog_def_line(name, parts, self_vars, lit_vars):
+    binders = "".join(f" ({v} : Int)" for v in self_vars)
+    if lit_vars:
+        binders += f" ({' '.join(f'lit{k}' for k in lit_vars)} : Int)"
+    body = " ++ ".join(parts) if parts else "[]"
+    return f"def {name}{binders} : List Tok := {body}"
+
+
+def _prog_app(name, self_vars, lit_vars):
+    args = list(self_vars) + [f"lit{k}" for k in lit_vars]
+    return name + (" " + " ".join(args) if args else "")
+
+
+def _ensures_entries(snap):
+    """[(fact_name, lean_term)] for a snapshot's ensures clause plus
+    weak-witness equalities for witnesses the ensures does not
+    reference (so the witness is existential in the segment post)."""
+    entries = []
+    label = _snap_label_ident(snap)
+    referenced = set(_expr_idents(snap.ensures))
+    if snap.ensures is not None:
+        try:
+            lean = translate_expr(snap.ensures)
+        except ExprError as ex:
+            raise _SnapProblem(
+                f"{snap.word}: {snap.describe()} (line {snap.line}): "
+                f"ensures: {ex}")
+        entries.append((f"hfact_{label}_ensures", f"({lean})"))
+    for w in snap.witnesses:
+        if w not in referenced:
+            entries.append((f"hfact_{label}_{w.rstrip(chr(39))}",
+                            f"({w} = {w})"))
+    return entries
+
+
+def _join_props(terms):
+    return " ∧ ".join(terms) if terms else None
+
+
+def _picture_rest_name(elems):
+    for e in elems:
+        r = _quot_rest_name(e)
+        if r is not None:
+            return r
+    return None
+
+
+def _queue_preserved(queue):
+    return queue is None or queue == ["..."] or queue == ["..qq"]
+
+
+def _picture_raw_trigger(elems, queue):
+    """True when the macro element splitter cannot state this
+    picture: a non-preserved queue assertion, or a picture element
+    that is not a bare uppercase-initial identifier / rest marker /
+    slot element (lowercase, compound, and literal elements glue
+    into applications in `fbm_effect`)."""
+    if not _queue_preserved(queue):
+        return True
+    for e in elems:
+        if e in ("...", "∅") or _quot_rest_name(e) is not None:
+            continue
+        if e.startswith("["):
+            continue
+        if re.fullmatch(r"[A-Z][A-Za-z0-9_']*", e):
+            continue
+        return True
+    return False
+
+
+def _tokens_contain_word(tokens, word):
+    for tok in tokens:
+        if tok == word:
+            return True
+        if isinstance(tok, str) and tok.startswith("["):
+            try:
+                inner = _literal_inner_tokens(tok)
+            except ValueError:
+                continue
+            if _tokens_contain_word(inner, word):
+                return True
+    return False
+
+
+
+
+def _snapshot_plan(ctx, snaps, text):
+    """Segment a snapshotted word for one effect case. Returns a
+    plan dict with top segments (arm groups attached to cond/eval
+    segments), induction info, and decrease info. Raises
+    _SnapProblem for unsupported shapes."""
+    gen = ctx.gen
+    word = ctx.name
+    if ctx.is_error:
+        raise _SnapProblem(
+            f"{word}: @snapshot in an ERROR effect case is not "
+            f"supported yet (no SpecErr segment composition lemma)")
+    flat = [t for t in ctx.prog if isinstance(t, str)]
+    io_used = [t for t in flat if t in IO_PRIMS]
+    if io_used:
+        raise _SnapProblem(
+            f"{word}: @snapshot in a word using IO primitive "
+            f"{io_used[0]!r} is not supported (SpecIO has no "
+            f"composition lemma; snapshots are restricted to "
+            f"non-IO words in this change)")
+    all_witnesses = {w for snap in snaps for w in snap.witnesses}
+    for snap in snaps:
+        for elem in snap.picture + (snap.queue or []):
+            s = _parse_quot_slot(elem)
+            if s is not None and s[0] == "cons_out":
+                raise _SnapProblem(
+                    f"{word}: {snap.describe()} (line {snap.line}): "
+                    f"cons-output picture element {elem!r} is not "
+                    f"supported in a snapshot picture")
+            if _is_list_splice_elem(elem) and not elem.startswith("[") \
+                    and not elem.endswith("'") \
+                    and elem not in all_witnesses:
+                raise _SnapProblem(
+                    f"{word}: {snap.describe()} (line {snap.line}): "
+                    f"list-splice picture element {elem!r} is not "
+                    f"supported in a snapshot picture")
+    body_tokens = gen.defs[word]
+    raw_toks = _body_raw_tokens(text, word)
+    top_snaps = [s for s in snaps if s.placement[0] == "top"]
+    arm_snaps = {}
+    for s in snaps:
+        if s.placement[0] == "arm":
+            arm_snaps.setdefault(s.placement[1], []).append(s)
+    # Lit offset at each top-level token index.
+    lit_offsets = []
+    acc = 0
+    for tok in body_tokens:
+        lit_offsets.append(acc)
+        acc += _lit_consumption(gen, word, tok)
+    lit_offsets.append(acc)
+    # Top-level segments.
+    bounds = []
+    prev_index = 0
+    prev_snap = None
+    for snap in top_snaps:
+        idx = _raw_index_to_defs(raw_toks, snap.placement[1])
+        bounds.append((prev_index, idx, snap))
+        prev_index = idx
+        prev_snap = snap
+    bounds.append((prev_index, len(body_tokens), None))
+    top_segs = []
+    facts = []
+    for seg_i, (start, end, ending) in enumerate(bounds):
+        is_final = ending is None
+        if seg_i == 0:
+            in_elems, in_queue = list(ctx.in_elems), None
+        else:
+            prev = bounds[seg_i - 1][2]
+            in_elems, in_queue = list(prev.picture), prev.queue
+        if is_final:
+            out_elems, out_queue = list(ctx.out_elems), None
+            clause_kind, clause, clause_macro = (
+                _clause_of_effect(ctx))
+            ensures_entries = []
+            where_text = ctx.where_text
+        else:
+            out_elems, out_queue = list(ending.picture), ending.queue
+            clause_kind, clause, clause_macro = (
+                ending.clause_kind, ending.clause, ending.clause_macro)
+            ensures_entries = facts + _ensures_entries(ending)
+            where_text = None
+        seg = _Seg(
+            kind="top", tokens=body_tokens[start:end],
+            lit_offset=lit_offsets[start],
+            in_elems=in_elems, in_queue=in_queue,
+            out_elems=out_elems, out_queue=out_queue,
+            ending=ending, clause_kind=clause_kind, clause=clause,
+            clause_macro=clause_macro, facts_before=list(facts),
+            ensures_entries=ensures_entries, where_text=where_text,
+            is_final=is_final, seg_index=seg_i,
+            token_start=start, token_end=end)
+        top_segs.append(seg)
+        if ending is not None:
+            facts = facts + _ensures_entries(ending)
+    # Arm groups: the cond/eval unit must be its own top segment.
+    for quot_raw_index, group_snaps in arm_snaps.items():
+        quot_index = _raw_index_to_defs(raw_toks, quot_raw_index)
+        unit = group_snaps[0].placement[3]
+        host = None
+        for seg in top_segs:
+            if seg.token_start <= quot_index < seg.token_end:
+                host = seg
+                break
+        if host is None or host.tokens != [
+                body_tokens[quot_index],
+                "?" if unit == "cond" else "eval"]:
+            raise _SnapProblem(
+                f"{word}: @snapshot inside a conditional arm "
+                f"(line {group_snaps[0].line}) needs the "
+                f"{'`?`' if unit == 'cond' else '`eval`'} unit "
+                f"isolated as its own segment; add snapshots "
+                f"before and after it (or place it at the effect "
+                f"boundaries)")
+        host.kind = unit
+        quot_tok = body_tokens[quot_index]
+        inner_tokens = _literal_inner_tokens(quot_tok)
+        inner_raw = _split_bracketed(quot_tok[1:-1])
+        # Arm lit offsets start at the quotation's inner lit base.
+        arm_lit_offsets = []
+        acc = lit_offsets[quot_index]
+        for tok in inner_tokens:
+            arm_lit_offsets.append(acc)
+            acc += _lit_consumption(gen, word, tok)
+        arm_lit_offsets.append(acc)
+        if unit == "cond":
+            if not host.in_elems or _quot_rest_name(
+                    host.in_elems[-1]) is not None \
+                    or host.in_elems[-1].startswith("[") \
+                    or host.in_elems[-1] in ("...", "∅"):
+                raise _SnapProblem(
+                    f"{word}: @snapshot inside a conditional arm "
+                    f"(line {group_snaps[0].line}) needs the "
+                    f"segment input picture to name the flag as "
+                    f"its top element")
+            flag_elem = host.in_elems[-1]
+            arm_in_elems = host.in_elems[:-1]
+        else:
+            flag_elem = None
+            arm_in_elems = list(host.in_elems)
+        arm_bounds = []
+        prev_index = 0
+        for snap in group_snaps:
+            idx = _raw_index_to_defs(inner_raw, snap.placement[2])
+            arm_bounds.append((prev_index, idx, snap))
+            prev_index = idx
+        arm_bounds.append((prev_index, len(inner_tokens), None))
+        arm_segs = []
+        arm_facts = []
+        for seg_i, (start, end, ending) in enumerate(arm_bounds):
+            is_arm_final = ending is None
+            if seg_i == 0:
+                in_elems, in_queue = list(arm_in_elems), host.in_queue
+            else:
+                prev = arm_bounds[seg_i - 1][2]
+                in_elems, in_queue = list(prev.picture), prev.queue
+            if is_arm_final:
+                out_elems, out_queue = list(host.out_elems), host.out_queue
+                clause_kind, clause, clause_macro = (
+                    host.clause_kind, host.clause, host.clause_macro)
+                # Final arm post is the host segment post: merge
+                # ensures entries, or the effect ensures when the
+                # host is the final segment. Arm facts are carried
+                # in requires, not re-asserted in the post.
+                if host.ending is not None:
+                    ensures_entries = _ensures_entries(host.ending)
+                elif ctx.ensures_lean is not None:
+                    ensures_entries = [(
+                        "hfact_effect_ensures",
+                        f"({ctx.ensures_lean})")]
+                elif ctx.ensures_lean_raw is not None:
+                    ensures_entries = [(
+                        "hfact_effect_ensures",
+                        f"({ctx.ensures_lean_raw})")]
+                else:
+                    ensures_entries = []
+                where_text = host.where_text
+            else:
+                out_elems, out_queue = list(ending.picture), ending.queue
+                clause_kind, clause, clause_macro = (
+                    ending.clause_kind, ending.clause,
+                    ending.clause_macro)
+                ensures_entries = arm_facts + _ensures_entries(ending)
+                where_text = None
+            seg = _Seg(
+                kind="arm", tokens=inner_tokens[start:end],
+                lit_offset=arm_lit_offsets[start],
+                in_elems=in_elems, in_queue=in_queue,
+                out_elems=out_elems, out_queue=out_queue,
+                ending=ending, clause_kind=clause_kind, clause=clause,
+                clause_macro=clause_macro,
+                facts_before=list(arm_facts),
+                ensures_entries=ensures_entries,
+                where_text=where_text, is_final=is_arm_final,
+                seg_index=seg_i, host=host)
+            arm_segs.append(seg)
+            if ending is not None:
+                arm_facts = arm_facts + _ensures_entries(ending)
+        host.arm_group = {
+            "unit": unit, "flag_elem": flag_elem,
+            "quot_index": quot_index, "arm_segs": arm_segs,
+            "arm_in_elems": arm_in_elems,
+        }
+        # The host segment proof is generated composition; its
+        # clause covered the final arm segment.
+        host.clause_kind = None
+        host.clause = None
+        host.clause_macro = False
+    plan = {"top_segs": top_segs, "snaps": snaps}
+    _snapshot_induction_info(ctx, plan)
+    return plan
+
+
+def _clause_of_effect(ctx):
+    if ctx.by_proof is not None:
+        return "by-proof", ctx.by_proof, ctx.by_proof_macro
+    if ctx.by_induction is not None:
+        return "by-induction", ctx.by_induction, False
+    if ctx.by_assume is not None:
+        return "assume", ctx.by_assume, False
+    if ctx.by_shape is not None:
+        return "by-shape", ctx.by_shape, False
+    return None, None, False
+
+
+def _all_segs(plan):
+    out = []
+    for seg in plan["top_segs"]:
+        out.append(seg)
+        if seg.arm_group:
+            out.extend(seg.arm_group["arm_segs"])
+    return out
+
+
+def _snapshot_induction_info(ctx, plan):
+    """Decreases validation (task 3.5) and induction-mode detection.
+    Sets plan["induction"] / plan["decrease"] or raises."""
+    gen = ctx.gen
+    word = ctx.name
+    snaps = plan["snaps"]
+    decreases_snaps = [s for s in snaps if s.decreases is not None]
+    # Following segment for each snapshot, for decreases validation.
+    following = {}
+    for seg in plan["top_segs"]:
+        if seg.ending is not None:
+            nxt = plan["top_segs"][seg.seg_index + 1]
+            following[id(seg.ending)] = nxt
+        if seg.arm_group:
+            arm_segs = seg.arm_group["arm_segs"]
+            for aseg in arm_segs:
+                if aseg.ending is not None:
+                    following[id(aseg.ending)] = \
+                        arm_segs[aseg.seg_index + 1]
+    for snap in decreases_snaps:
+        where = f"{word}: {snap.describe()} (line {snap.line})"
+        if word not in gen.rec_words:
+            raise _SnapProblem(
+                f"{where}: decreases is only allowed in a recursive "
+                f"word, and {word} is not recursive")
+        nxt = following.get(id(snap))
+        if nxt is None or not _tokens_contain_word(nxt.tokens, word):
+            raise _SnapProblem(
+                f"{where}: decreases is only allowed on a snapshot "
+                f"whose following segment contains a recursive call "
+                f"to {word}")
+        try:
+            translate_expr(snap.decreases)
+        except ExprError as ex:
+            raise _SnapProblem(
+                f"{where}: decreases measure is not consumable: {ex}")
+    # Recursive segments.
+    rec_segs = []
+    rec_other = []
+    for seg in _all_segs(plan):
+        if seg.tokens == [word]:
+            rec_segs.append(seg)
+        elif _tokens_contain_word(seg.tokens, word) \
+                and seg.kind in ("top", "arm"):
+            rec_other.append(seg)
+    induction_clause = None
+    for seg in _all_segs(plan):
+        if seg.clause_kind == "by-induction":
+            induction_clause = (seg, seg.clause)
+    induction_mode = bool(decreases_snaps) or (
+        induction_clause is not None and (
+            induction_clause[0] in rec_segs
+            or (induction_clause[0].arm_group and any(
+                a in rec_segs
+                for a in induction_clause[0].arm_group["arm_segs"]))
+            or _tokens_contain_word(induction_clause[0].tokens, word)))
+    plan["induction"] = None
+    plan["decrease"] = None
+    if not induction_mode:
+        return
+    if len(rec_segs) != 1:
+        raise _SnapProblem(
+            f"{word}: snapshot induction needs the recursive call "
+            f"isolated as its own segment (exactly the self call, "
+            f"with snapshots before and after it); found "
+            f"{len(rec_segs)} such segments")
+    rec_seg = rec_segs[0]
+    rec_seg.inline_induction = True
+    if rec_seg.kind == "arm":
+        rec_seg.host.inline_induction = True
+    pattern = induction_clause[1] if induction_clause else None
+    # Entry measure: induction pattern target, else effect input top.
+    entry_text = None
+    if pattern:
+        for v in _expr_idents(pattern):
+            if v in _effect_vars(ctx.in_elems) or \
+                    v == _picture_rest_name(ctx.in_elems):
+                entry_text = v
+                break
+    if entry_text is None and ctx.in_elems and re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_']*", ctx.in_elems[-1]):
+        entry_text = ctx.in_elems[-1]
+    if entry_text is None:
+        raise _SnapProblem(
+            f"{word}: cannot derive the entry measure for snapshot "
+            f"induction; name it with an @by-induction pattern")
+    if decreases_snaps:
+        decrease_text = decreases_snaps[0].decreases
+        decrease_snap = decreases_snaps[0]
+    else:
+        if not rec_seg.in_elems:
+            raise _SnapProblem(
+                f"{word}: snapshot induction needs a decreases "
+                f"clause naming the measure at the recursive call")
+        decrease_text = rec_seg.in_elems[-1]
+        decrease_snap = rec_seg.ending
+    try:
+        entry_lean = translate_expr(entry_text)
+        decrease_lean = translate_expr(decrease_text)
+    except ExprError as ex:
+        raise _SnapProblem(f"{word}: induction measure: {ex}")
+    def nat_term(lean):
+        lean = lean.strip()
+        if lean.endswith(".length"):
+            return f"({lean})"
+        return f"({lean}).toNat"
+    plan["induction"] = {
+        "rec_seg": rec_seg, "pattern": pattern,
+        "entry_text": entry_text, "entry_lean": entry_lean,
+        "entry_nat": nat_term(entry_lean),
+    }
+    plan["decrease"] = {
+        "snap": decrease_snap, "text": decrease_text,
+        "lean": decrease_lean, "nat": nat_term(decrease_lean),
+        "entry_nat": nat_term(entry_lean),
+    }
+
+
+
+
+def _seg_names(ctx, seg):
+    ln = ctx.ln
+    suffix = ctx.suffix
+    if seg.kind == "arm" and seg.is_final:
+        host = seg.host
+        label = _snap_label_ident(host.ending) if host.ending \
+            else "final"
+        base = f"{ln}_snapshot_{label}_arm_final"
+    elif seg.ending is not None:
+        base = f"{ln}_snapshot_{_snap_label_ident(seg.ending)}"
+    else:
+        base = f"{ln}_snapshot_final"
+    return base + suffix, base + "_prog"
+
+
+def _seg_doc(ctx, seg):
+    word = ctx.name
+    case = f" case {ctx.idx + 1}" if ctx.n_effects > 1 else ""
+    if seg.kind == "arm":
+        unit = "conditional" if seg.host.kind == "cond" else "eval"
+        if seg.ending is not None:
+            return (f"/- {word}: @snapshot "
+                    f"{seg.ending.label}{case} in {unit} arm "
+                    f"(line {seg.ending.line}) -/")
+        return (f"/- {word}: @snapshot final {unit} arm "
+                f"segment{case} -/")
+    if seg.ending is not None:
+        return (f"/- {word}: @snapshot {seg.ending.label}{case} "
+                f"(line {seg.ending.line}) -/")
+    return f"/- {word}: @snapshot final segment{case} -/"
+
+
+def _seg_flag(ctx, seg):
+    """Kind flag for a segment statement, mirroring the final
+    effect's flag determination. Error effects are restricted
+    before planning, so no segment carries the error flag."""
+    if ctx._stackobs and ctx.head == "SpecExact":
+        return "exact"
+    if ctx.name in ("clr", "depth", "."):
+        return "exact"
+    if ctx.by_induction is not None and ctx.head == "SpecExact":
+        return "exact"
+    return None
+
+
+def _make_segment_synth(ctx, seg, plan):
+    """Synthetic Effect for one segment obligation, prepared and
+    dry-emitted into a temp buffer to capture statement parts.
+    Returns (synth, dry_lines). Raises _SnapProblem."""
+    gen = ctx.gen
+    word = ctx.name
+    theorem_name, prog_name = _seg_names(ctx, seg)
+    seg.theorem_name = theorem_name
+    seg.prog_name = prog_name
+    parts, self_vars, lit_vars = _segment_prog(
+        gen, word, seg.tokens, seg.lit_offset)
+    seg.prog_parts = parts
+    seg.prog_self_vars = self_vars
+    seg.prog_lit_vars = lit_vars
+    seg.prog_app = _prog_app(prog_name, self_vars, lit_vars)
+    # Requires: effect condition plus cumulative facts before the
+    # segment (arm segments add the branch fact in the cond proof
+    # context; see _seg_cond_parts).
+    cond_parts = _seg_cond_parts(ctx, seg)
+    seg.cond_parts = cond_parts
+    cond_lean = _join_props([term for _name, term in cond_parts])
+    ensures_lean = _join_props(
+        [term for _name, term in seg.ensures_entries])
+    by_proof = seg.clause if seg.clause_kind == "by-proof" else None
+    by_ind = seg.clause if seg.clause_kind == "by-induction" else None
+    by_assume = seg.clause if seg.clause_kind == "assume" else None
+    by_shape = seg.clause if seg.clause_kind == "by-shape" else None
+    if seg.generated_proof is not None:
+        by_proof = seg.generated_proof
+    temp_lines = []
+    temp_problems = []
+    synth = Effect(
+        gen, word, ctx.idx, ctx.n_effects, list(seg.in_elems),
+        list(seg.out_elems), cond=None, where_text=seg.where_text,
+        else_error=False, by_proof=by_proof, by_ind=by_ind,
+        by_assume=by_assume, effect_body=ctx.effect_body,
+        src_line=seg.ending.line if seg.ending else ctx.src_line,
+        out_lines=temp_lines, problems=temp_problems,
+        by_shape=by_shape, by_proof_macro=seg.clause_macro)
+    synth.theorem_name = theorem_name
+    synth.prog_app_override = seg.prog_app
+    synth.doc_override = _seg_doc(ctx, seg)
+    synth.force_general = True
+    synth.force_flag = _seg_flag(ctx, seg)
+    synth.by_proof_generated = seg.generated_proof is not None
+    # Full prepare even for @by-shape segments: statement parts
+    # (slots, cond, ensures) are needed for composition.
+    synth.has_snapshots = True
+    if not synth.prepare():
+        raise _SnapProblem(
+            temp_problems[-1] if temp_problems else
+            f"{word}: snapshot segment cannot be stated")
+    # Rename synthetic slots to the whole effect's slot names so
+    # composition arguments are identity in the final context.
+    for slot in synth.slots:
+        elem = seg.in_elems[slot.pos] if slot.pos is not None \
+            and slot.pos < len(seg.in_elems) else None
+        if elem is None:
+            continue
+        norm = re.sub(r"\s+", " ", elem.strip())
+        for whole in ctx.slots:
+            whole_elem = ctx.in_elems[whole.pos] \
+                if whole.pos is not None else None
+            if whole_elem is not None and re.sub(
+                    r"\s+", " ", whole_elem.strip()) == norm:
+                slot.code, slot.body, slot.letter = \
+                    whole.code, whole.body, whole.letter
+                break
+    synth.cond_lean = cond_lean
+    if ensures_lean is not None:
+        synth.ensures_lean = ensures_lean
+        synth.ensures_lean_raw = None
+    seg.synth = synth
+    seg.raw = _picture_raw_trigger(seg.in_elems, seg.in_queue) or \
+        _picture_raw_trigger(seg.out_elems, seg.out_queue) \
+        if seg.ending is not None or seg.kind == "arm" else \
+        _picture_raw_trigger(seg.in_elems, seg.in_queue)
+    if seg.clause_kind == "by-shape":
+        seg.raw = True
+    if seg.raw and seg.clause_kind == "by-induction":
+        raise _SnapProblem(
+            f"{word}: @by-induction on a snapshot segment whose "
+            f"picture needs a raw Spec statement is not supported; "
+            f"use uppercase picture variables or @by-proof")
+    if not synth.emit():
+        raise _SnapProblem(
+            temp_problems[-1] if temp_problems else
+            f"{word}: snapshot segment cannot be emitted")
+    seg.binder_info = _binder_info(synth)
+    return synth, temp_lines
+
+
+def _seg_cond_parts(ctx, seg):
+    """[(proof_name, lean_term)] for the segment requires clause:
+    effect condition, cumulative facts before the segment, and (for
+    arm segments) the branch fact. Proof names are resolved in the
+    enclosing composition context by _seg_hw_proof."""
+    parts = []
+    if ctx.cond_lean is not None:
+        parts.append(("hw_effect", f"({ctx.cond_lean})"))
+    if seg.kind == "arm":
+        parts.extend(seg.host.facts_before)
+        if seg.host.kind == "cond":
+            flag_lean = translate_expr(seg.host.arm_group["flag_elem"])
+            parts.append(("hbranch", f"({flag_lean} ≠ 0)"))
+    parts.extend(seg.facts_before)
+    return parts
+
+
+def _with_item_names(item):
+    m = re.match(r"^\(([^:()]+):", item)
+    if not m:
+        return []
+    return m.group(1).split()
+
+
+def _binder_info(synth):
+    """Replicate the macro's binder list for a general-path
+    statement: defs, Int vars (first-seen over ins/outs/requires/
+    ensures, minus stoplist/rest/with/fresh-ensures vars), rest,
+    second rest, hw, qq, with binders. Also fresh existential
+    output vars and C-var binders."""
+    ins, outs = synth.snap_ins, synth.snap_outs
+    cond = synth.cond_lean
+    ensures = synth.ensures_lean or synth.ensures_lean_raw
+    with_items = synth.snap_with_items
+    with_names = []
+    for item in with_items:
+        with_names.extend(_with_item_names(item))
+    rest_name = None
+    rest2_name = None
+    for e in ins + outs:
+        m = re.fullmatch(r"\.\. ([A-Za-z_][A-Za-z0-9_']*)", e)
+        if m:
+            if rest_name is None:
+                rest_name = m.group(1)
+            elif m.group(1) != rest_name and rest2_name is None \
+                    and e in ins:
+                rest2_name = m.group(1)
+    if rest_name is None:
+        rest_name = "rest"
+    def idents_of(text):
+        if not text:
+            return []
+        out = []
+        for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_']*", text):
+            v = m.group(0)
+            if v not in out:
+                out.append(v)
+        return out
+    in_cands = []
+    for e in ins:
+        for v in idents_of(e):
+            if v not in in_cands:
+                in_cands.append(v)
+    for v in idents_of(cond):
+        if v not in in_cands:
+            in_cands.append(v)
+    for item in with_items:
+        for v in idents_of(item.split(":", 1)[1] if ":" in item else ""):
+            if v not in in_cands:
+                in_cands.append(v)
+    ens_cands = idents_of(ensures)
+    fresh = []
+    if ensures is not None:
+        for e in outs:
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", e):
+                if e not in in_cands and e in ens_cands \
+                        and e not in with_names \
+                        and e not in _MACRO_STOPLIST \
+                        and e != rest_name and e not in fresh:
+                    fresh.append(e)
+    vars_ = []
+    for text in ins + outs + ([cond] if cond else []) + \
+            ([ensures] if ensures else []):
+        for v in idents_of(text):
+            if v in _MACRO_STOPLIST or v == rest_name \
+                    or v == rest2_name or v in with_names \
+                    or v in fresh or v in vars_:
+                continue
+            vars_.append(v)
+    in_elems = [e for e in ins
+                if not e.startswith(".. ") and e not in ("...", "∅")]
+    out_elems = [e for e in outs
+                 if not e.startswith(".. ") and e not in ("...", "∅")]
+    in_empty = "∅" in ins
+    out_empty = "∅" in outs
+    in_explicit = any(e.startswith(".. ") or e == "..." for e in ins)
+    out_explicit = any(e.startswith(".. ") or e == "..." for e in outs)
+    in_rest = not in_empty
+    out_rest = out_explicit or (bool(out_elems) and bool(in_elems)
+                                and not in_explicit)
+    binders = ["defs"] + vars_
+    if in_rest or out_rest:
+        binders.append(rest_name)
+    if rest2_name is not None:
+        binders.append(rest2_name)
+    if cond is not None:
+        binders.append("hw")
+    binders.append("qq")
+    binders.extend(with_names)
+    c_vars = {}
+    for item in with_items:
+        m = re.fullmatch(
+            r"\(h(C\d+) : (C\d+) = (.*)\)", item)
+        if m:
+            c_vars[m.group(2)] = (f"h{m.group(2)}", m.group(3))
+    return {
+        "binders": binders, "vars": vars_, "fresh": fresh,
+        "rest_name": rest_name, "rest2_name": rest2_name,
+        "with_names": with_names, "with_items": with_items,
+        "c_vars": c_vars,
+    }
+
+
+def _stack_term(rendered, is_out, in_rendered):
+    if len(rendered) == 1 and "++" in rendered[0]:
+        return rendered[0]
+    elems = []
+    tail = None
+    for e in rendered:
+        if e.startswith(".. "):
+            tail = e[3:]
+        elif e == "...":
+            tail = "rest"
+        elif e == "∅":
+            tail = "[]"
+        else:
+            elems.append(e)
+    if tail is None:
+        in_elems = [e for e in in_rendered
+                    if not e.startswith(".. ")
+                    and e not in ("...", "∅")]
+        if not elems:
+            tail = "[]"
+        elif is_out and not in_elems and "∅" in in_rendered:
+            tail = "[]"
+        else:
+            tail = "rest"
+    if not elems:
+        return tail
+    return " :: ".join(f"({e})" for e in reversed(elems)) + f" :: {tail}"
+
+
+def _queue_term(ctx, queue):
+    if _queue_preserved(queue):
+        return "qq"
+    elems = []
+    tail = "qq"
+    for e in queue:
+        if e == "∅":
+            tail = "[]"
+        elif e == "..." or e == "..qq":
+            tail = "qq"
+        elif _quot_rest_name(e) is not None:
+            raise _SnapProblem(
+                f"{ctx.name}: queue picture rest {e!r} is not "
+                f"supported; write the queue elements over the "
+                f"preserved queue, or ∅ for the exact queue")
+        elif e.startswith("["):
+            norm = re.sub(r"\s+", " ", e.strip())
+            code = None
+            for whole in ctx.slots:
+                whole_elem = ctx.in_elems[whole.pos] \
+                    if whole.pos is not None else None
+                if whole_elem is not None and re.sub(
+                        r"\s+", " ", whole_elem.strip()) == norm:
+                    code = whole.code
+                    break
+            if code is None:
+                raise _SnapProblem(
+                    f"{ctx.name}: queue picture element {e!r} does "
+                    f"not match an effect input slot")
+            elems.append(code)
+        else:
+            elems.append(translate_expr(e))
+    if not elems:
+        return tail
+    return " :: ".join(f"({e})" for e in reversed(elems)) + f" :: {tail}"
+
+
+def _raw_segment_lines(ctx, seg):
+    """Raw Spec statement for a segment whose picture shape the
+    macro cannot state, with the same binders and proof ladder."""
+    synth = seg.synth
+    info = seg.binder_info
+    in_stack = _stack_term(synth.snap_ins, False, synth.snap_ins)
+    out_stack = _stack_term(synth.snap_outs, True, synth.snap_ins)
+    in_queue = _queue_term(ctx, seg.in_queue)
+    out_queue = _queue_term(ctx, seg.out_queue)
+    head = "SpecExact" if _seg_flag(ctx, seg) == "exact" else "Spec"
+    binders = ["(defs : Defs)"]
+    binders += [f"({v} : Int)" for v in info["vars"]]
+    if info["rest_name"] in info["binders"]:
+        binders.append(f"({info['rest_name']} : Stack)")
+    if info["rest2_name"] is not None:
+        binders.append(f"({info['rest2_name']} : Stack)")
+    if synth.cond_lean is not None:
+        binders.append(f"(hw : {synth.cond_lean})")
+    binders.append("(qq : Stack)")
+    binders.extend(info["with_items"])
+    pre = (f"(fun st qu _ _ acts d => st = {in_stack} ∧ "
+           f"qu = {in_queue} ∧ acts = [] ∧ d = defs)")
+    post_body = (f"s' = {out_stack} ∧ q' = {out_queue} ∧ "
+                 f"acts' = [] ∧ d' = defs")
+    ensures = synth.ensures_lean or synth.ensures_lean_raw
+    if seg.clause_kind == "by-shape":
+        # Shape-only admission: stack/queue shape plus facts already
+        # known before the segment and weak-witness equalities. A
+        # real ensures fact at the ending snapshot would be admitted
+        # by the axiom, which @by-shape must not do.
+        real = [(n, t) for n, t in seg.ensures_entries
+                 if not re.fullmatch(r"\(([A-Za-z_][\w']*) = \1\)", t)]
+        known = {t for _n, t in seg.facts_before}
+        if seg.kind == "arm":
+            known |= {t for _n, t in seg.host.facts_before}
+        if any(t not in known for _n, t in real):
+            raise _SnapProblem(
+                f"{ctx.name}: @by-shape segment cannot admit the "
+                f"ensures fact at its ending snapshot; use "
+                f"@by-axiom for the whole segment contract")
+        shape_entries = [(n, t) for n, t in seg.ensures_entries]
+        if shape_entries:
+            post_body += " ∧ " + " ∧ ".join(
+                t for _n, t in shape_entries)
+    elif ensures is not None:
+        post_body += f" ∧ ({ensures})"
+    for v in reversed(info["fresh"]):
+        post_body = f"∃ ({v} : Int), {post_body}"
+    post = f"(fun s' q' acts' d' => {post_body})"
+    ty = f"{head} ({seg.prog_app}) {pre} {post}"
+    lines = []
+    if seg.clause_kind in ("assume", "by-shape"):
+        lines.append(f"-- ASSUMED: {seg.clause}")
+        lines.append(_seg_doc(ctx, seg))
+        lines.append(
+            f"set_option linter.unusedVariables false in "
+            f"axiom {seg.theorem_name} {' '.join(binders)} : {ty}")
+        return lines
+    if seg.generated_proof is not None:
+        proof = seg.generated_proof
+    elif seg.clause_kind == "by-proof":
+        proof = seg.clause.strip()
+        if proof.startswith("by\n") or proof.startswith("by "):
+            proof = proof[2:].strip()
+        if not seg.clause_macro:
+            proof = re.sub(r"[A-Za-z_][A-Za-z0-9_']*Prog",
+                           f"{ctx.ln}Prog", proof)
+    else:
+        proof = "fbm_verify"
+    lines.append(_seg_doc(ctx, seg))
+    proof_lines = proof.splitlines()
+    lines.append(
+        f"theorem {seg.theorem_name} {' '.join(binders)} : {ty} "
+        f":= by {proof_lines[0]}")
+    for extra in proof_lines[1:]:
+        lines.append("  " + extra if extra.strip() else extra)
+    return lines
+
+
+
+
+def _seg_hw_proof(ctx, seg, enclosing):
+    """Proof term for the segment requires conjunction in the
+    enclosing context. `enclosing` is "top" (final theorem context:
+    hw is the effect condition, facts are obtained midpoint names)
+    or "cond" (host segment context: hw is the host requires
+    conjunction, branch fact is hbranch, arm facts obtained)."""
+    proofs = []
+    host = seg.host if seg.kind == "arm" else None
+    host_parts = host.cond_parts if host is not None else []
+    for name, _term in seg.cond_parts:
+        if enclosing == "top":
+            proofs.append("hw" if name == "hw_effect" else name)
+        else:
+            if name == "hbranch":
+                proofs.append("hbranch")
+            elif name in [n for n, _t in seg.facts_before]:
+                proofs.append(name)
+            else:
+                # Extract from the host hw conjunction by position.
+                idx = [n for n, _t in host_parts].index(name)
+                proofs.append(_conj_projection("hw", idx,
+                                               len(host_parts)))
+    if len(proofs) == 1:
+        return proofs[0]
+    return "⟨" + ", ".join(proofs) + "⟩"
+
+
+def _conj_projection(base, idx, total):
+    if total == 1:
+        return base
+    term = base
+    for _ in range(idx):
+        term += ".2"
+    if idx < total - 1:
+        term += ".1"
+    return term
+
+
+def _seg_args(ctx, seg, enclosing, enclosing_with_items,
+              enclosing_binders):
+    """Application arguments for a segment theorem in the enclosing
+    context, in binder order."""
+    info = seg.binder_info
+    args = []
+    for name in info["binders"]:
+        if name == "defs":
+            args.append("defs")
+        elif name == "hw":
+            args.append(_seg_hw_proof(ctx, seg, enclosing))
+        elif name == "qq":
+            args.append("qq")
+        elif name in info["with_names"]:
+            item = next(it for it in info["with_items"]
+                        if name in _with_item_names(it))
+            if item in enclosing_with_items:
+                args.append(name)
+            elif name in info["c_vars"]:
+                _hyp, expr = info["c_vars"][name]
+                args.append(f"({expr})")
+            elif name.startswith("hC") and name[1:] in info["c_vars"]:
+                args.append("rfl")
+            else:
+                raise _SnapProblem(
+                    f"{ctx.name}: snapshot segment "
+                    f"{seg.theorem_name} needs hypothesis {name} "
+                    f"({item}), which the effect statement does "
+                    f"not supply")
+        elif name == info["rest_name"] or name == info["rest2_name"]:
+            args.append(_rest_arg(ctx, seg, name, enclosing_binders))
+        else:
+            args.append(name)
+    return args
+
+
+def _rest_arg(ctx, seg, name, enclosing_binders):
+    if name in enclosing_binders:
+        return name
+    # Anonymous-rest alias: the picture named the framed rest; the
+    # enclosing context calls it `rest`.
+    if "rest" in enclosing_binders:
+        return "rest"
+    raise _SnapProblem(
+        f"{ctx.name}: snapshot picture rest ..{name} does not match "
+        f"the effect rest or a slot output rest")
+
+
+def _frame_intro(head, depth):
+    if head == "SpecExact":
+        names = [f"qq{depth}", f"inp{depth}", f"orc{depth}",
+                 f"acts{depth}", f"defs{depth}", f"s{depth}",
+                 f"q{depth}", f"hpre{depth}"]
+    else:
+        names = [f"R{depth}", f"qq{depth}", f"inp{depth}",
+                 f"orc{depth}", f"acts{depth}", f"defs{depth}",
+                 f"s{depth}", f"q{depth}", f"hpre{depth}"]
+    return names
+
+
+def _midpoint_obtain(seg_prev_entries, seg_prev_fresh, depth):
+    names = list(seg_prev_fresh) + [
+        f"hs{depth}", f"hq{depth}", f"ha{depth}", f"hd{depth}"]
+    names += [n for n, _t in seg_prev_entries]
+    return names
+
+
+def _seg_proof_lines(ctx, seg, depth, indent, enclosing,
+                     enclosing_with_items, enclosing_binders,
+                     prev_entries, prev_fresh, is_final,
+                     final_info, plan):
+    """Tactic lines proving `Spec segProg midPrev post` by
+    intro/obtain/apply. The final segment rebuilds the effect post
+    (C-var stack expressions may differ syntactically)."""
+    head = "SpecExact" if _seg_flag(ctx, seg) == "exact" else "Spec"
+    frame = _frame_intro(head, depth)
+    lines = [f"{indent}intro {' '.join(frame)}"]
+    obtain_names = _midpoint_obtain(prev_entries, prev_fresh, depth)
+    lines.append(
+        f"{indent}obtain ⟨{', '.join(obtain_names)}⟩ := hpre{depth}")
+    pre_proof = (f"⟨hs{depth}, hq{depth}, ha{depth}, hd{depth}⟩")
+    frame_args = " ".join(frame[:-1])
+    if seg.inline_induction and seg.kind in ("top", "arm"):
+        applied = _rec_seg_applied(
+            ctx, seg, plan, depth, frame_args, pre_proof, indent,
+            lines)
+    elif seg.inline_induction and seg.kind in ("cond", "eval"):
+        # Host segment containing the recursive arm segment: no
+        # standalone theorem; generate its proof here, where ih is
+        # in context, under a shadowed host hw.
+        if seg.cond_parts:
+            hw_proof = _seg_hw_proof(ctx, seg, enclosing)
+            cond_term = _join_props(
+                [term for _n, term in seg.cond_parts])
+            lines.append(
+                f"{indent}have hw : {cond_term} := {hw_proof}")
+        in_stack = _stack_term(seg.synth.snap_ins, False,
+                               seg.synth.snap_ins)
+        out_stack = _stack_term(seg.synth.snap_outs, True,
+                                seg.synth.snap_ins)
+        in_queue = _queue_term(ctx, seg.in_queue)
+        out_queue = _queue_term(ctx, seg.out_queue)
+        ensures = _join_props([t for _n, t in seg.ensures_entries])
+        post_body = (f"s' = {out_stack} ∧ q' = {out_queue} ∧ "
+                     f"acts' = [] ∧ d' = defs")
+        if ensures is not None:
+            post_body += f" ∧ ({ensures})"
+        for v in reversed(seg.binder_info["fresh"]):
+            post_body = f"∃ ({v} : Int), {post_body}"
+        lines.append(
+            f"{indent}have hhost{depth} : Spec ({seg.prog_app}) "
+            f"(fun st qu _ _ acts d => st = {in_stack} ∧ "
+            f"qu = {in_queue} ∧ acts = [] ∧ d = defs) "
+            f"(fun s' q' acts' d' => {post_body}) := by")
+        for proof_line in seg.generated_proof.splitlines():
+            lines.append(f"{indent}  {proof_line}")
+        applied = f"hhost{depth} {frame_args} {pre_proof}"
+    else:
+        args = _seg_args(ctx, seg, enclosing, enclosing_with_items,
+                         enclosing_binders)
+        applied = (f"{seg.theorem_name} {' '.join(args)} "
+                   f"{frame_args} {pre_proof}")
+    if not is_final:
+        lines.append(f"{indent}exact {applied}")
+        return lines
+    # Final segment: rebuild the post.
+    lines.append(f"{indent}have hfin{depth} := {applied}")
+    lines.append(
+        f"{indent}obtain ⟨fuel{depth}, s1_{depth}, q1_{depth}, "
+        f"a1_{depth}, d1_{depth}, hpost{depth}, hexec{depth}⟩ "
+        f":= hfin{depth}")
+    post_names = list(final_info["fresh"]) + [
+        f"hs1_{depth}", f"hq1_{depth}", f"ha1_{depth}",
+        f"hd1_{depth}"]
+    if ctx.ensures_lean is not None or ctx.ensures_lean_raw is not None:
+        post_names.append(f"hens{depth}")
+    lines.append(
+        f"{indent}obtain ⟨{', '.join(post_names)}⟩ := hpost{depth}")
+    c_hyps = [hyp for hyp, _e in final_info["c_vars"].values()]
+    stack_proof = f"(by rw [hs1_{depth}]"
+    if c_hyps:
+        stack_proof += f"; simp only [{', '.join(c_hyps)}]"
+    stack_proof += ")"
+    post_tuple = list(final_info["fresh"]) + [
+        stack_proof, f"hq1_{depth}", f"ha1_{depth}", f"hd1_{depth}"]
+    if ctx.ensures_lean is not None or ctx.ensures_lean_raw is not None:
+        post_tuple.append(f"hens{depth}")
+    lines.append(
+        f"{indent}exact ⟨fuel{depth}, s1_{depth}, q1_{depth}, "
+        f"a1_{depth}, d1_{depth}, ⟨{', '.join(post_tuple)}⟩, "
+        f"hexec{depth}⟩")
+    return lines
+
+
+def _mid_lambda(ctx, seg):
+    """Explicit midpoint predicate for seqMid: the segment post
+    (existential witnesses, stack/queue equalities, cumulative
+    ensures facts). Refine cannot infer it from the bullets."""
+    out_stack = _stack_term(seg.synth.snap_outs, True,
+                            seg.synth.snap_ins)
+    out_queue = _queue_term(ctx, seg.out_queue)
+    ensures = _join_props([t for _n, t in seg.ensures_entries])
+    body = (f"s' = {out_stack} ∧ q' = {out_queue} ∧ "
+            f"acts' = [] ∧ d' = defs")
+    if ensures is not None:
+        body += f" ∧ ({ensures})"
+    for v in reversed(seg.binder_info["fresh"]):
+        body = f"∃ ({v} : Int), {body}"
+    return f"(fun s' q' acts' d' => {body})"
+
+
+def _chain_lines(ctx, segs, depth, indent, enclosing,
+                 enclosing_with_items, enclosing_binders,
+                 prev_entries, prev_fresh, final_info, plan):
+    """Composition tactic for a segment chain: seqMid bullets, each
+    segment proved from the previous midpoint."""
+    if len(segs) == 1:
+        return _seg_proof_lines(
+            ctx, segs[0], depth, indent, enclosing,
+            enclosing_with_items, enclosing_binders, prev_entries,
+            prev_fresh, True, final_info, plan)
+    head = "SpecExact" if _seg_flag(ctx, segs[0]) == "exact" else "Spec"
+    lines = [f"{indent}refine {head}.seqMid "
+             f"(mid := {_mid_lambda(ctx, segs[0])}) ?_ ?_"]
+    first = _seg_proof_lines(
+        ctx, segs[0], depth, indent + "  ", enclosing,
+        enclosing_with_items, enclosing_binders, prev_entries,
+        prev_fresh, False, final_info, plan)
+    lines.append(f"{indent}· " + first[0].strip())
+    lines.extend(first[1:])
+    seg = segs[0]
+    next_entries = seg.ensures_entries
+    next_fresh = seg.binder_info["fresh"] if seg.binder_info else []
+    rest = _chain_lines(
+        ctx, segs[1:], depth + 1, indent + "  ", enclosing,
+        enclosing_with_items, enclosing_binders, next_entries,
+        next_fresh, final_info, plan)
+    lines.append(f"{indent}· " + rest[0].strip())
+    lines.extend(rest[1:])
+    return lines
+
+
+def _cond_segment_proof(ctx, seg, plan, final_info):
+    """Generated proof tactic for a cond/eval host segment: push,
+    then cond/eval with the arm segment chain as concrete hbody."""
+    group = seg.arm_group
+    unit = group["unit"]
+    quot_index = group["quot_index"]
+    lit_index = None
+    acc = 0
+    for i, tok in enumerate(ctx.gen.defs[ctx.name]):
+        if i == quot_index:
+            lit_index = acc + _lit_consumption(
+                ctx.gen, ctx.name, tok) - 1
+            break
+        acc += _lit_consumption(ctx.gen, ctx.name, tok)
+    arm_segs = group["arm_segs"]
+    # Arm chain final info: fresh vars of the final arm segment,
+    # ensures entries are the host post entries.
+    arm_final_info = {
+        "fresh": arm_segs[-1].binder_info["fresh"],
+        "c_vars": arm_segs[-1].binder_info["c_vars"],
+    }
+    # The chain rebuild in _seg_proof_lines reads ctx ensures for
+    # the hens component; for the arm chain the post ensures are
+    # the final arm segment entries. Temporarily align by passing
+    # a final_info marker the rebuild checks.
+    arm_chain = _arm_chain_lines(ctx, seg, plan, arm_final_info)
+    harm = "\n".join(arm_chain)
+    lines = []
+    lines.append(
+        f"rw [show {seg.prog_app} = [Tok.push lit{lit_index}] ++ "
+        f"[Tok.{'cond' if unit == 'cond' else 'eval'}] "
+        f"by simp [{seg.prog_name}]]")
+    if unit == "eval":
+        lines.append("refine Spec.seq Spec.push ?_")
+        lines.append(
+            f"exact Spec.eval_post hlookupLit{lit_index} (by\n"
+            f"{harm}\n)")
+        return "\n".join(lines)
+    flag_lean = translate_expr(group["flag_elem"])
+    cond_terms = [term for _n, term in seg.cond_parts]
+    decided_nonzero = any(f"{flag_lean} ≠ 0" in t for t in cond_terms)
+    decided_zero = any(f"{flag_lean} = 0" in t for t in cond_terms)
+    post_facts = []
+    for name, _term in seg.ensures_entries:
+        # Host post facts are the cumulative entries; in the host
+        # context they are hw components (before facts) plus the
+        # merge ensures, which the zero path must also establish.
+        post_facts.append(name)
+    if decided_nonzero:
+        lines.append(f"have hbranch : {flag_lean} ≠ 0 := by omega")
+        lines.append("refine Spec.seq Spec.push ?_")
+        lines.append(
+            f"exact Spec.cond_nonzero_post hbranch "
+            f"hlookupLit{lit_index} (by\n{harm}\n)")
+    elif decided_zero and seg.out_elems == group["arm_in_elems"]:
+        fact_proofs = _host_post_fact_proofs(ctx, seg)
+        tuple_parts = ["rfl", "rfl", "rfl", "rfl"] + fact_proofs
+        lines.append("refine Spec.seq Spec.push ?_")
+        lines.append(
+            f"exact Spec.cond_zero_post (by omega : {flag_lean} = 0) "
+            f"⟨{', '.join(tuple_parts)}⟩")
+    else:
+        # Undecided syntactically: split on the flag. The zero
+        # branch proves the merge post from the untouched stack
+        # when the merge picture is the arm input picture; when it
+        # differs, omega must derive a contradiction from the
+        # requires/facts (the flag is in fact nonzero), otherwise
+        # the segment proof fails naming this segment -- the merge
+        # assertion does not hold on the zero path.
+        fact_proofs = _host_post_fact_proofs(ctx, seg)
+        # Stack equality on the zero path: rewriting the flag to 0
+        # closes it when the merge picture is the arm picture with
+        # the flag evaluated; otherwise omega must find the
+        # requires/facts contradict the zero flag.
+        stack_proof = "(by rw [hbranch]; all_goals omega)"
+        tuple_parts = [stack_proof, "rfl", "rfl", "rfl"] + fact_proofs
+        zero_post = f"⟨{', '.join(tuple_parts)}⟩"
+        lines.append(f"by_cases hbranch : {flag_lean} = 0")
+        lines.append("· refine Spec.seq Spec.push ?_")
+        lines.append(
+            f"  exact Spec.cond_zero_post hbranch {zero_post}")
+        lines.append("· have hbranch' : " + flag_lean + " ≠ 0 := hbranch")
+        # Arm chain references hbranch; rename in the harm tactic.
+        harm_nz = harm.replace("hbranch", "hbranch'")
+        lines.append("  refine Spec.seq Spec.push ?_")
+        lines.append(
+            f"  exact Spec.cond_nonzero_post hbranch' "
+            f"hlookupLit{lit_index} (by\n{harm_nz}\n  )")
+    return "\n".join(lines)
+
+
+def _host_post_fact_proofs(ctx, seg):
+    """Proof terms for host post ensures entries in the host
+    context (zero path): before-facts are hw components; a merge
+    ensures fact must follow by omega/assumption."""
+    proofs = []
+    host_part_names = [n for n, _t in seg.cond_parts]
+    for name, _term in seg.ensures_entries:
+        if name in host_part_names:
+            idx = host_part_names.index(name)
+            proofs.append(_conj_projection(
+                "hw", idx, len(host_part_names)))
+        else:
+            proofs.append("(by first | assumption | omega)")
+    return proofs
+
+
+def _arm_chain_lines(ctx, host, plan, arm_final_info):
+    """Arm segment chain tactic proving Spec body armPre hostPost.
+    The goal prog is the quotation body; `show` changes it to the
+    arm segment prog append (defeq by Prog unfolding)."""
+    arm_segs = host.arm_group["arm_segs"]
+    chain_prog = " ++ ".join(seg.prog_app for seg in arm_segs)
+    lines = [f"  show Spec ({chain_prog}) _ _"]
+    enclosing_with = host.binder_info["with_items"]
+    enclosing_binders = host.binder_info["binders"]
+    # Final arm rebuild: post ensures are the final arm entries.
+    saved = (ctx.ensures_lean, ctx.ensures_lean_raw)
+    if arm_segs[-1].ensures_entries:
+        ctx.ensures_lean = " ∧ ".join(
+            t for _n, t in arm_segs[-1].ensures_entries)
+        ctx.ensures_lean_raw = None
+    else:
+        ctx.ensures_lean = None
+        ctx.ensures_lean_raw = None
+    try:
+        lines.extend(_chain_lines(
+            ctx, arm_segs, 10, "  ", "cond", enclosing_with,
+            enclosing_binders, [], [], arm_final_info, plan))
+    finally:
+        ctx.ensures_lean, ctx.ensures_lean_raw = saved
+    return lines
+
+
+
+
+def _decrease_theorem(ctx, plan, final_info):
+    """Strict-decrease obligation theorem for snapshot induction:
+    the decreases measure at the recursive call is below the entry
+    measure, under the effect condition, cumulative snapshot facts,
+    and the branch fact when the call is in a conditional arm.
+    Returns (lines, theorem_name, binder_names)."""
+    dec = plan["decrease"]
+    ind = plan["induction"]
+    rec_seg = ind["rec_seg"]
+    label = _snap_label_ident(dec["snap"]) if dec["snap"] else "final"
+    name = f"{ctx.ln}_snapshot_{label}_decreases{ctx.suffix}"
+    # Binders: every bound variable the obligation mentions.
+    mentioned = []
+    texts = [dec["lean"], ind["entry_lean"]]
+    if ctx.cond_lean:
+        texts.append(ctx.cond_lean)
+    fact_entries = []
+    if rec_seg.kind == "arm":
+        fact_entries.extend(rec_seg.host.facts_before)
+    fact_entries.extend(rec_seg.facts_before)
+    texts.extend(t for _n, t in fact_entries)
+    for text in texts:
+        for v in _expr_idents(text):
+            if v not in mentioned and v not in _MACRO_STOPLIST:
+                mentioned.append(v)
+    rest_name = final_info["rest_name"]
+    binders = []
+    binder_names = []
+    for v in mentioned:
+        if v == rest_name or v == "qq":
+            binders.append(f"({v} : Stack)")
+        else:
+            binders.append(f"({v} : Int)")
+        binder_names.append(v)
+    if ctx.cond_lean is not None:
+        binders.append(f"(hw : {ctx.cond_lean})")
+        binder_names.append("hw")
+    for fact_name, term in fact_entries:
+        binders.append(f"({fact_name} : {term})")
+        binder_names.append(fact_name)
+    if rec_seg.kind == "arm" and rec_seg.host.kind == "cond":
+        flag_lean = translate_expr(
+            rec_seg.host.arm_group["flag_elem"])
+        binders.append(f"(hbranch : {flag_lean} ≠ 0)")
+        binder_names.append("hbranch")
+    case = f" case {ctx.idx + 1}" if ctx.n_effects > 1 else ""
+    doc = (f"/- {ctx.name}: @snapshot {label} decreases{case} -/")
+    lines = [doc,
+             f"theorem {name} {' '.join(binders)} : "
+             f"{dec['nat']} < {dec['entry_nat']} := by "
+             f"intros; omega"]
+    return lines, name, binder_names
+
+
+def _rec_seg_applied(ctx, seg, plan, depth, frame_args, pre_proof,
+                     indent, lines):
+    """Applied proof term for the recursive-call segment inside the
+    induction key: Spec.call over the induction hypothesis, with a
+    consequence step when the segment post is a snapshot picture
+    rather than the effect post. Appends `have` lines to `lines`."""
+    ind = plan["induction"]
+    dec = plan["decrease"]
+    final_info = plan["final_info"]
+    # Call input values for the effect variables, positionally from
+    # the segment input picture.
+    in_vars = [e for e in ctx.in_elems
+               if _parse_quot_slot(e) is None
+               and _quot_rest_name(e) is None and e not in ("...", "∅")]
+    picture_elems = [e for e in seg.in_elems
+                     if _quot_rest_name(e) is None
+                     and e not in ("...", "∅")]
+    subst = {}
+    for var, elem in zip(in_vars, picture_elems):
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", var):
+            subst[var] = f"({translate_expr(elem)})" \
+                if not elem.startswith("[") else elem
+    key_vars = plan["key_vars"]
+    call_args = []
+    for v in key_vars:
+        call_args.append(subst.get(v, v))
+    # C-var values at the call, with input vars substituted.
+    for cname, (_hyp, expr) in final_info["c_vars"].items():
+        call_expr = expr
+        for var, val in subst.items():
+            call_expr = re.sub(rf"\b{re.escape(var)}\b", val, call_expr)
+        call_args.append(f"({call_expr})")
+        call_args.append("rfl")
+    dec_name, dec_binders = plan["decrease_theorem"]
+    dec_args = []
+    for name in dec_binders:
+        if seg.kind == "arm" and name == "hw":
+            host_parts = [n for n, _t in seg.host.cond_parts]
+            dec_args.append(_conj_projection(
+                "hw", host_parts.index("hw_effect"), len(host_parts))
+                if "hw_effect" in host_parts else "hw")
+        elif seg.kind == "arm" and name in [
+                n for n, _t in seg.host.facts_before]:
+            host_parts = [n for n, _t in seg.host.cond_parts]
+            dec_args.append(_conj_projection(
+                "hw", host_parts.index(name), len(host_parts)))
+        else:
+            dec_args.append(name)
+    hw_arg = []
+    if ctx.cond_lean is not None:
+        hw_arg = ["(by first | assumption | omega)"]
+    var_args = call_args[:len(key_vars)]
+    c_args = call_args[len(key_vars):]
+    dec_proof = (f"(by have hdec := {dec_name} "
+                 f"{' '.join(dec_args)}; omega)")
+    ih_app = (f"ih {dec['nat']} {dec_proof} "
+              f"{' '.join(var_args)} {final_info['rest_name']} qq "
+              + (" ".join(c_args) + " " if c_args else "")
+              + (" ".join(hw_arg) + " " if hw_arg else "") + "rfl")
+    hself = f"hself_{ctx.ln}"
+    lines.append(
+        f"{indent}have hrec{depth} := Spec.call {hself} ({ih_app})")
+    if seg.is_final and seg.kind == "top":
+        return f"hrec{depth} {frame_args} {pre_proof}"
+    # Snapshot post after the call: consequence from the effect post.
+    in_stack = _stack_term(seg.synth.snap_ins, False, seg.synth.snap_ins)
+    out_stack = _stack_term(seg.synth.snap_outs, True, seg.synth.snap_ins)
+    in_queue = _queue_term(ctx, seg.in_queue)
+    out_queue = _queue_term(ctx, seg.out_queue)
+    ensures = _join_props([t for _n, t in seg.ensures_entries])
+    post_body = (f"s' = {out_stack} ∧ q' = {out_queue} ∧ "
+                 f"acts' = [] ∧ d' = defs")
+    if ensures is not None:
+        post_body += f" ∧ ({ensures})"
+    fresh = seg.binder_info["fresh"]
+    for v in reversed(fresh):
+        post_body = f"∃ ({v} : Int), {post_body}"
+    lines.append(
+        f"{indent}have hrecSpec{depth} : Spec ({seg.prog_app}) "
+        f"(fun st qu _ _ acts d => st = {in_stack} ∧ "
+        f"qu = {in_queue} ∧ acts = [] ∧ d = defs) "
+        f"(fun s' q' acts' d' => {post_body}) := by")
+    lines.append(f"{indent}  refine Spec.conseq hrec{depth} ?_ ?_")
+    lines.append(
+        f"{indent}  · intro s q inp orc acts defs h; exact h")
+    post_names = ["hsx", "hqx", "hax", "hdx"]
+    if ctx.ensures_lean is not None or ctx.ensures_lean_raw is not None:
+        post_names.append("hensx")
+    # Fresh witness values from the corresponding output elements.
+    fresh_values = []
+    out_elems = [e for e in seg.out_elems
+                 if _quot_rest_name(e) is None and e not in ("...", "∅")]
+    effect_out = [e for e in ctx.out_elems
+                  if _quot_rest_name(e) is None and e not in ("...", "∅")]
+    for v in fresh:
+        value = v
+        if v in out_elems:
+            pos = out_elems.index(v)
+            if pos < len(effect_out):
+                value = f"({translate_expr(effect_out[pos])})"
+        fresh_values.append(value)
+    fact_proofs = ["(by first | assumption | omega)"
+                   for _n, _t in seg.ensures_entries]
+    tuple_parts = fresh_values + ["hsx", "hqx", "hax", "hdx"] + fact_proofs
+    lines.append(
+        f"{indent}  · intro s' q' acts' d' h; "
+        f"obtain ⟨{', '.join(post_names)}⟩ := h; "
+        f"exact ⟨{', '.join(tuple_parts)}⟩")
+    return f"hrecSpec{depth} {frame_args} {pre_proof}"
+
+
+def _induction_key_tactic(ctx, plan, chain_lines):
+    """Strong-induction composition tactic for a recursive
+    snapshotted word. `chain_lines` proves the segment chain given
+    the key binders and `ih` in context."""
+    final_info = plan["final_info"]
+    ind = plan["induction"]
+    synth_ins = ctx.snap_ins
+    synth_outs = ctx.snap_outs
+    in_stack = _stack_term(synth_ins, False, synth_ins)
+    out_stack = _stack_term(synth_outs, True, synth_ins)
+    post_body = (f"s' = {out_stack} ∧ q' = qq ∧ acts' = [] ∧ "
+                 f"d' = defs")
+    ensures = ctx.ensures_lean or ctx.ensures_lean_raw
+    if ensures is not None:
+        post_body += f" ∧ ({ensures})"
+    for v in reversed(final_info["fresh"]):
+        post_body = f"∃ ({v} : Int), {post_body}"
+    key_vars = plan["key_vars"]
+    binders = ["(m : Nat)"]
+    binders += [f"({v} : Int)" for v in key_vars]
+    binders.append(f"({final_info['rest_name']} qq : Stack)")
+    for cname, (hyp, expr) in final_info["c_vars"].items():
+        binders.append(f"({cname} : Int)")
+        binders.append(f"({hyp} : {cname} = {expr})")
+    if ctx.cond_lean is not None:
+        binders.append(f"(hw : {ctx.cond_lean})")
+    intro_names = ["m"] + key_vars + [final_info["rest_name"], "qq"]
+    for cname, (hyp, _e) in final_info["c_vars"].items():
+        intro_names += [cname, hyp]
+    if ctx.cond_lean is not None:
+        intro_names.append("hw")
+    intro_names.append("e")
+    lines = []
+    lines.append(
+        f"have key : ∀ {' '.join(binders)}, "
+        f"{ind['entry_nat']} = m → Spec ({ctx._prog_app()}) "
+        f"(fun st qu _ _ acts d => st = {in_stack} ∧ qu = qq ∧ "
+        f"acts = [] ∧ d = defs) "
+        f"(fun s' q' acts' d' => {post_body}) := by")
+    lines.append("  intro m")
+    lines.append("  induction m using Nat.strong_induction_on with")
+    lines.append("  | _ m ih =>")
+    lines.append(f"    intro {' '.join(intro_names[1:])}")
+    for line in chain_lines:
+        lines.append("    " + line if line.strip() else line)
+    exact_args = ["_"] + key_vars + [final_info["rest_name"], "qq"]
+    for cname, (hyp, _e) in final_info["c_vars"].items():
+        exact_args += [cname, hyp]
+    if ctx.cond_lean is not None:
+        exact_args.append("hw")
+    exact_args.append("rfl")
+    lines.append(f"exact key {' '.join(exact_args)}")
+    return "\n".join(lines)
+
+
+def _emit_snapshot_segments(ctx, snaps, text, prog_emitted):
+    """Emit segment obligations for one local effect case and
+    return (lines, composition_tactic, assumed_labels). The caller
+    mutates ctx to carry the composition tactic as its proof.
+    Raises _SnapProblem."""
+    plan = _snapshot_plan(ctx, snaps, text)
+    top_segs = plan["top_segs"]
+    # Dry-emit the final effect statement to capture its binders and
+    # with-items (the composition context), without emitting it.
+    saved = (ctx.by_proof, ctx.by_induction, ctx.by_assume,
+             ctx.by_shape, ctx.out_lines, ctx.problems,
+             ctx.by_proof_macro, ctx.by_proof_generated)
+    ctx.by_proof = "fbm_verify"
+    ctx.by_induction = None
+    ctx.by_assume = None
+    ctx.by_shape = None
+    ctx.out_lines = []
+    ctx.problems = []
+    ctx.by_proof_generated = True
+    try:
+        if not ctx.emit():
+            raise _SnapProblem(
+                ctx.problems[-1] if ctx.problems else
+                f"{ctx.name}: effect statement cannot be emitted")
+    finally:
+        (ctx.by_proof, ctx.by_induction, ctx.by_assume,
+         ctx.by_shape, ctx.out_lines, ctx.problems,
+         ctx.by_proof_macro, ctx.by_proof_generated) = saved
+    final_info = _binder_info(ctx)
+    plan["final_info"] = final_info
+    # Key vars: final Int vars not fixed by with-hypotheses.
+    with_hyp_idents = set()
+    for item in final_info["with_items"]:
+        names = _with_item_names(item)
+        if len(names) == 1 and names[0].startswith("h"):
+            with_hyp_idents.update(_expr_idents(item))
+    plan["key_vars"] = [v for v in final_info["vars"]
+                        if v not in with_hyp_idents]
+    # Create synthetic segment statements. Host cond/eval segments
+    # first (binder info for the arm chain context), then arm
+    # segments, then the generated host proof, then host again.
+    seg_lines = {}
+    for seg in top_segs:
+        synth, dry = _make_segment_synth(ctx, seg, plan)
+        seg_lines[id(seg)] = dry
+        if seg.arm_group:
+            for aseg in seg.arm_group["arm_segs"]:
+                _asynth, adry = _make_segment_synth(ctx, aseg, plan)
+                seg_lines[id(aseg)] = adry
+            if not seg.inline_induction:
+                seg.generated_proof = _cond_segment_proof(
+                    ctx, seg, plan, final_info)
+                synth, dry = _make_segment_synth(ctx, seg, plan)
+                seg_lines[id(seg)] = dry
+    # Admitted segments and taint labels.
+    assumed_labels = []
+    for seg in _all_segs(plan):
+        if seg.clause_kind in ("assume", "by-shape"):
+            seg.admitted = seg.clause
+            if seg.ending is not None:
+                label = seg.ending.label
+            elif seg.kind == "arm":
+                label = "final arm segment"
+            else:
+                label = "final segment"
+            assumed_labels.append(f"{label}: {seg.clause}")
+    # Decrease obligation.
+    lines = []
+    if plan["decrease"] is not None:
+        dec_lines, dec_name, dec_binders = _decrease_theorem(
+            ctx, plan, final_info)
+        plan["decrease_theorem"] = (dec_name, dec_binders)
+        lines.extend(dec_lines)
+        lines.append("")
+    # Segment Prog definitions (once per word across effect cases).
+    for seg in _all_segs(plan):
+        if seg.prog_name in prog_emitted:
+            continue
+        prog_emitted.add(seg.prog_name)
+        lines.append(_prog_def_line(
+            seg.prog_name, seg.prog_parts, seg.prog_self_vars,
+            seg.prog_lit_vars))
+    if lines and lines[-1] != "":
+        lines.append("")
+    # Segment theorems in body order; inline induction segments
+    # (recursive call, or a cond host containing it) have no
+    # standalone theorem.
+    for seg in top_segs:
+        if seg.arm_group:
+            for aseg in seg.arm_group["arm_segs"]:
+                if aseg.inline_induction:
+                    continue
+                lines.extend(_segment_decl_lines(ctx, aseg,
+                                                 seg_lines[id(aseg)]))
+                lines.append("")
+        if seg.inline_induction:
+            continue
+        lines.extend(_segment_decl_lines(ctx, seg, seg_lines[id(seg)]))
+        lines.append("")
+    # Composition tactic.
+    chain_prog = " ++ ".join(seg.prog_app for seg in top_segs)
+    prog_names = ", ".join(
+        [f"{ctx.ln}Prog"] + [seg.prog_name for seg in top_segs])
+    chain = [f"rw [show {ctx._prog_app()} = {chain_prog} "
+             f"by simp [{prog_names}, List.append_assoc]]"]
+    if plan["induction"] is not None and \
+            plan["induction"]["rec_seg"].kind == "arm":
+        # The host cond segment proof is generated inside the key,
+        # where ih is in context.
+        host = plan["induction"]["rec_seg"].host
+        host.generated_proof = _cond_segment_proof(
+            ctx, host, plan, final_info)
+        _make_segment_synth(ctx, host, plan)
+    chain.extend(_chain_lines(
+        ctx, top_segs, 0, "", "top", final_info["with_items"],
+        final_info["binders"], [], [], final_info, plan))
+    if plan["induction"] is not None:
+        tactic = _induction_key_tactic(ctx, plan, chain)
+    else:
+        tactic = "\n".join(chain)
+    return lines, tactic, assumed_labels
+
+
+def _segment_decl_lines(ctx, seg, dry_lines):
+    if seg.raw:
+        return _raw_segment_lines(ctx, seg)
+    return dry_lines
+
+
 
 # ---------------------------------------------------------------------------
 # Driver: same CLI and output contract as the old generator. `else ERROR`
@@ -3889,10 +5664,10 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     snap_parse_bad_words = set()
     # Snapshots: attribute to definition bodies, validate bound
     # names against every effect case, and mark proof-macro
-    # references from snapshot clauses as used. Segment emission
-    # lands in the next stage; until then a snapshotted word is a
-    # clean problem with no theorem emitted, never a silently
-    # ignored assertion.
+    # references from snapshot clauses as used. A word with a
+    # problem snapshot loses its theorem so no assertion is
+    # silently ignored; a valid snapshotted word emits segment
+    # obligations composed to its effect statement.
     for snap_off, snap_msg in snapshot_problems:
         problems.append(snap_msg)
         # A malformed snapshot still suppresses its word's theorem:
@@ -3940,18 +5715,13 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         bound_problems = _validate_snapshot_bounds(
             snap_word, snaps, cases)
         problems.extend(bound_problems)
-        if not bound_problems and snap_word not in snap_bad_words \
-                and snap_word not in snap_parse_bad_words:
-            problems.append(
-                f"{snap_word}: @snapshot assertions are parsed and "
-                f"segmented, but segment emission is not "
-                f"implemented yet; no theorem emitted for "
-                f"{snap_word}")
-        out_lines.append(
-            f"-- {lean_name(snap_word)}: no theorem emitted "
-            f"(@snapshot segment emission not implemented yet)")
-        out_lines.append("")
-        del effects[snap_word]
+        if bound_problems or snap_word in snap_bad_words \
+                or snap_word in snap_parse_bad_words:
+            out_lines.append(
+                f"-- {lean_name(snap_word)}: no theorem emitted "
+                f"(invalid @snapshot assertion)")
+            out_lines.append("")
+            del effects[snap_word]
 
     for (macro_owner, macro_name), macro_loc in proof_macro_lines.items():
         if (macro_owner, macro_name) in proof_macro_poisoned:
@@ -4082,6 +5852,9 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                      effect_body=effect_body, src_line=src_line,
                      out_lines=out_lines, problems=problems,
                      by_shape=by_shape, by_proof_macro=by_proof_macro)
+        ctx.has_snapshots = local and name in snap_by_word
+        if ctx.has_snapshots:
+            ctx.snapshots = snap_by_word[name]
         if not ctx.prepare():
             continue
         ctx.is_assumed = assumed_here
@@ -4168,14 +5941,38 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     out_lines.append(DECLARATIONS_MARKER)
     proven = assumed = 0
     proven_ctxs = []
+    seg_prog_emitted = set()
     for ctx in ctxs:
+        if ctx.snapshots:
+            try:
+                seg_lines, tactic, assumed_labels = \
+                    _emit_snapshot_segments(
+                        ctx, ctx.snapshots, text, seg_prog_emitted)
+            except _SnapProblem as ex:
+                ctx.problem(str(ex))
+                continue
+            out_lines.extend(seg_lines)
+            # Final-segment rule: the effect clause covered the
+            # final segment (already emitted above); the composed
+            # final theorem carries the composition proof.
+            ctx.by_proof = tactic
+            ctx.by_proof_macro = False
+            ctx.by_proof_generated = True
+            ctx.by_induction = None
+            ctx.by_assume = None
+            ctx.by_shape = None
+            ctx.force_general = True
+            ctx.snapshot_assumed = bool(assumed_labels)
+            ctx.snapshot_assumed_labels = assumed_labels
         if not ctx.emit():
             continue
         out_lines.append("")
         # An axiom is anything without a proof: a source `@by-axiom` /
         # `@assume` / `@by-shape` clause, or a word imported from another
-        # file in prove-file mode.
-        if ctx.by_assume is not None or ctx.by_shape is not None:
+        # file in prove-file mode. A snapshotted word with an admitted
+        # segment counts assumed once, however many segments admitted.
+        if ctx.by_assume is not None or ctx.by_shape is not None \
+                or ctx.snapshot_assumed:
             assumed += 1
         else:
             proven += 1

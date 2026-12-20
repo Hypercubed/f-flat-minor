@@ -14,11 +14,11 @@
 
 ## 3. Emit segment obligations and composition
 
-- [ ] 3.1 Emit one obligation per segment per effect case: first segment from effect inputs and `requires`, middle segments snapshot-to-snapshot, final segment to effect outputs and `ensures`, each in the effect's `Spec` family with witness binders for primed names and `ensures` facts carried as hypotheses for later segments.
-- [ ] 3.2 Compose segment results through `Spec.seq` / `execQ_append` (plus any lemma named in task 1.1) into the final `@effect` theorem with its statement unchanged. Segment theorem naming follows design D1.
-- [ ] 3.3 Default segment automation at plain-`@effect` strength: `fbm_verify` over direct-callee effect theorems with arithmetic/rewriting closers and snapshot facts available. A segment that default automation cannot close fails with the residual goal in snapshot terms.
-- [ ] 3.4 Per-segment proof ladder: `@by-proof`, `@by-induction`, `@by-axiom`, `@assume`, and `@by-shape` on a snapshot cover its segment with the same payload and justification rules as on `@effect`. With snapshots present, an `@effect` proof clause covers only the final segment (final-segment rule, decided 2026-12-19, design D5). Admitted segments taint the composed effect as assumed.
-- [ ] 3.5 `decreases` handling per design D5: recursive words only, snapshot before a recursive-call segment only, measure over snapshot-bound values, strict-decrease obligation generated for the induction skeleton. Any other placement or an unconsumable measure is a clean problem.
+- [x] 3.1 Emit one obligation per segment per effect case: first segment from effect inputs and `requires`, middle segments snapshot-to-snapshot, final segment to effect outputs and `ensures`, each in the effect's `Spec` family with witness binders for primed names and `ensures` facts carried as hypotheses for later segments.
+- [x] 3.2 Compose segment results through `Spec.seq` / `execQ_append` (plus any lemma named in task 1.1) into the final `@effect` theorem with its statement unchanged. Segment theorem naming follows design D1.
+- [x] 3.3 Default segment automation at plain-`@effect` strength: `fbm_verify` over direct-callee effect theorems with arithmetic/rewriting closers and snapshot facts available. A segment that default automation cannot close fails with the residual goal in snapshot terms.
+- [x] 3.4 Per-segment proof ladder: `@by-proof`, `@by-induction`, `@by-axiom`, `@assume`, and `@by-shape` on a snapshot cover its segment with the same payload and justification rules as on `@effect`. With snapshots present, an `@effect` proof clause covers only the final segment (final-segment rule, decided 2026-12-19, design D5). Admitted segments taint the composed effect as assumed.
+- [x] 3.5 `decreases` handling per design D5: recursive words only, snapshot before a recursive-call segment only, measure over snapshot-bound values, strict-decrease obligation generated for the induction skeleton. Any other placement or an unconsumable measure is a clean problem.
 
 ## 4. Reporting
 

@@ -398,6 +398,32 @@ theorem Spec.eval {qv : Int} {body : List Tok}
   simp only [execQ, hlookup]
   simpa using hue inp1 orc1
 
+/-- `Spec.eval_post`: `Spec.eval` with an arbitrary postcondition
+    predicate, for snapshot arm composition: the arm segment chain
+    ends in a predicate midpoint (picture plus `ensures` facts), not
+    exact equalities, and that predicate is the eval segment's post. -/
+theorem Spec.eval_post {qv : Int} {body : List Tok}
+    {R qq : Stack} {acts : List IOAction} {defs : Defs}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    (hlookup : lookup defs qv = some body)
+    (hbody : Spec body
+      (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+      post) :
+    Spec [Tok.eval]
+    (fun s q _ _ acts' d => s = qv :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    post := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
+    hbody Rr qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
+  refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
+  intro inp1 orc1
+  have hstack : ((qv :: R) ++ Rr) = (qv :: (R ++ Rr)) := by simp
+  rw [hstack]
+  simp only [execQ, hlookup]
+  simpa using hue inp1 orc1
+
 /-- `Spec.cons`: running `[Tok.cons]` allocates a fresh quotation
     `[push A, call B]` and pushes its code. Quotation literals
     in `@effect` words compile to `push lit` of a pre-allocated
@@ -749,6 +775,22 @@ theorem SpecExact.seq {p1 p2 : List Tok}
     execQ_append f1 p1 s (q ++ qq) inp1 orc1 acts defs
       s1 (q1 ++ qq) acts1 d1 (hu1 inp1 orc1) (fun i o => hu2 i o)⟩
 
+/-- `SpecExact.seqMid`: `Spec.seqMid` for the exact family, for
+    snapshots in exact-stack words. -/
+theorem SpecExact.seqMid {p1 p2 : List Tok}
+    {pre : Stack → Stack → In → Oracle → List IOAction → Defs → Prop}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    {mid : Stack → Stack → List IOAction → Defs → Prop}
+    (h1 : SpecExact p1 pre mid)
+    (h2 : SpecExact p2 (fun s q _ _ acts defs => mid s q acts defs) post) :
+    SpecExact (p1 ++ p2) pre post := by
+  intro qq inp orc acts defs s q hpre
+  obtain ⟨f1, s1, q1, a1, d1, hm, hu1⟩ := h1 qq inp orc acts defs s q hpre
+  obtain ⟨f2, s2, q2, a2, d2, hp, hu2⟩ := h2 qq inp orc a1 d1 s1 q1 hm
+  exact ⟨f1 + f2 + 1, s2, q2, a2, d2, hp, fun inp1 orc1 =>
+    execQ_append f1 p1 s (q ++ qq) inp1 orc1 acts defs
+      s1 (q1 ++ qq) a1 d1 (hu1 inp1 orc1) (fun i o => hu2 i o)⟩
+
 /-- `SpecExact.nil`: the empty program preserves everything. -/
 theorem SpecExact.nil {s0 q0 : Stack} {a0 : List IOAction} {d0 : Defs} :
     SpecExact []
@@ -915,6 +957,54 @@ theorem Spec.cond_zero {qv F : Int} {R qq : Stack}
   obtain ⟨hs, hq, ha, hd⟩ := hpre
   rw [hs, hq, ha, hd]
   refine ⟨1, R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
+  intro inp1 orc1
+  have hstack : ((qv :: F :: R) ++ Rr) = (qv :: F :: (R ++ Rr)) := by simp
+  rw [hstack]
+  simp [execQ, hf]
+
+/-- `Spec.cond_nonzero_post`: `Spec.cond_nonzero` with an arbitrary
+    postcondition predicate, for snapshot arm composition. The arm
+    segment chain ends in a predicate midpoint (merge picture plus
+    `ensures` facts); composition plugs the arm chain into the
+    concrete `hbody` here, not into `branch`'s effect theorems,
+    whose quotation hypothesis no concrete arm can supply (snapshot
+    probe finding). -/
+theorem Spec.cond_nonzero_post {qv F : Int} {body : List Tok}
+    {R qq : Stack} {acts : List IOAction} {defs : Defs}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    (hf : F ≠ 0) (hlookup : lookup defs qv = some body)
+    (hbody : Spec body
+      (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+      post) :
+    Spec [Tok.cond]
+    (fun s q _ _ acts' d => s = qv :: F :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    post := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
+    hbody Rr qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
+  refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
+  intro inp1 orc1
+  have hstack : ((qv :: F :: R) ++ Rr) = (qv :: F :: (R ++ Rr)) := by simp
+  rw [hstack]
+  simp [execQ, hlookup, hf]
+  simpa using hue inp1 orc1
+
+/-- `Spec.cond_zero_post`: the discard arm with an arbitrary
+    postcondition, discharged by a proof that the post holds of the
+    untouched stack. For a merge snapshot that holds on both paths. -/
+theorem Spec.cond_zero_post {qv F : Int} {R qq : Stack}
+    {acts : List IOAction} {defs : Defs}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    (hf : F = 0) (hpost : post R qq acts defs) :
+    Spec [Tok.cond]
+    (fun s q _ _ acts' d => s = qv :: F :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    post := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  refine ⟨1, R, qq, acts, defs, hpost, ?_⟩
   intro inp1 orc1
   have hstack : ((qv :: F :: R) ++ Rr) = (qv :: F :: (R ++ Rr)) := by simp
   rw [hstack]
