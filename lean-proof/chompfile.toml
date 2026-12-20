@@ -147,6 +147,7 @@ deps = [
   './pins/proof-macro.ff',
   './pins/proof-macro-diagnostics.ff',
   './pins/proof-macro-rejected-comment.ff',
+  './pins/snapshot-parse.ff',
   '../shell/ff-prove.sh',
   '../shell/ff-preprocess.sh',
   '../shell/_ff-common.sh',
