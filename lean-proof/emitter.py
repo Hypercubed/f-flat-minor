@@ -968,6 +968,8 @@ def extract_effects(text):
     lean_blocks = []
     removed_proof_blocks = []
     rejected_lean_macros = []
+    snapshots = []
+    snapshot_problems = []
     for m in re.finditer(r"/\*(.*?)\*/", text, flags=re.S):
         body = m.group(1).strip()
         if body.startswith("@effect"):
@@ -986,6 +988,17 @@ def extract_effects(text):
                         (line, macro_name, m.start()))
                 continue
             lean_blocks.append((line, lean_body, m.start()))
+        elif body.startswith("@snapshot"):
+            # Mid-body assertions keep their offset so they can be
+            # attributed to a definition body position before the
+            # comment is stripped like any other.
+            line = text.count("\n", 0, m.start()) + 1
+            try:
+                snapshots.append(parse_snapshot(
+                    body[len("@snapshot"):].strip(), line, m.start()))
+            except ValueError as ex:
+                snapshot_problems.append(
+                    (m.start(), f"@snapshot (line {line}): {ex}"))
         elif body.startswith("@proof"):
             line = text.count("\n", 0, m.start()) + 1
             pm = re.match(r"@proof(?:\s+(\S+))?(?:\s+.*)?$", body, re.S)
@@ -995,7 +1008,525 @@ def extract_effects(text):
             removed_proof_blocks.append((line, pname, m.start()))
     text2 = re.sub(r"/\*(.*?)\*/", " ", text, flags=re.S)
     return (effects_list, lean_blocks, removed_proof_blocks,
-            rejected_lean_macros, text2)
+            rejected_lean_macros, snapshots, snapshot_problems, text2)
+
+
+
+# ---------------------------------------------------------------------------
+# Snapshots (snapshot change, tasks 2.1-2.3): `@snapshot` comments inside
+# a definition body are mid-body assertions / proof cut points. Extraction
+# happens with the other annotations, before ordinary comment stripping,
+# and each snapshot keeps its offset in the flattened text so it can be
+# attributed to a definition and a position in that definition's token
+# tree. The grammar (design D2) is
+#   @snapshot [name:] picture [| queue-picture] [ensures proposition]
+#             [decreases expression] [@ruleset NAME ...] [proof-clause]
+# in fixed clause order, with `where` accepted as the `ensures` alias
+# (the emitter's existing normalization, confirmed in task 1.2) and no
+# `@unfolding` clause. `@ruleset` clauses are accepted by the grammar
+# only when the sealed-definitions change has landed; it has not, so
+# they are a clean problem naming the missing feature (design D2).
+# ---------------------------------------------------------------------------
+
+_SNAPSHOT_NAME_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*):(?=\s|$)")
+_SNAPSHOT_CLAUSE_RE = re.compile(
+    r"(?<![A-Za-z0-9_'])(ensures|where|decreases)(?![A-Za-z0-9_'])")
+_SNAPSHOT_RESERVED = {"defs", "qq", "hw", "rest", "tail", "o"}
+
+
+class Snapshot:
+    """One parsed `@snapshot` assertion, attributed to a definition
+    body position. `placement` is ("top", token_index) for a
+    straight-line snapshot between top-level body tokens, or
+    ("arm", quot_token_index, inner_index, unit) for a snapshot inside
+    a quotation literal immediately executed by `?`/`eval` (unit is
+    "cond"/"eval"). Unsupported placements never reach this class:
+    they are clean problems during attribution."""
+
+    def __init__(self, line, offset, body):
+        self.line = line
+        self.offset = offset
+        self.body = body
+        self.word = None
+        self.name = None
+        self.label = None          # name, or position "1", "2", ...
+        self.picture = []          # stack picture elements, bottom-to-top
+        self.queue = None          # queue picture elements, or None
+        self.ensures = None        # proposition text, or None
+        self.decreases = None      # measure expression text, or None
+        self.ruleset = None        # @ruleset payload text, or None
+        self.clause_kind = None    # by-proof/by-induction/assume/by-shape
+        self.clause = None         # clause payload text
+        self.clause_macro = False  # by-proof payload is a proof macro
+        self.placement = None
+        self.owner = None          # defining file segment path
+        self.witnesses = []        # primed names introduced here
+
+    def describe(self):
+        if self.name:
+            return f"@snapshot {self.name}"
+        return f"@snapshot {self.label}"
+
+
+def _snapshot_clause_split(body):
+    """Split a snapshot body into (core, clause_kind, clause_payload).
+    Reuses the `@effect` proof-clause rules (at most one clause,
+    payload required, forbidden Lean tokens rejected)."""
+    core, by_proof, by_ind, assume, by_shape = _split_proof_clauses(body)
+    if by_proof is not None:
+        return core, "by-proof", by_proof
+    if by_ind is not None:
+        return core, "by-induction", by_ind
+    if assume is not None:
+        return core, "assume", assume
+    if by_shape is not None:
+        return core, "by-shape", by_shape
+    return core, None, None
+
+
+def parse_snapshot(body, line, offset):
+    """Parse one `@snapshot` body (the text after `@snapshot`).
+    Raises ValueError with a clean-problem message on malformed or
+    out-of-order clauses. Name/bound/placement validation happens
+    later, once the snapshot is attributed to a definition."""
+    snap = Snapshot(line, offset, body)
+    text = body.strip()
+    if not text:
+        raise ValueError("@snapshot has no assertion")
+    if "@unfolding" in text:
+        raise ValueError(
+            "@snapshot has no @unfolding clause (sealed-definitions "
+            "design D8); use @ruleset once that change lands")
+    # Optional name: `name:` as the first token. A picture element
+    # cannot contain a colon, so this is unambiguous.
+    m = _SNAPSHOT_NAME_RE.match(text)
+    if m:
+        snap.name = m.group(1)
+        text = text[m.end():].strip()
+        if not text:
+            raise ValueError(
+                f"@snapshot {snap.name}: has a name but no assertion")
+    # Proof clause last; @ruleset clauses sit before it.
+    core, snap.clause_kind, snap.clause = _snapshot_clause_split(text)
+    # @ruleset clauses: grammar position is after decreases, before
+    # the proof clause. Everything from the first @ruleset to the end
+    # of the core is ruleset payload; a clause keyword after it is
+    # out of order.
+    rm = re.search(r"(?<![A-Za-z0-9_'])@ruleset\b", core)
+    if rm:
+        snap.ruleset = core[rm.end():].strip()
+        core = core[:rm.start()].strip()
+        if not snap.ruleset:
+            raise ValueError("@snapshot @ruleset clause has no name")
+        if _SNAPSHOT_CLAUSE_RE.search(snap.ruleset):
+            raise ValueError(
+                "@snapshot clause order: picture, ensures, decreases, "
+                "@ruleset, proof clause")
+    # ensures / decreases in fixed order. The first ensures/where
+    # keyword opens the ensures proposition; a decreases keyword
+    # after it opens the measure. A decreases before any ensures is
+    # the measure with no ensures. A second ensures/where after the
+    # measure, or a second decreases, is out of order.
+    ensures_text = None
+    decreases_text = None
+    picture_text = core
+    marks = [(mm.start(), mm.end(), mm.group(1))
+             for mm in _SNAPSHOT_CLAUSE_RE.finditer(core)]
+    # Keywords inside [...] quotation elements or (...) groups are
+    # not clause keywords.
+    depth_marks = []
+    for start, end, kw in marks:
+        prefix = core[:start]
+        if prefix.count("[") - prefix.count("]") > 0:
+            continue
+        if prefix.count("(") - prefix.count(")") > 0:
+            continue
+        depth_marks.append((start, end, kw))
+    marks = depth_marks
+    if marks:
+        first_start, first_end, first_kw = marks[0]
+        picture_text = core[:first_start].strip()
+        rest = core[first_end:]
+        rest_marks = [(s - first_end, e - first_end, kw)
+                      for s, e, kw in marks[1:]]
+        if first_kw in ("ensures", "where"):
+            dec = [mk for mk in rest_marks if mk[2] == "decreases"]
+            ens2 = [mk for mk in rest_marks if mk[2] in ("ensures", "where")]
+            if ens2:
+                raise ValueError(
+                    "@snapshot has more than one ensures clause")
+            if len(dec) > 1:
+                raise ValueError(
+                    "@snapshot has more than one decreases clause")
+            if dec:
+                ensures_text = rest[:dec[0][0]].strip()
+                decreases_text = rest[dec[0][1]:].strip()
+            else:
+                ensures_text = rest.strip()
+        else:  # decreases first: no ensures may follow
+            if any(kw in ("ensures", "where") for _s, _e, kw in rest_marks):
+                raise ValueError(
+                    "@snapshot clause order: ensures must precede "
+                    "decreases")
+            if len(rest_marks) > 0:
+                raise ValueError(
+                    "@snapshot has more than one decreases clause")
+            decreases_text = rest.strip()
+    if ensures_text is not None:
+        if not ensures_text:
+            raise ValueError("@snapshot ensures clause has no proposition")
+        snap.ensures = ensures_text
+    if decreases_text is not None:
+        if not decreases_text:
+            raise ValueError("@snapshot decreases clause has no measure")
+        snap.decreases = decreases_text
+    # Picture and optional queue picture, split at a standalone `|`
+    # outside brackets/parens. `|` inside an expression (A|B, or a
+    # spaced lor in a parenthesised element) is not the separator.
+    queue_text = None
+    depth = 0
+    for i, ch in enumerate(picture_text):
+        if ch in "[(":
+            depth += 1
+        elif ch in "])":
+            depth -= 1
+        elif ch == "|" and depth == 0:
+            before = picture_text[:i]
+            after = picture_text[i + 1:]
+            if (not before or before[-1].isspace()) and \
+                    (not after or after[0].isspace()):
+                queue_text = after.strip()
+                picture_text = before.strip()
+                break
+    try:
+        snap.picture = [_rest(t) for t in _split_bracketed(picture_text)] \
+            if picture_text else []
+        snap.queue = [_rest(t) for t in _split_bracketed(queue_text)] \
+            if queue_text else ([] if queue_text is not None else None)
+    except ValueError as ex:
+        raise ValueError(f"@snapshot picture: {ex}")
+    if queue_text is not None and not snap.queue:
+        raise ValueError("@snapshot queue picture after `|` is empty")
+    if not snap.picture and snap.queue is None and snap.ensures is None:
+        raise ValueError(
+            "@snapshot needs a stack picture (write `...` for the "
+            "framed rest alone)")
+    for elem in snap.picture + (snap.queue or []):
+        if elem == "==":
+            raise ValueError(
+                "@snapshot picture carries no `==` and no word name; "
+                "it is a claim about the stack at that point")
+        if elem == "ERROR":
+            raise ValueError(
+                "@snapshot picture cannot assert ERROR; the error "
+                "case belongs to the @effect")
+    return snap
+
+
+def _mask_comments(text):
+    """Blank every /* */ comment to spaces, preserving length and
+    newlines, so offsets in the masked text are offsets in the
+    original. Definition/token positions are read from the masked
+    text; snapshot offsets (from the original) land in the blanks."""
+    out = list(text)
+    for m in re.finditer(r"/\*(.*?)\*/", text, flags=re.S):
+        for i in range(m.start(), m.end()):
+            if out[i] != "\n":
+                out[i] = " "
+    return "".join(out)
+
+
+def _split_bracketed_offsets(text):
+    """`_split_bracketed` with (token, start, end) offsets. The token
+    texts are identical to `_split_bracketed`'s; this only tracks
+    where each token sits, for snapshot attribution."""
+    toks = _split_bracketed(text)
+    out = []
+    pos = 0
+    for tok in toks:
+        start = text.index(tok, pos)
+        out.append((tok, start, start + len(tok)))
+        pos = start + len(tok)
+    return out
+
+
+def _definition_spans(masked):
+    """[(word, body_start, body_end)] for every `name: body ;` in
+    masked text, in order. Mirrors `parse_definitions`' regex so the
+    spans and the parsed token lists agree."""
+    spans = []
+    for m in re.finditer(r"([^\s:;]+)\s*:\s*([^;]*);", masked):
+        spans.append((m.group(1), m.start(2), m.end(2)))
+    return spans
+
+
+def _attribute_snapshots(text, snapshots, defs):
+    """Attribute each snapshot to a definition body and a position in
+    its token tree. Returns ({word: [Snapshot, ...]}, problems).
+    Snapshots outside a definition body, in a shadowed redefinition,
+    inside a data-only or unmodelled quotation, or inside a literal
+    are clean problems naming the placement."""
+    masked = _mask_comments(text)
+    spans = _definition_spans(masked)
+    winning = {}
+    for word, start, end in spans:
+        winning[word] = (start, end)
+    by_word = {}
+    problems = []
+    bad_words = set()
+    for snap in snapshots:
+        span = None
+        for word, start, end in spans:
+            if start <= snap.offset < end:
+                span = (word, start, end)
+                break
+        if span is None:
+            problems.append(
+                f"@snapshot (line {snap.line}): outside a definition "
+                f"body; top-level snapshots belong to the "
+                f"given-top-level change")
+            continue
+        word, start, end = span
+        snap.word = word
+        if winning.get(word) != (start, end):
+            bad_words.add(word)
+            problems.append(
+                f"{word}: @snapshot (line {snap.line}) is in a "
+                f"shadowed redefinition of {word}; only the last "
+                f"definition is in effect")
+            continue
+        body_masked = masked[start:end]
+        rel = snap.offset - start
+        try:
+            toks = _split_bracketed_offsets(body_masked)
+        except ValueError:
+            bad_words.add(word)
+            problems.append(
+                f"{word}: @snapshot (line {snap.line}): cannot "
+                f"segment the definition body")
+            continue
+        placement = None
+        problem = None
+        for i, (tok, ts, te) in enumerate(toks):
+            if ts <= rel < te:
+                if tok.startswith("[") and tok.endswith("]"):
+                    inner = tok[1:-1]
+                    inner_rel = rel - ts - 1
+                    try:
+                        inner_toks = _split_bracketed_offsets(inner)
+                    except ValueError:
+                        inner_toks = []
+                    nested = any(
+                        its <= inner_rel < ite and itok.startswith("[")
+                        for itok, its, ite in inner_toks)
+                    if nested:
+                        problem = (
+                            f"{word}: @snapshot (line {snap.line}) is "
+                            f"inside a nested quotation whose "
+                            f"execution is not modelled")
+                        break
+                    inner_index = sum(
+                        1 for _t, _s, ite in inner_toks if ite <= inner_rel)
+                    nxt = toks[i + 1][0] if i + 1 < len(toks) else None
+                    if nxt == "?":
+                        placement = ("arm", i, inner_index, "cond")
+                    elif nxt == "eval":
+                        placement = ("arm", i, inner_index, "eval")
+                    elif nxt is None or nxt in (
+                            "drop", "swap", "dup", "q<", "q>", "nop"):
+                        problem = (
+                            f"{word}: @snapshot (line {snap.line}) is "
+                            f"inside a data-only quotation (the "
+                            f"quotation is only constructed as data); "
+                            f"data-quotation assertions are not "
+                            f"supported")
+                    else:
+                        problem = (
+                            f"{word}: @snapshot (line {snap.line}) is "
+                            f"inside a quotation executed by {nxt!r}, "
+                            f"which is not modelled; only a quotation "
+                            f"immediately executed by `?` or `eval` "
+                            f"carries arm snapshots")
+                else:
+                    problem = (
+                        f"{word}: @snapshot (line {snap.line}) is "
+                        f"inside the literal {tok!r}, not between "
+                        f"body tokens")
+                break
+            if rel < ts:
+                placement = ("top", i)
+                break
+        if placement is None and problem is None:
+            placement = ("top", len(toks))
+        if problem is not None:
+            bad_words.add(word)
+            problems.append(problem)
+            continue
+        snap.placement = placement
+        by_word.setdefault(word, []).append(snap)
+    # Body order and labels: named snapshots keep their name,
+    # unnamed ones are labelled by position in body order.
+    for word, snaps in by_word.items():
+        def order_key(s):
+            if s.placement[0] == "top":
+                return (s.placement[1], 0, 0)
+            return (s.placement[1], 1, s.placement[2])
+        snaps.sort(key=order_key)
+        seen_names = {}
+        for idx, snap in enumerate(snaps):
+            snap.label = snap.name if snap.name else str(idx + 1)
+            if snap.name:
+                if snap.name in seen_names:
+                    bad_words.add(word)
+                    problems.append(
+                        f"{word}: duplicate @snapshot name "
+                        f"{snap.name!r} (lines {seen_names[snap.name]} "
+                        f"and {snap.line})")
+                else:
+                    seen_names[snap.name] = snap.line
+    return by_word, problems, bad_words
+
+
+def _snapshot_sort_key(snap):
+    if snap.placement[0] == "top":
+        return (snap.placement[1], 0, 0)
+    return (snap.placement[1], 1, snap.placement[2])
+
+
+def _expr_idents(text):
+    """Identifiers referenced by an effect expression / proposition,
+    excluding function names (followed by `(`), keywords, and the
+    spec-function vocabulary the macro stoplists."""
+    out = []
+    if not text:
+        return out
+    for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_']*", text):
+        v = m.group(0)
+        if text[m.end():].lstrip().startswith("("):
+            continue
+        if m.start() > 0 and text[m.start() - 1] == ".":
+            continue
+        if v in ("if", "then", "else", "True", "False", "ERROR"):
+            continue
+        if v not in out:
+            out.append(v)
+    return out
+
+
+def _picture_idents(elem):
+    """Identifiers in one picture element. Bracketed slot elements
+    contribute no scalar idents (they are matched against the
+    effect's slots as a whole); rest markers contribute none."""
+    if elem.startswith("[") or _quot_rest_name(elem) is not None \
+            or elem in ("...", "∅"):
+        return []
+    return _expr_idents(elem)
+
+
+def _validate_snapshot_bounds(word, snaps, effect_cases):
+    """Bound-name validation (design D2) against every effect case
+    for the word: picture names already bound by the effect inputs
+    or an earlier snapshot refer to the same values; a primed name
+    introduces a fresh witness; a new unprimed unbound name, a
+    witness colliding with an effect binder, and unbound names in
+    `ensures`/`decreases` are clean problems. Returns problems.
+    Witness introduction is recorded on each snapshot (from the
+    first case; cases share the body, so witnesses agree)."""
+    problems = []
+    for case_idx, (in_elems, _out, _cond, _where) in enumerate(effect_cases):
+        bound = {"qq"}
+        slot_elems = set()
+        for e in in_elems:
+            if _parse_quot_slot(e) is not None:
+                slot_elems.add(re.sub(r"\s+", " ", e.strip()))
+            elif _quot_rest_name(e) is not None:
+                bound.add(_quot_rest_name(e))
+            elif e not in ("...", "∅"):
+                for v in _expr_idents(e):
+                    bound.add(v)
+        effect_binders = set(bound)
+        introduced = set()
+        arm_witnesses = set()
+        in_arm = False
+        for snap in snaps:
+            if snap.placement[0] == "arm":
+                in_arm = True
+            elif in_arm:
+                # Leaving the arm: witnesses introduced inside it are
+                # not bound at the merge.
+                bound -= arm_witnesses
+                arm_witnesses = set()
+                in_arm = False
+            where = f"{word}: {snap.describe()} (line {snap.line})"
+            witnesses = []
+            for elem in snap.picture + (snap.queue or []):
+                if elem.startswith("["):
+                    norm = re.sub(r"\s+", " ", elem.strip())
+                    if norm in slot_elems:
+                        continue
+                    s = _parse_quot_slot(elem)
+                    if s is not None and s[0] == "cons_out":
+                        for v in (s[1], s[2]):
+                            if v not in bound and not v.endswith("'"):
+                                problems.append(
+                                    f"{where}: unbound name {v!r} in "
+                                    f"the picture")
+                        continue
+                    problems.append(
+                        f"{where}: quotation element {elem!r} in the "
+                        f"picture does not match an effect input slot")
+                    continue
+                for v in _picture_idents(elem):
+                    if v in bound:
+                        continue
+                    if v.endswith("'"):
+                        if v in effect_binders:
+                            problems.append(
+                                f"{where}: witness {v!r} collides "
+                                f"with an effect binder")
+                        elif v in _SNAPSHOT_RESERVED:
+                            problems.append(
+                                f"{where}: witness {v!r} collides "
+                                f"with a generated binder")
+                        elif v not in witnesses:
+                            witnesses.append(v)
+                    else:
+                        problems.append(
+                            f"{where}: new unprimed unbound name "
+                            f"{v!r} in the picture; primed names "
+                            f"introduce witnesses, unprimed names "
+                            f"must already be bound")
+            if case_idx == 0:
+                snap.witnesses = witnesses
+            for v in witnesses:
+                if v in introduced:
+                    problems.append(
+                        f"{where}: witness {v!r} is introduced "
+                        f"twice")
+                introduced.add(v)
+                bound.add(v)
+                if snap.placement[0] == "arm":
+                    arm_witnesses.add(v)
+            for clause_name, clause_text in (
+                    ("ensures", snap.ensures),
+                    ("decreases", snap.decreases)):
+                for v in _expr_idents(clause_text):
+                    if v not in bound:
+                        problems.append(
+                            f"{where}: unbound name {v!r} in the "
+                            f"{clause_name} clause")
+            if snap.ruleset is not None:
+                problems.append(
+                    f"{where}: @ruleset clauses need the "
+                    f"sealed-definitions change, which has not "
+                    f"landed yet")
+    # The same problem can fire once per effect case; report each
+    # distinct problem once.
+    seen = []
+    for p in problems:
+        if p not in seen:
+            seen.append(p)
+    return seen
 
 
 # ---------------------------------------------------------------------------
@@ -3151,7 +3682,8 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
 
     Returns (lean_text, problems, (proven, assumed))."""
     (effects_list, lean_blocks, removed_proof_blocks,
-     rejected_lean_macros, text2) = extract_effects(text)
+     rejected_lean_macros, snapshots, snapshot_problems,
+     text2) = extract_effects(text)
     defs = parse_definitions(text2)
     gen = Gen(defs)
     segments = _file_segments(text)
@@ -3353,6 +3885,73 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         effect_text.setdefault(word, []).append(core_body)
         effect_line.setdefault(word, []).append(src_line)
         effect_full.setdefault(word, []).append(re.sub(r"\s*\n\s*", " ", e))
+
+    snap_parse_bad_words = set()
+    # Snapshots: attribute to definition bodies, validate bound
+    # names against every effect case, and mark proof-macro
+    # references from snapshot clauses as used. Segment emission
+    # lands in the next stage; until then a snapshotted word is a
+    # clean problem with no theorem emitted, never a silently
+    # ignored assertion.
+    for snap_off, snap_msg in snapshot_problems:
+        problems.append(snap_msg)
+        # A malformed snapshot still suppresses its word's theorem:
+        # the assertion must not be silently ignored.
+        for span_word, span_start, span_end in _definition_spans(
+                _mask_comments(text)):
+            if span_start <= snap_off < span_end:
+                snap_parse_bad_words.add(span_word)
+                break
+    snap_by_word, snap_attr_problems, snap_bad_words = \
+        _attribute_snapshots(text, snapshots, defs)
+    problems.extend(snap_attr_problems)
+    for bad_word in snap_bad_words | snap_parse_bad_words:
+        if bad_word in effects and bad_word not in snap_by_word:
+            out_lines.append(
+                f"-- {lean_name(bad_word)}: no theorem emitted "
+                f"(unsupported @snapshot placement)")
+            out_lines.append("")
+            del effects[bad_word]
+    for snap_word, snaps in snap_by_word.items():
+        for snap in snaps:
+            snap.owner = _segment_at(segments, snap.offset)
+            if snap.clause_kind == "by-proof" and snap.clause is not None:
+                ref = snap.clause.strip()
+                if _PROOF_NAME_RE.fullmatch(ref):
+                    ref_key = (snap.owner, ref)
+                    if ref_key in proof_macro_poisoned:
+                        problems.append(
+                            f"{snap_word}: {snap.describe()} "
+                            f"(line {snap.line}): @by-proof {ref} "
+                            f"refers to an ambiguously defined proof "
+                            f"macro, a removed @proof block, or a "
+                            f"proof macro in a rejected @lean block")
+                    elif ref_key in proof_macro_lines:
+                        proof_macro_used.add(ref_key)
+                        snap.clause_macro = True
+        if snap_word not in effects:
+            problems.append(
+                f"{snap_word}: @snapshot (line {snaps[0].line}) in "
+                f"the body of {snap_word}, which has no @effect to "
+                f"compose into")
+            continue
+        cases = [(entry[0], entry[1], entry[2], entry[3])
+                 for entry in effects[snap_word]]
+        bound_problems = _validate_snapshot_bounds(
+            snap_word, snaps, cases)
+        problems.extend(bound_problems)
+        if not bound_problems and snap_word not in snap_bad_words \
+                and snap_word not in snap_parse_bad_words:
+            problems.append(
+                f"{snap_word}: @snapshot assertions are parsed and "
+                f"segmented, but segment emission is not "
+                f"implemented yet; no theorem emitted for "
+                f"{snap_word}")
+        out_lines.append(
+            f"-- {lean_name(snap_word)}: no theorem emitted "
+            f"(@snapshot segment emission not implemented yet)")
+        out_lines.append("")
+        del effects[snap_word]
 
     for (macro_owner, macro_name), macro_loc in proof_macro_lines.items():
         if (macro_owner, macro_name) in proof_macro_poisoned:

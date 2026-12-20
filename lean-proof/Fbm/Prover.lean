@@ -301,6 +301,29 @@ theorem Spec.seq {p1 p2 : List Tok}
     execQ_append f1 p1 (s ++ R) (q ++ qq) inp1 orc1 acts defs
       (s1 ++ R) (q1 ++ qq) acts1 d1 (hu1 inp1 orc1) (fun i o => hu2 i o)⟩
 
+/-- `Spec.seqMid`: compose two specs through a predicate midpoint.
+    `Spec.seq` pins the midpoint with exact equalities, which covers
+    exact-picture snapshots and equation-`ensures` snapshots; a
+    snapshot whose `ensures` is not an equation (e.g. an invariant
+    `0 < W'`) puts a fact in the midpoint that equalities cannot
+    carry, so the midpoint becomes a predicate (existential witness
+    plus facts). Proved in the snapshot probe
+    (`lean-proof/probes/snapshot-probe.lean`, snapshot task 1.1) and
+    landed here with the snapshot implementation. -/
+theorem Spec.seqMid {p1 p2 : List Tok}
+    {pre : Stack → Stack → In → Oracle → List IOAction → Defs → Prop}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    {mid : Stack → Stack → List IOAction → Defs → Prop}
+    (h1 : Spec p1 pre mid)
+    (h2 : Spec p2 (fun s q _ _ acts defs => mid s q acts defs) post) :
+    Spec (p1 ++ p2) pre post := by
+  intro R qq inp orc acts defs s q hpre
+  obtain ⟨f1, s1, q1, a1, d1, hm, hu1⟩ := h1 R qq inp orc acts defs s q hpre
+  obtain ⟨f2, s2, q2, a2, d2, hp, hu2⟩ := h2 R qq inp orc a1 d1 s1 q1 hm
+  exact ⟨f1 + f2 + 1, s2, q2, a2, d2, hp, fun inp1 orc1 =>
+    execQ_append f1 p1 (s ++ R) (q ++ qq) inp1 orc1 acts defs
+      (s1 ++ R) (q1 ++ qq) a1 d1 (hu1 inp1 orc1) (fun i o => hu2 i o)⟩
+
 /-- `Spec.conseq`: consequence rule — strengthen the
     precondition / weaken the postcondition around a spec.
     Available for manual reconciliation; `fbm_verify` does not

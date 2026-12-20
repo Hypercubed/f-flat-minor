@@ -8,9 +8,9 @@
 
 ## 2. Parse snapshots and segment bodies
 
-- [ ] 2.1 Extract `@snapshot` comments with body positions before ordinary comment stripping, attributing each to its definition and source file. A snapshot outside a definition body is a clean problem (top-level snapshots belong to the `given-top-level` change).
-- [ ] 2.2 Parse the assertion grammar from design D2: optional name, stack picture, optional queue picture, optional `ensures`, optional `decreases`, optional `@ruleset` clauses (no `@unfolding` clause; see sealed-definitions design D8), optional single proof clause, in fixed clause order. Malformed clauses, duplicate snapshot names, witness/binder collisions, unbound names in the picture or `ensures`, and a new unprimed unbound name are clean problems naming the word, file, and line.
-- [ ] 2.3 Segment the parsed token tree at snapshot points, recognising straight-line, conditional-arm, executed-quotation, and recursive-call placements structurally. A snapshot inside a data-only quotation or an unmodelled nested quotation is a clean problem naming the placement.
+- [x] 2.1 Extract `@snapshot` comments with body positions before ordinary comment stripping, attributing each to its definition and source file. A snapshot outside a definition body is a clean problem (top-level snapshots belong to the `given-top-level` change).
+- [x] 2.2 Parse the assertion grammar from design D2: optional name, stack picture, optional queue picture, optional `ensures`, optional `decreases`, optional `@ruleset` clauses (no `@unfolding` clause; see sealed-definitions design D8), optional single proof clause, in fixed clause order. Malformed clauses, duplicate snapshot names, witness/binder collisions, unbound names in the picture or `ensures`, and a new unprimed unbound name are clean problems naming the word, file, and line.
+- [x] 2.3 Segment the parsed token tree at snapshot points, recognising straight-line, conditional-arm, executed-quotation, and recursive-call placements structurally. A snapshot inside a data-only quotation or an unmodelled nested quotation is a clean problem naming the placement.
 
 ## 3. Emit segment obligations and composition
 
