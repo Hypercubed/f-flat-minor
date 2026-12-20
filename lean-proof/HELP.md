@@ -929,6 +929,99 @@ cannot hold a proof body: `@lean` blocks paste before the
 literal tokens or callee effect theorems — the macro body
 can, because it only elaborates at the use site.
 
+Snapshots (`@snapshot`, snapshot change): a mid-body assertion is a
+local contract and proof cut point. Grammar, in fixed clause order: `/*
+@snapshot [name:] <picture> [| <queue-picture>] [ensures <prop>]
+[decreases <expr>] [@ruleset NAME ...] [proof clause] */`. The picture
+is the existing stack notation, bottom-to-top, no `==`, no word name;
+omitted rest marker means the framed rest is preserved, omitted queue
+picture means the queue is preserved, `...`/`..R` names the rest and `∅`
+is the exact stack, as in effects. `ensures` is canonical; `where` is
+accepted as its alias through the emitter's existing normalization. A
+snapshot outside a definition body, a malformed or out-of-order clause,
+a duplicate snapshot name, a witness colliding with an effect binder,
+and an unbound name in the picture or `ensures` are clean problems
+naming the word, file, and line.
+
+Names already bound by the effect inputs or an earlier snapshot refer to
+the same values. A primed name (`guess'`) introduces a fresh existential
+witness at that snapshot, stable for the `ensures` clause and every
+later segment; a new unprimed unbound name is a clean problem. The weak
+form (picture only) asserts shape and order; the strong form adds
+`ensures` facts later segments use as hypotheses. Prefer weak witnesses
+plus relational `ensures` for values that may change; exact pictures are
+for shape-critical points and break under harmless body refactors.
+
+A body with snapshots `S1 ... Sn` under one effect is proved as `n+1`
+segment obligations: effect inputs plus `requires` to `S1`, each `Si` to
+`Si+1`, and `Sn` to effect outputs plus `ensures`, each in the effect's
+`Spec` family, composed through `Spec.seqMid` / `SpecExact.seqMid`
+(predicate midpoint carrying existential witnesses and cumulative
+`ensures` facts) into the final `@effect` theorem with its statement
+unchanged. Segment theorems are named `<word>_snapshot_<name-or-
+position>`, the final segment `<word>_snapshot_final`. Segment
+obligations use `fbm_effect` where the picture shape allows and a raw
+`Spec`/`SpecExact` statement where it does not (non-preserved queue
+pictures, lowercase/compound/literal picture elements, `@by-shape`
+segments). A snapshot emits no runtime check and does not change the
+word's compiled tokens. Words without snapshots emit exactly what they
+emitted before.
+
+Placement: a snapshot holds every time execution reaches it. Straight-
+line snapshots apply on each entry, including recursive entries; arm
+snapshots apply only on that path and may use the branch fact; a merge
+snapshot must hold on all paths; a snapshot inside an executed quotation
+applies on every evaluation. A snapshot inside a data-only quotation or
+an unmodelled nested quotation is a clean problem naming the placement.
+A conditional/eval unit containing arm snapshots must be isolated as its
+own top-level segment by snapshots before and after it or by the effect
+boundaries, otherwise the placement is a clean problem saying where to
+add snapshots; the arm chain plugs into `Spec.cond_nonzero_post` /
+`Spec.eval_post` as the concrete body hypothesis, and an undecided flag
+splits in the generated host proof. Snapshots belong to the body: every
+effect case instantiates the same segments under its own `requires`, and
+a snapshot failing under one case is attributed to that case and
+segment.
+
+Proof ladder per segment: no clause is default automation (`fbm_verify`
+with direct-callee effect theorems, arithmetic/rewriting closers,
+snapshot facts as hypotheses) at plain-`@effect` strength. A snapshot
+proof clause (`@by-proof`, `@by-induction`, `@by-axiom`, `@assume`,
+`@by-shape`) covers the segment ending at that snapshot, with the same
+payload and justification rules as on `@effect`. With snapshots present,
+a proof clause on the `@effect` covers only the final segment (final-
+segment rule): one obligation, one clause, no whole-word bypass;
+admission taint stays precise to the admitted segment. Adding a first
+snapshot to a word with an existing `@by-proof` therefore re-scopes that
+proof to the final segment; it is expected to fail loudly, and EFFECT-
+GUIDE.md gives the migration guidance. An admitted segment taints the
+composed effect as assumed, charged once, segment named; segment
+obligations are not counted as separate proven words. A `@by-shape`
+segment cannot admit a new `ensures` fact at its ending snapshot; the
+clean problem directs the author to `@by-axiom`.
+
+`decreases` is allowed only in a recursive word, on a snapshot whose
+following segment is exactly the recursive call (the call must be
+isolated as its own segment; exactly one recursive segment per effect
+case), with the measure over values bound at that snapshot. The strict-
+decrease obligation is a separate generated theorem discharged by
+`omega` under the effect condition, cumulative snapshot facts, and the
+branch fact in an arm, feeding the existing induction skeletons. Any
+other placement, or a measure the skeleton cannot consume, is a clean
+problem.
+
+Restrictions as implemented: IO snapshots are restricted with a clean
+problem naming the primitive (`SpecIO` has no composition lemma and its
+post does not pin leftover input/oracle); `ERROR` effect cases are
+likewise restricted (no `SpecErr` segment composition); `@ruleset`
+clauses are a clean problem naming the sealed-definitions change, which
+has not landed, and there is no snapshot `@unfolding` clause; cons-
+output and list-splice picture elements are clean problems in snapshot
+pictures. Failure attribution is per segment in TAP: word, effect case
+where applicable, ending snapshot name or position, file and line,
+residual goal in snapshot terms where names map back; the composed final
+effect is reported as today.
+
 Primitives-only flags: the `exact` / `io` / `exit` kind flags
 exist only for primitives (`clr`, `depth`, `.`, `getc`, `rand`,
 `clock`, `exit`, `putc`, `putn`, `?`, `eval`, `cons`) — the
