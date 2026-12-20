@@ -9,7 +9,7 @@
 ## 2. Parse snapshots and segment bodies
 
 - [ ] 2.1 Extract `@snapshot` comments with body positions before ordinary comment stripping, attributing each to its definition and source file. A snapshot outside a definition body is a clean problem (top-level snapshots belong to the `given-top-level` change).
-- [ ] 2.2 Parse the assertion grammar from design D2: optional name, stack picture, optional queue picture, optional `ensures`, optional `decreases`, optional sealing clauses, optional single proof clause, in fixed clause order. Malformed clauses, duplicate snapshot names, witness/binder collisions, unbound names in the picture or `ensures`, and a new unprimed unbound name are clean problems naming the word, file, and line.
+- [ ] 2.2 Parse the assertion grammar from design D2: optional name, stack picture, optional queue picture, optional `ensures`, optional `decreases`, optional `@ruleset` clauses (no `@unfolding` clause; see sealed-definitions design D8), optional single proof clause, in fixed clause order. Malformed clauses, duplicate snapshot names, witness/binder collisions, unbound names in the picture or `ensures`, and a new unprimed unbound name are clean problems naming the word, file, and line.
 - [ ] 2.3 Segment the parsed token tree at snapshot points, recognising straight-line, conditional-arm, executed-quotation, and recursive-call placements structurally. A snapshot inside a data-only quotation or an unmodelled nested quotation is a clean problem naming the placement.
 
 ## 3. Emit segment obligations and composition
@@ -17,14 +17,14 @@
 - [ ] 3.1 Emit one obligation per segment per effect case: first segment from effect inputs and `requires`, middle segments snapshot-to-snapshot, final segment to effect outputs and `ensures`, each in the effect's `Spec` family with witness binders for primed names and `ensures` facts carried as hypotheses for later segments.
 - [ ] 3.2 Compose segment results through `Spec.seq` / `execQ_append` (plus any lemma named in task 1.1) into the final `@effect` theorem with its statement unchanged. Segment theorem naming follows design D1.
 - [ ] 3.3 Default segment automation at plain-`@effect` strength: `fbm_verify` over direct-callee effect theorems with arithmetic/rewriting closers and snapshot facts available. A segment that default automation cannot close fails with the residual goal in snapshot terms.
-- [ ] 3.4 Per-segment proof ladder: `@by-proof`, `@by-induction`, `@by-axiom`, `@assume`, and `@by-shape` on a snapshot cover its segment with the same payload and justification rules as on `@effect`. With snapshots present, an `@effect` proof clause covers only the final segment. Admitted segments taint the composed effect as assumed.
+- [ ] 3.4 Per-segment proof ladder: `@by-proof`, `@by-induction`, `@by-axiom`, `@assume`, and `@by-shape` on a snapshot cover its segment with the same payload and justification rules as on `@effect`. With snapshots present, an `@effect` proof clause covers only the final segment (final-segment rule, decided 2026-12-19, design D5). Admitted segments taint the composed effect as assumed.
 - [ ] 3.5 `decreases` handling per design D5: recursive words only, snapshot before a recursive-call segment only, measure over snapshot-bound values, strict-decrease obligation generated for the induction skeleton. Any other placement or an unconsumable measure is a clean problem.
 
 ## 4. Reporting
 
 - [ ] 4.1 Per-segment TAP attribution in `check.py`: word, effect case where applicable, ending snapshot name or position, file and line. The composed final effect is reported as today.
 - [ ] 4.2 Proven/assumed counting per design D6: admitted segments charged once, final effect assumed when any segment is admitted, segment obligations not counted as separate proven words, detailed report listing segment outcomes.
-- [ ] 4.3 Pins in `lean-proof/pins/`: `rot` proved through a snapshot; deliberately wrong snapshot fails naming that segment; strong-form `ensures` fact used by the suffix; branch-arm snapshot using the branch fact; admitted segment taints the final effect; data-only-quotation snapshot is a clean problem; unbound snapshot name is a clean problem. Wire the pins into the existing `pins` chomp task.
+- [ ] 4.3 Pins in `lean-proof/pins/`: `rot` proved through a snapshot; deliberately wrong snapshot fails naming that segment; strong-form `ensures` fact used by the suffix; branch-arm snapshot using the branch fact; admitted segment taints the final effect; data-only-quotation snapshot is a clean problem; unbound snapshot name is a clean problem; `@effect` proof clause with snapshots present proves only the final segment (and an admitted final segment taints precisely). Wire the pins into the existing `pins` chomp task.
 
 ## 5. Pilots
 
@@ -34,6 +34,6 @@
 
 ## 6. Docs and regression
 
-- [ ] 6.1 Document snapshots in HELP.md and EFFECT-GUIDE.md: syntax and clause order, weak versus strong form, witness naming, placement semantics, per-segment proof clauses and the final-segment rule for `@effect` clauses, `decreases` restrictions, failure attribution, and guidance on assertion strength and when to prefer a snapshot over a helper word or stronger effect.
+- [ ] 6.1 Document snapshots in HELP.md and EFFECT-GUIDE.md: syntax and clause order, weak versus strong form, witness naming, placement semantics, per-segment proof clauses and the final-segment rule for `@effect` clauses including the re-scoping hazard when adding a first snapshot to a word with an existing `@by-proof`, `decreases` restrictions, failure attribution, and guidance on assertion strength and when to prefer a snapshot over a helper word or stronger effect.
 - [ ] 6.2 Full suite green (`chomp test:lean` including pins), parsed-equal TAP for words without snapshots, and gate timing compared before/after with any material regression explained.
-- [ ] 6.3 Cross-check the `sealed-definitions` interaction if it has landed by implementation time: segment allowances inferred per segment and snapshot `@unfolding` clauses. If it has not landed, record that segment allowances transfer to that change.
+- [ ] 6.3 Cross-check the `sealed-definitions` interaction if it has landed by implementation time: segment allowances inferred per segment and snapshot `@ruleset` clauses (no snapshot `@unfolding` clause in the initial introduction). If it has not landed, record that segment allowances transfer to that change.

@@ -4,7 +4,7 @@
 
 ### Requirement: `@snapshot` assertions parse as local contracts in definition bodies
 
-The system SHALL parse `@snapshot` comments inside a definition body as mid-body assertions with the grammar: optional name, stack picture in existing notation (bottom-to-top, framed rest markers), optional queue picture after `|`, optional `ensures` proposition, optional `decreases` expression, optional `@unfolding` / `@ruleset` sealing clauses when the `sealed-definitions` change has landed, and optional single proof clause, in that fixed order. The picture SHALL carry no `==` and no word name. A snapshot outside a definition body, a malformed or out-of-order clause, a duplicate snapshot name, a witness name colliding with an effect binder, or an unbound name in the picture or `ensures` SHALL be a clean problem naming the word, file, and line.
+The system SHALL parse `@snapshot` comments inside a definition body as mid-body assertions with the grammar: optional name, stack picture in existing notation (bottom-to-top, framed rest markers), optional queue picture after `|`, optional `ensures` proposition, optional `decreases` expression, optional `@ruleset` clauses when the `sealed-definitions` change has landed (no `@unfolding` clause in the initial introduction), and optional single proof clause, in that fixed order. The picture SHALL carry no `==` and no word name. A snapshot outside a definition body, a malformed or out-of-order clause, a duplicate snapshot name, a witness name colliding with an effect binder, or an unbound name in the picture or `ensures` SHALL be a clean problem naming the word, file, and line.
 
 #### Scenario: Named strong-form snapshot
 
@@ -46,12 +46,17 @@ The system SHALL treat primed variables (`guess'`) in a snapshot picture as fres
 
 ### Requirement: Per-segment proof ladder and default automation
 
-The system SHALL prove a segment with no proof clause by default automation at plain-`@effect` strength (`fbm_verify` over direct-callee effect theorems with arithmetic and rewriting closers and snapshot facts as hypotheses). A snapshot SHALL accept `@by-proof`, `@by-induction`, `@by-axiom`, `@assume`, or `@by-shape` covering its segment with the same payload and justification rules as on `@effect`. When snapshots are present, a proof clause on the `@effect` SHALL cover only the final segment. An admitted segment SHALL taint the composed final effect as assumed, with the segment named in the report.
+The system SHALL prove a segment with no proof clause by default automation at plain-`@effect` strength (`fbm_verify` over direct-callee effect theorems with arithmetic and rewriting closers and snapshot facts as hypotheses). A snapshot SHALL accept `@by-proof`, `@by-induction`, `@by-axiom`, `@assume`, or `@by-shape` covering its segment with the same payload and justification rules as on `@effect`. When snapshots are present, a proof clause on the `@effect` SHALL cover only the final segment (final-segment rule, decided 2026-12-19), with no whole-word bypass; words without snapshots SHALL keep whole-word clause meaning. An admitted segment SHALL taint the composed final effect as assumed, with the segment named in the report.
 
 #### Scenario: Segment hand proof stays local
 
 - **WHEN** one segment of a snapshotted word carries `@by-proof` and the other segments carry no clause
 - **THEN** the hand proof discharges only its segment and the remaining segments are proved by default automation
+
+#### Scenario: Effect clause covers only the final segment
+
+- **WHEN** a snapshotted word carries an `@effect` proof clause and earlier segments carry no clause
+- **THEN** the clause discharges only the final segment, earlier segments are proved by their own routes, and an admitted `@effect` clause taints only the final segment
 
 #### Scenario: Admitted segment taints the effect
 
