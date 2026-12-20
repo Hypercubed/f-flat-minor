@@ -1,0 +1,19 @@
+/* Snapshot parse and bound-validation pins (CodeRabbit review of
+   the snapshot parse stage): a leading snapshot belongs to the
+   body, a named rest must match an effect rest, arm witnesses do
+   not cross quotations, diagnostics name file and line, the
+   quotation shorthand matches its expanded slot, and a primed
+   constructor field introduces a witness. Emitter-level pin;
+   words with clean problems emit no theorem. */
+
+leadw: /* @snapshot A */ nop ; /* @effect leadw: A == A */
+leadbad: /* @snapshot */ nop ; /* @effect leadbad: A == A */
+emptyw: /* @snapshot A */ ; /* @effect emptyw: A == A */
+resttypo: swap /* @snapshot ..Typo B A */ swap ; /* @effect resttypo: ..R A B == ..R A B */
+restok: swap /* @snapshot ..R B A */ swap ; /* @effect restok: ..R A B == ..R A B */
+restanon: swap /* @snapshot ... B A */ swap ; /* @effect restanon: ..R A B == ..R A B */
+crossarm: 0 [ /* @snapshot W' */ ] ? [ /* @snapshot ... ensures W' > 0 */ ] eval ; /* @effect crossarm: ..R == ..R */
+samearm: 0 [ /* @snapshot W' */ /* @snapshot ... ensures W' > 0 */ ] ? ; /* @effect samearm: ..R == ..R */
+slotshort: nop /* @snapshot [A -- C] */ eval ; /* @effect slotshort: ..R [A -- C] == ..R C */
+slotlong: nop /* @snapshot [..R A -- ..R C] */ eval ; /* @effect slotlong: ..R [A -- C] == ..R C */
+consw: dup /* @snapshot [A' A] ensures A' > 0 */ drop ; /* @effect consw: A == A */
