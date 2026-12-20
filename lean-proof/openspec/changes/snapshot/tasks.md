@@ -22,9 +22,9 @@
 
 ## 4. Reporting
 
-- [ ] 4.1 Per-segment TAP attribution in `check.py`: word, effect case where applicable, ending snapshot name or position, file and line. The composed final effect is reported as today.
-- [ ] 4.2 Proven/assumed counting per design D6: admitted segments charged once, final effect assumed when any segment is admitted, segment obligations not counted as separate proven words, detailed report listing segment outcomes.
-- [ ] 4.3 Pins in `lean-proof/pins/`: `rot` proved through a snapshot; deliberately wrong snapshot fails naming that segment; strong-form `ensures` fact used by the suffix; branch-arm snapshot using the branch fact; admitted segment taints the final effect; data-only-quotation snapshot is a clean problem; unbound snapshot name is a clean problem; `@effect` proof clause with snapshots present proves only the final segment (and an admitted final segment taints precisely). Wire the pins into the existing `pins` chomp task.
+- [x] 4.1 Per-segment TAP attribution in `check.py`: word, effect case where applicable, ending snapshot name or position, file and line. The composed final effect is reported as today.
+- [x] 4.2 Proven/assumed counting per design D6: admitted segments charged once, final effect assumed when any segment is admitted, segment obligations not counted as separate proven words, detailed report listing segment outcomes.
+- [x] 4.3 Pins in `lean-proof/pins/`: `rot` proved through a snapshot; deliberately wrong snapshot fails naming that segment; strong-form `ensures` fact used by the suffix; branch-arm snapshot using the branch fact; admitted segment taints the final effect; data-only-quotation snapshot is a clean problem; unbound snapshot name is a clean problem; `@effect` proof clause with snapshots present proves only the final segment (and an admitted final segment taints precisely). Wire the pins into the existing `pins` chomp task.
 
 ## 5. Pilots
 

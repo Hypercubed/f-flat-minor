@@ -63,7 +63,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 GENERATOR = HERE / "emitter.py"
 
-THEOREM_RE = re.compile(r"^(?:theorem|axiom|fbm_effect) (\S+)")
+THEOREM_RE = re.compile(
+    r"^(?:theorem|axiom|fbm_effect|"
+    r"set_option \S+ \S+ in axiom) (\S+)")
 # Emitted declarations start after this line (see emitter.py). Anything
 # above it -- the Lean header, pasted `@lean` blocks, Prog defs -- is not
 # a theorem this pipeline reports.
@@ -164,15 +166,20 @@ def run_lean(lake_bin, lean_bin, lean_path):
 def parse_theorems(lean_text):
     """Emitted theorems (and assumed axioms) in file order.
 
-    Returns a list of (gen_line, theorem, name, assumed).     The name is
-    the effect text from the nearest `/-- word: @effect <effect> -/`
-    doc comment (or `/- word: @effect <effect> -/` provenance
-    comment above an `fbm_effect` declaration) above the
-    theorem/axiom (the `@effect ` tag word is
-    stripped so it reads as the effect text); when no doc comment
-    is found (e.g. a multi-line effect body), the name falls back
-    to the theorem name. `assumed` is the `-- ASSUMED: <justification>`
-    text above an axiom, or None for proven theorems."""
+    Returns a list of (gen_line, theorem, name, assumed, is_segment).
+    The name is the effect text from the nearest
+    `/-- word: @effect <effect> -/` doc comment (or
+    `/- word: @effect <effect> -/` provenance comment above an
+    `fbm_effect` declaration) above the theorem/axiom (the
+    `@effect ` tag word is stripped so it reads as the effect
+    text); when no doc comment is found (e.g. a multi-line effect
+    body), the name falls back to the theorem name. Snapshot
+    segment obligations carry a `/- word: @snapshot ... -/` doc
+    comment naming the word, effect case, ending snapshot, and
+    file/line; that text is the TAP name and `is_segment` marks
+    the entry so counting can exclude it from proven/assumed
+    totals. `assumed` is the `-- ASSUMED: <justification>` text
+    above an axiom, or None for proven theorems."""
     lines = lean_text.splitlines()
     theorems = []
     start = 0
@@ -187,13 +194,18 @@ def parse_theorems(lean_text):
         if not m:
             continue
         theorem = m.group(1)
-        is_axiom = line.startswith("axiom")
+        is_axiom = "axiom " in line.split(theorem)[0]
         name = theorem
         assumed = None
+        is_segment = False
         for back in lines[max(0, i - 6):i]:
             d = DOC_RE.match(back)
             if d and ": @effect " in d.group(1):
                 name = d.group(1).replace(": @effect ", ": ", 1)
+                is_segment = False
+            elif d and ": @snapshot " in d.group(1):
+                name = d.group(1)
+                is_segment = True
         # The `-- ASSUMED:` comment sits directly above the declaration's
         # doc comment, with a blank line separating declarations: stop the
         # scan at that blank line, or the previous word's axiom would be
@@ -210,7 +222,7 @@ def parse_theorems(lean_text):
                 m2 = FBM_ASSUME_RE.search(line)
                 if m2:
                     assumed = m2.group(1).strip()
-        theorems.append((i + 1, theorem, name, assumed))
+        theorems.append((i + 1, theorem, name, assumed, is_segment))
     return theorems
 
 
@@ -231,9 +243,14 @@ def count_results(theorems, grouped):
     summary. A declaration Lean rejected is neither proven nor assumed
     (a failed axiom proves nothing either)."""
     failed = set(grouped.keys())
-    n_assumed = sum(1 for t in theorems
+    # Snapshot segment obligations are listed in TAP but are not
+    # separate proven/assumed words: the composed final effect
+    # carries the count, assumed once when any segment is admitted.
+    counted = [t for t in theorems
+               if not (len(t) > 4 and t[4])]
+    n_assumed = sum(1 for t in counted
                     if len(t) > 3 and t[3] and t[1] not in failed)
-    n_proven = sum(1 for t in theorems
+    n_proven = sum(1 for t in counted
                    if (len(t) <= 3 or not t[3]) and t[1] not in failed)
     return n_proven, n_assumed
 

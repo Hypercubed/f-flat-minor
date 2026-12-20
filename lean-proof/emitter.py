@@ -4187,6 +4187,16 @@ def _seg_names(ctx, seg):
     return base + suffix, base + "_prog"
 
 
+def _snap_location(snap):
+    """File and line for a snapshot doc comment: the defining file
+    segment path when boundary marks supply it, else line only."""
+    if snap is None:
+        return ""
+    if snap.owner:
+        return f" ({snap.owner}:{snap.line})"
+    return f" (line {snap.line})"
+
+
 def _seg_doc(ctx, seg):
     word = ctx.name
     case = f" case {ctx.idx + 1}" if ctx.n_effects > 1 else ""
@@ -4194,13 +4204,13 @@ def _seg_doc(ctx, seg):
         unit = "conditional" if seg.host.kind == "cond" else "eval"
         if seg.ending is not None:
             return (f"/- {word}: @snapshot "
-                    f"{seg.ending.label}{case} in {unit} arm "
-                    f"(line {seg.ending.line}) -/")
+                    f"{seg.ending.label}{case} in {unit} arm"
+                    f"{_snap_location(seg.ending)} -/")
         return (f"/- {word}: @snapshot final {unit} arm "
                 f"segment{case} -/")
     if seg.ending is not None:
-        return (f"/- {word}: @snapshot {seg.ending.label}{case} "
-                f"(line {seg.ending.line}) -/")
+        return (f"/- {word}: @snapshot {seg.ending.label}{case}"
+                f"{_snap_location(seg.ending)} -/")
     return f"/- {word}: @snapshot final segment{case} -/"
 
 
@@ -4758,7 +4768,7 @@ def _seg_proof_lines(ctx, seg, depth, indent, enclosing,
     c_hyps = [hyp for hyp, _e in final_info["c_vars"].values()]
     stack_proof = f"(by rw [hs1_{depth}]"
     if c_hyps:
-        stack_proof += f"; simp only [{', '.join(c_hyps)}]"
+        stack_proof += f"; all_goals simp only [{', '.join(c_hyps)}]"
     stack_proof += ")"
     post_tuple = list(final_info["fresh"]) + [
         stack_proof, f"hq1_{depth}", f"ha1_{depth}", f"hd1_{depth}"]
@@ -4893,7 +4903,8 @@ def _cond_segment_proof(ctx, seg, plan, final_info):
         # closes it when the merge picture is the arm picture with
         # the flag evaluated; otherwise omega must find the
         # requires/facts contradict the zero flag.
-        stack_proof = "(by rw [hbranch]; all_goals omega)"
+        stack_proof = ("(by first | (rw [hbranch]; all_goals omega) "
+                       "| omega | (simp [hbranch] at hw ⊢; omega))")
         tuple_parts = [stack_proof, "rfl", "rfl", "rfl"] + fact_proofs
         zero_post = f"⟨{', '.join(tuple_parts)}⟩"
         lines.append(f"by_cases hbranch : {flag_lean} = 0")
@@ -5001,7 +5012,8 @@ def _decrease_theorem(ctx, plan, final_info):
         binders.append(f"(hbranch : {flag_lean} ≠ 0)")
         binder_names.append("hbranch")
     case = f" case {ctx.idx + 1}" if ctx.n_effects > 1 else ""
-    doc = (f"/- {ctx.name}: @snapshot {label} decreases{case} -/")
+    doc = (f"/- {ctx.name}: @snapshot {label} decreases{case}"
+           f"{_snap_location(dec['snap'])} -/")
     lines = [doc,
              f"theorem {name} {' '.join(binders)} : "
              f"{dec['nat']} < {dec['entry_nat']} := by "

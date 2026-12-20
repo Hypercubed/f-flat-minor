@@ -1,0 +1,23 @@
+/* Snapshot pins (snapshot task 4.3): segment obligations composed
+   to the final effect, per-segment TAP attribution, admitted
+   segment taint charged once, and the final-segment rule for
+   `@effect` proof clauses. `wrong` intentionally contains a false
+   snapshot: its segment must fail naming that segment while the
+   other segments and words prove. Expected exit code 1. */
+
+bury: swap q< swap q> ;
+nip: swap drop ;
+
+rot: bury /* @snapshot after-bury: C A B */ swap ; /* @effect rot: A B C == C B A */
+
+wrong: swap /* @snapshot after-swap: A B */ drop ; /* @effect wrong: A B == A */
+
+strong: dup 1 + /* @snapshot refined: N W' ensures W' = N + 1 ∧ 0 < W' */ 2 * nip ; /* @effect strong: N == M requires 0 <= N ensures M = (N + 1) * 2 */
+
+armw: dup 0 > /* @snapshot flag: N F' ensures F' = if 0 < N then 1 else 0 */ [ 1 - /* @snapshot dec: M' ensures M' = N - 1 ∧ 0 < N */ ] ? ; /* @effect armw: N == M ensures M = if 0 < N then N - 1 else N */
+
+admw: bury /* @snapshot mid: C A B @by-axiom "trust bury" */ swap ; /* @effect admw: A B C == C B A */
+
+finproof: bury /* @snapshot mid: C A B */ swap ; /* @effect finproof: A B C == C B A @by-proof fbm_verify */
+
+finadm: bury /* @snapshot mid: C A B */ swap ; /* @effect finadm: A B C == C B A @by-axiom "trust swap" */

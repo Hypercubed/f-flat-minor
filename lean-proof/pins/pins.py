@@ -35,6 +35,23 @@ Pins:
       the theorem is emitted, rejection is the only problem.
       Emitter-level (check.py aborts on generator problems).
 
+snapshot.ff — snapshot segment obligations (snapshot task 4.3):
+      `rot` proved through a snapshot; a deliberately wrong
+      snapshot (`wrong`) fails naming that segment while its final
+      segment and composed effect still report; a strong-form
+      `ensures` fact (`strong`) is used by the suffix; a
+      branch-arm snapshot (`armw`) uses the branch fact; an
+      admitted segment (`admw`) taints the final effect, charged
+      once in the proven/assumed counts with segment obligations
+      not counted as separate words; an `@effect` proof clause
+      (`finproof`) covers only the final segment and an admitted
+      final segment (`finadm`) taints precisely. Expected exit
+      code 1 — `wrong` intentionally fails its segment.
+  snapshot-clean.ff — a snapshot inside a data-only quotation and
+      an unbound snapshot name are clean problems with no theorem
+      emitted. Emitter-level (check.py aborts on generator
+      problems).
+
 Sidecar pins (temporary fixtures under ff/lib/pin_sidecar_tmp,
 removed after each case): an imported file's sidecar model resolves
 in the target's generated file; renaming a sidecar away fails loudly
@@ -206,6 +223,62 @@ def main():
     if "ambiguously" in out or "defined twice" in out:
         failures.append("proof-macro-rejected-comment: commented "
                         f"copy poisoned the live macro\n{out}")
+
+    # Snapshot pins: segment TAP attribution and counting.
+    rc, out = run_pin("snapshot.ff")
+    if rc == 0:
+        failures.append("snapshot: expected exit 1 (wrong segment "
+                        f"must fail), got 0\n{out}")
+    for needle in (
+            "# proven 5, assumed 2",
+            "ok 1 - rot: @snapshot after-bury (line 11)",
+            "ok 3 - rot: A B C == C B A",
+            "not ok 4 - wrong: @snapshot after-swap (line 13)",
+            "ok 5 - wrong: @snapshot final segment",
+            "ok 7 - strong: @snapshot refined (line 15)",
+            "ok 9 - strong: N == M",
+            "ok 11 - armw: @snapshot dec in conditional arm (line 17)",
+            "ok 14 - armw: N == M",
+            "# ASSUMED: segment mid: \"trust bury\"",
+            "ok 18 - finproof: @snapshot mid (line 21)",
+            "ok 19 - finproof: @snapshot final segment",
+            "ok 21 - finadm: @snapshot mid (line 23)",
+            "# ASSUMED: segment final segment: \"trust swap\"",
+    ):
+        if needle not in out:
+            failures.append(f"snapshot: missing {needle!r}\n{out}")
+    # The @effect clause covers only the final segment: the final
+    # segment theorem carries it, the mid segment does not, and the
+    # composed effect carries the generated composition proof.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "snapshot.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    lean = proc.stdout
+    if "fbm_effect finproof_snapshot_final finproof_snapshot_final_prog @by-proof (fbm_verify)" not in lean:
+        failures.append("snapshot: finproof final segment does not "
+                        f"carry the @effect @by-proof clause\n{lean}")
+    if "fbm_effect finproof_snapshot_mid finproof_snapshot_mid_prog :" not in lean:
+        failures.append("snapshot: finproof mid segment is not "
+                        f"clause-free\n{lean}")
+    if "fbm_effect finadm_snapshot_final finadm_snapshot_final_prog @by-axiom" not in lean:
+        failures.append("snapshot: finadm final segment does not "
+                        f"carry the @effect @by-axiom clause\n{lean}")
+
+    # Snapshot clean problems: data-only quotation, unbound name.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "snapshot-clean.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    out = proc.stdout + proc.stderr
+    for needle in (
+            "dataw: @snapshot (line 6) is inside a data-only quotation",
+            "unboundw: @snapshot swapped (line 8): new unprimed "
+            "unbound name 'Z'",
+            "0 theorem(s), 0 axiom(s), 2 problem(s)",
+    ):
+        if needle not in out:
+            failures.append(f"snapshot-clean: missing {needle!r}\n{out}")
 
     # Sidecar pins. Each case uses a temporary pair under ff/lib so
     # Lake compiles it on demand, protected by a lock so concurrent
@@ -476,6 +549,8 @@ def main():
           "proof-macro inc2/inc3 ok, badinc refused (Unknown "
           "identifier); proof-macro-diagnostics duplicate+unused "
           "reported; rejected-comment copy does not poison; "
+          "snapshot rot/strong/arm/admitted/final-clause ok, "
+          "wrong segment refused, clean problems reported; "
           "sidecar import/rename/edit/unsafe/broken/outside/"
           "dup-macro/unused-macro/load/transitive-unsafe pins ok")
     return 0
