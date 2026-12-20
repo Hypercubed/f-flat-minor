@@ -30,6 +30,18 @@ Pins:
       as emitter problems naming the macro (and both definition
       lines for the duplicate), with no theorem emitted for the
       ambiguous reference. Expected exit code 1.
+  snapshot-parse.ff — snapshot parse/bound-validation regressions
+      (CodeRabbit review of the parse stage): a leading snapshot
+      (valid, malformed, and in an empty body) is attributed to the
+      body and a malformed one suppresses the theorem; a named
+      rest matching no effect rest (`..Typo`) is an unbound-name
+      problem while `..R` and `...` are accepted; an arm witness
+      does not cross into a different quotation but is preserved
+      within its arm; diagnostics name file and line; the
+      quotation shorthand `[A -- C]` and its expanded spelling
+      both match the effect slot; a primed constructor field
+      (`[A' A]`) introduces a witness its `ensures` may use.
+      Emitter-level pin.
   proof-macro-rejected-comment.ff — a commented-out macro copy in
       a rejected @lean block must not poison the live definition:
       the theorem is emitted, rejection is the only problem.
@@ -208,6 +220,38 @@ def main():
         failures.append("proof-macro-diagnostics: ambiguous "
                         f"reference emitted a theorem\n{out}")
 
+    # Snapshot parse/bound-validation regressions (see docstring).
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "snapshot-parse.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    out = proc.stdout + proc.stderr
+    for needle in (
+            "@snapshot (lean-proof/pins/snapshot-parse.ff:10): "
+            "@snapshot has no assertion",
+            "resttypo: @snapshot 1 "
+            "(lean-proof/pins/snapshot-parse.ff:12): unbound name "
+            "'..Typo'",
+            'crossarm: @snapshot 2 '
+            '(lean-proof/pins/snapshot-parse.ff:15): unbound name '
+            '"W\'" in the ensures clause',
+    ):
+        if needle not in out:
+            failures.append(f"snapshot-parse: missing {needle!r}\n{out}")
+    for absent in ("outside a definition body",
+                   "does not match an effect input slot",
+                   "cannot appear in the outputs",
+                   'unbound name "A\'"'):
+        if absent in out:
+            failures.append(f"snapshot-parse: unexpected {absent!r}\n{out}")
+    for word in ("leadbad", "resttypo", "crossarm"):
+        if f"{word}_effect" in proc.stdout:
+            failures.append(f"snapshot-parse: {word} emitted a "
+                            f"theorem despite its problem\n{out}")
+    if out.count("unbound name") != 2:
+        failures.append("snapshot-parse: expected exactly the "
+                        f"resttypo and crossarm unbound problems\n{out}")
+
     # Rejected-block commented copy must not poison the live macro.
     proc = subprocess.run(
         [sys.executable, str(ROOT / "emitter.py"),
@@ -274,8 +318,11 @@ def main():
         capture_output=True, text=True, cwd=ROOT)
     out = proc.stdout + proc.stderr
     for needle in (
-            "dataw: @snapshot (line 6) is inside a data-only quotation",
-            "unboundw: @snapshot swapped (line 8): new unprimed "
+            "dataw: @snapshot "
+            "(lean-proof/pins/snapshot-clean.ff:6) is inside a "
+            "data-only quotation",
+            "unboundw: @snapshot swapped "
+            "(lean-proof/pins/snapshot-clean.ff:8): new unprimed "
             "unbound name 'Z'",
             "0 theorem(s), 0 axiom(s), 2 problem(s)",
     ):
@@ -550,7 +597,9 @@ def main():
           "caught-false mynip refused (GOAL: B = A), mynip2 ok; "
           "proof-macro inc2/inc3 ok, badinc refused (Unknown "
           "identifier); proof-macro-diagnostics duplicate+unused "
-          "reported; rejected-comment copy does not poison; "
+          "reported; snapshot-parse leading/rest/arm/file/"
+          "shorthand/constructor pins ok; "
+          "rejected-comment copy does not poison; "
           "snapshot rot/strong/arm/admitted/final-clause ok, "
           "wrong segment refused, clean problems reported; "
           "sidecar import/rename/edit/unsafe/broken/outside/"
