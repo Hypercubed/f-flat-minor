@@ -52,6 +52,7 @@ This file is the checker; the generator stays a pure translator
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -141,6 +142,7 @@ def run_lean(lake_bin, lean_bin, lean_path):
         [lake_bin, "env", lean_bin, "--json", str(lean_path)],
         capture_output=True, text=True, cwd=str(HERE))
     errors = []
+    audit = []
     for line in proc.stdout.splitlines():
         line = line.strip()
         if not line:
@@ -154,7 +156,9 @@ def run_lean(lake_bin, lean_bin, lean_path):
             pos = obj.get("pos") or {}
             errors.append((pos.get("line", 0), pos.get("column", 0),
                            obj.get("data", "")))
-    return errors, proc.stdout, proc.returncode
+        elif str(obj.get("data", "")).startswith("FBM_AUDIT\t"):
+            audit.append(obj["data"])
+    return errors, proc.stdout, proc.returncode, audit
 
 
 def parse_theorems(lean_text):
@@ -362,7 +366,8 @@ def main():
         f.write(lean_text)
         lean_path = Path(f.name)
 
-    errors, _raw, _lean_rc = run_lean(lake_bin, lean_bin, lean_path)
+    errors, _raw, _lean_rc, audit_lines = run_lean(
+        lake_bin, lean_bin, lean_path)
     theorems = parse_theorems(lean_text)
 
     # Group errors by theorem (several Lean errors can come from
@@ -377,6 +382,52 @@ def main():
             continue
         _gen, theorem = hit[0], hit[1]
         grouped.setdefault(theorem, []).append(message)
+
+
+    # Sealing audit (opt-in): collect fbm_audit_thm info lines and
+    # emitter static-scan comments as JSONL records. TAP output is
+    # unchanged; records go to $FBM_SEALING_AUDIT_OUT (append) or a
+    # one-line summary on stderr.
+    if os.environ.get("FBM_SEALING_AUDIT") == "1":
+        label = args.prove_file or (args.input or "<stdin>")
+        static = {}
+        for line in lean_text.splitlines():
+            if line.startswith("-- FBM_AUDIT_STATIC\t"):
+                _tag, owner, form, name = line[3:].split("\t")
+                static.setdefault(owner, []).append(
+                    {"form": form, "name": name})
+        records = []
+        for line in audit_lines:
+            parts = line.split("\t")
+            rec = {"file": label, "theorem": parts[1], "word": parts[2],
+                   "kind": parts[3] if len(parts) > 3 else "?"}
+            if rec["kind"] == "proven" and len(parts) >= 8:
+                rec["sealed_prog"] = [x for x in parts[4].split(",") if x]
+                rec["non_direct_callee"] = [
+                    x for x in parts[5].split(",") if x]
+                rec["model_refs"] = [x for x in parts[6].split(",") if x]
+                rec["simp_lemmas"] = [x for x in parts[7].split(",") if x]
+            rec["static"] = static.get(rec["word"], [])
+            records.append(rec)
+        # Static findings owned by proof macros (not words) ride on
+        # their own record so nothing is dropped.
+        words = {r["word"] for r in records}
+        for owner, hits in static.items():
+            if owner not in words:
+                records.append({"file": label, "theorem": "",
+                                "word": owner, "kind": "static-only",
+                                "static": hits})
+        out_path = os.environ.get("FBM_SEALING_AUDIT_OUT")
+        if out_path:
+            with open(out_path, "a") as f:
+                for rec in records:
+                    f.write(json.dumps(rec) + "\n")
+        else:
+            leaking = sum(
+                1 for r in records if r.get("sealed_prog")
+                or r.get("non_direct_callee") or r.get("static"))
+            print(f"sealing audit: {len(records)} record(s), "
+                  f"{leaking} leaking", file=sys.stderr)
 
     # Pure TAP on stdout (the plan, then one test per theorem
     # in file order, problems and unmapped errors after them).

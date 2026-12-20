@@ -818,6 +818,24 @@ leave both sides assumed and neither proven. Single file by hand:
 way, always reruns, and a failing proof fails the task; `:build`
 keeps the oleans fresh.
 
+### Sealing audit (opt-in)
+
+`FBM_SEALING_AUDIT=1` turns on the sealed-definitions audit
+(OpenSpec `sealed-definitions` task 1.1): the emitter appends one
+`fbm_audit_thm` command per proven theorem, which inspects the
+finished proof term and logs what it used against the sealing
+boundary — public `Prog` definitions traversed without applying
+that word's effect theorem, effect theorems applied for words not
+directly called, model/equation references beyond the statement,
+and `@[simp]` lemmas consumed — plus a static scan of proof bodies
+for direct unfolding forms (`unfold`/`delta`/`simp [NAME]`/
+`show`/`change`). Verdicts and TAP are unchanged; audit mode only
+observes. `check.py` collects records as JSONL when
+`FBM_SEALING_AUDIT_OUT` names a file (appended per run), and
+`sealing_audit_report.py` aggregates a full-gate JSONL into the
+per-file debt report. Baseline:
+`docs/sealing-audit-2026-12-19.md`.
+
 ## Contract system: the new checker (emitter.py, 2026-11-30)
 
 Effects are contracts embedded in the ff/ffp files. The Lean
