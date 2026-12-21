@@ -267,3 +267,63 @@ example (xs ys : List Int) :
 example (xs ys : List Int) :
     (xs ++ ys).length = xs.length + ys.length := by
   fbm_verify_sealed [List.length_append]
+
+/-! ## Stage 1: if-then post reconciliation (probe resisting class 1)
+
+Core `not`/`zero?`/`truthy?` tails modelled exactly as the
+emitter generates them (C-lifted `C0`/`hC0` posts for
+`!=`/`<=`/`>=`/`and`/`or`/`nand`/`nor`, ite post for `nz?`,
+exact post for `empty?`). Each word is proved ambiently and
+sealed with an allowance listing only its own `Prog` and the
+tail callee's effect: the sealed proofs compose the tail
+through `Spec.conseq` (`FbmVerify.tryAutoCalleeConseq`,
+binders instantiated from the goal pre picture) instead of
+peeling it, which the permitted-unfolding check would refuse.
+`empty?` additionally exercises `Spec.toExact` +
+`SpecExact.conseq` (`zero?` is a `Spec` callee under an exact
+`depth` head). -/
+
+def zero_x3fProg : List Tok := [Tok.push 0] ++ [Tok.eq]
+def notProg : List Tok := zero_x3fProg
+def nz_x3fProg : List Tok := zero_x3fProg ++ notProg
+def truthy_x3fProg : List Tok := nz_x3fProg
+def _x21_x3dProg : List Tok := [Tok.eq] ++ notProg
+def _x3c_x3dProg : List Tok := [Tok.gt] ++ notProg
+def _x3e_x3dProg : List Tok := [Tok.lt] ++ notProg
+def andProg : List Tok := [Tok.mul] ++ truthy_x3fProg
+def orProg : List Tok := [Tok.add] ++ truthy_x3fProg
+def nandProg : List Tok := [Tok.mul] ++ zero_x3fProg
+def norProg : List Tok := [Tok.add] ++ zero_x3fProg
+def empty_x3fProg : List Tok := [Tok.depth] ++ zero_x3fProg
+
+fbm_effect zero_x3f_effect zero_x3fProg : N == (if (N = 0) then 1 else 0)
+fbm_effect not_effect notProg : F == (if (F = 0) then 1 else 0)
+fbm_effect nz_x3f_effect nz_x3fProg : N == (if (N ≠ 0) then 1 else 0)
+fbm_effect truthy_x3f_effect truthy_x3fProg : N == (if (N ≠ 0) then 1 else 0)
+
+fbm_effect ne_stage1_effect _x21_x3dProg with (C0 : Int) (hC0 : C0 = (if (A ≠ B) then 1 else 0)) : A B == C0
+fbm_effect ne_stage1_sealed_effect _x21_x3dProg with (C0 : Int) (hC0 : C0 = (if (A ≠ B) then 1 else 0)) : A B == C0
+  allow [_x21_x3dProg, not_effect]
+fbm_effect le_stage1_effect _x3c_x3dProg with (C0 : Int) (hC0 : C0 = (if (A > B) then 0 else 1)) : A B == C0
+fbm_effect le_stage1_sealed_effect _x3c_x3dProg with (C0 : Int) (hC0 : C0 = (if (A > B) then 0 else 1)) : A B == C0
+  allow [_x3c_x3dProg, not_effect]
+fbm_effect ge_stage1_effect _x3e_x3dProg with (C0 : Int) (hC0 : C0 = (if (A < B) then 0 else 1)) : A B == C0
+fbm_effect ge_stage1_sealed_effect _x3e_x3dProg with (C0 : Int) (hC0 : C0 = (if (A < B) then 0 else 1)) : A B == C0
+  allow [_x3e_x3dProg, not_effect]
+fbm_effect and_stage1_effect andProg with (C0 : Int) (hC0 : C0 = (if ((A * B) ≠ 0) then 1 else 0)) : A B == C0
+fbm_effect and_stage1_sealed_effect andProg with (C0 : Int) (hC0 : C0 = (if ((A * B) ≠ 0) then 1 else 0)) : A B == C0
+  allow [andProg, truthy_x3f_effect]
+fbm_effect or_stage1_effect orProg with (C0 : Int) (hC0 : C0 = (if ((A + B) ≠ 0) then 1 else 0)) : A B == C0
+fbm_effect or_stage1_sealed_effect orProg with (C0 : Int) (hC0 : C0 = (if ((A + B) ≠ 0) then 1 else 0)) : A B == C0
+  allow [orProg, truthy_x3f_effect]
+fbm_effect nand_stage1_effect nandProg with (C0 : Int) (hC0 : C0 = (if ((A * B) = 0) then 1 else 0)) : A B == C0
+fbm_effect nand_stage1_sealed_effect nandProg with (C0 : Int) (hC0 : C0 = (if ((A * B) = 0) then 1 else 0)) : A B == C0
+  allow [nandProg, zero_x3f_effect]
+fbm_effect nor_stage1_effect norProg with (C0 : Int) (hC0 : C0 = (if ((A + B) = 0) then 1 else 0)) : A B == C0
+fbm_effect nor_stage1_sealed_effect norProg with (C0 : Int) (hC0 : C0 = (if ((A + B) = 0) then 1 else 0)) : A B == C0
+  allow [norProg, zero_x3f_effect]
+fbm_effect nz_stage1_sealed_effect nz_x3fProg : N == (if (N ≠ 0) then 1 else 0)
+  allow [nz_x3fProg, zero_x3f_effect, not_effect]
+fbm_effect empty_stage1_effect empty_x3fProg exact : .. R == .. R (if ((R.length : Int) = 0) then 1 else 0)
+fbm_effect empty_stage1_sealed_effect empty_x3fProg exact : .. R == .. R (if ((R.length : Int) = 0) then 1 else 0)
+  allow [empty_x3fProg, zero_x3f_effect]

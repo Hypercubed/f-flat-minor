@@ -326,9 +326,12 @@ theorem Spec.seqMid {p1 p2 : List Tok}
 
 /-- `Spec.conseq`: consequence rule — strengthen the
     precondition / weaken the postcondition around a spec.
-    Available for manual reconciliation; `fbm_verify` does not
-    fire it (its `hmain` subgoal would carry bare midpoint
-    metavariables that no leaf can ground). -/
+    `fbm_verify` fires it only through the guarded
+    `FbmVerify.tryAutoCalleeConseq` fallback (sealed-definitions
+    stage 1): the callee effect's binders are instantiated from
+    the goal pre picture first, so the `hpre`/`hpost` subgoals
+    are concrete pure implications with no bare midpoint
+    metavariables for a leaf to ground. -/
 theorem Spec.conseq {prog : List Tok}
     {pre mid : Stack → Stack → In → Oracle → List IOAction → Defs → Prop}
     {post mid' : Stack → Stack → List IOAction → Defs → Prop}
@@ -790,6 +793,37 @@ theorem SpecExact.seqMid {p1 p2 : List Tok}
   exact ⟨f1 + f2 + 1, s2, q2, a2, d2, hp, fun inp1 orc1 =>
     execQ_append f1 p1 s (q ++ qq) inp1 orc1 acts defs
       s1 (q1 ++ qq) a1 d1 (hu1 inp1 orc1) (fun i o => hu2 i o)⟩
+
+/-- `Spec.toExact`: a framed spec holds on the exact stack
+    (empty frame). Lets a `Spec` callee effect (`zero?` under
+    `empty?` = `depth` + `zero?`) compose at an exact-stack
+    goal through `SpecExact.conseq` instead of being peeled
+    token-by-token inside `SpecExact`. The converse does not
+    hold (exact words observe the whole stack). -/
+theorem Spec.toExact {prog : List Tok}
+    {pre : Stack → Stack → In → Oracle → List IOAction → Defs → Prop}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    (h : Spec prog pre post) : SpecExact prog pre post := by
+  intro qq inp orc acts defs s0 q0 hpre
+  obtain ⟨f, s1, q1, a1, d1, hpost, hu⟩ :=
+    h [] qq inp orc acts defs s0 q0 hpre
+  exact ⟨f, s1, q1, a1, d1, hpost, fun inp1 orc1 => by
+    simpa using hu inp1 orc1⟩
+
+/-- `SpecExact.conseq`: `Spec.conseq` for the exact family. -/
+theorem SpecExact.conseq {prog : List Tok}
+    {pre mid : Stack → Stack → In → Oracle → List IOAction → Defs → Prop}
+    {post mid' : Stack → Stack → List IOAction → Defs → Prop}
+    (h : SpecExact prog mid mid')
+    (hpre : ∀ (s q : Stack) (inp : In) (orc : Oracle) (acts : List IOAction) (defs : Defs),
+      pre s q inp orc acts defs → mid s q inp orc acts defs)
+    (hpost : ∀ (s' q' : Stack) (acts' : List IOAction) (d' : Defs),
+      mid' s' q' acts' d' → post s' q' acts' d') :
+    SpecExact prog pre post := by
+  intro qq inp orc acts defs s0 q0 hpre0
+  obtain ⟨f, s1, q1, a1, d1, hm, hu⟩ :=
+    h qq inp orc acts defs s0 q0 (hpre s0 q0 inp orc acts defs hpre0)
+  exact ⟨f, s1, q1, a1, d1, hpost s1 q1 a1 d1 hm, hu⟩
 
 /-- `SpecExact.nil`: the empty program preserves everything. -/
 theorem SpecExact.nil {s0 q0 : Stack} {a0 : List IOAction} {d0 : Defs} :
@@ -2893,7 +2927,11 @@ def FbmVerify.defaultRuleset : Array Name :=
     `pow_zero, `pow_one, `Nat.cast_zero, `Nat.cast_one,
     `Nat.cast_add, `Nat.cast_mul, `abs_nonneg, `ite_not,
     `mul_ite, `int_pow_two, `MulZeroClass.mul_zero, `Nat.zero_le,
-    `Int.ofNat_toNat]
+    `Int.ofNat_toNat,
+    -- Stage 1 (if-then post reconciliation): sealed `hpost`
+    -- goals reduce `if B = B then …` after `split` + hypothesis
+    -- rewriting; without these the ruleset cannot finish.
+    `ite_true, `ite_false]
 
 /-- Sealed-mode simp set for `fbm_side_close`, set by
     `FbmVerify.run` for the duration of a sealed proof (the
@@ -2954,6 +2992,214 @@ elab_rules : tactic
       else
         throwError "fbm_side_close: goal shape not side-closeable"
 
+/-- Conjuncts of an `And` chain (pre/post picture bodies). -/
+partial def FbmVerify.conjuncts (e : Expr) : Array Expr :=
+  let e := e.consumeMData
+  if e.isAppOfArity `And 2 then
+    FbmVerify.conjuncts e.getAppArgs[0]! ++
+      FbmVerify.conjuncts e.getAppArgs[1]!
+  else #[e]
+
+/-- Picture equations of a `Spec` precondition lambda, as
+    `(binder index, rhs)` pairs: `st = <picture>` is index 0,
+    `qu = qq` index 1, `acts = []` index 4, `d = defs` index 5
+    (the `Stack → Stack → In → Oracle → List IOAction → Defs →
+    Prop` convention every generated pre follows). Equations
+    whose rhs mentions a lambda binder are dropped (they cannot
+    ground a callee binder); extra conjuncts (`requires` facts)
+    are ignored here and discharged by the `hpre` implication
+    in `tryAutoCalleeConseq`. -/
+def FbmVerify.preEqRhs (pre : Expr) : MetaM (Array (Nat × Expr)) := do
+  try
+    lambdaTelescope pre fun fvars body => do
+      let mut out : Array (Nat × Expr) := #[]
+      for c in FbmVerify.conjuncts body do
+        let c := c.consumeMData
+        if c.isAppOfArity `Eq 3 then
+          let lhs := c.getAppArgs[1]!
+          let rhs := c.getAppArgs[2]!
+          let mentionsBinder := (rhs.find? fun e =>
+            match e with
+            | .fvar id => fvars.any fun fv =>
+              match fv with
+              | .fvar fid => fid == id
+              | _ => false
+            | _ => false).isSome
+          if mentionsBinder then continue
+          match lhs with
+          | .fvar lid =>
+            for i in List.range fvars.size do
+              match fvars[i]! with
+              | .fvar fid => if lid == fid then out := out.push (i, rhs)
+              | _ => pure ()
+          | _ => pure ()
+      return out
+  catch _ => return #[]
+
+/-- If-then post reconciliation (sealed-definitions stage 1,
+    probe resisting class 1): a same-shape callee whose effect
+    post is an `if`-then picture (`not`/`zero?`/`truthy?`
+    tails: `!=`, `<=`, `>=`, `nand`, `nor`, `empty?`, `and`,
+    `or`, `nz?`) does not `apply` directly, because the effect
+    post (`if (if A = B then 1 else 0) = 0 …`, or a C-lifted
+    `C0` post with `hC0` in context) does not unify with the
+    goal post (`if A ≠ B …` / `C0`). Compose through
+    `Spec.conseq` instead of peeling the callee: instantiate
+    the effect binders from the goal pre picture equations
+    (`defs`/`rest`/`qq` and the Int picture positions are
+    exactly the standard pre conjuncts), then close the
+    resulting concrete `hpre`/`hpost` pure implications
+    (head-picture `refine`/`congr` + `split` + simp +
+    `omega`; ruleset-only `simp_all only` in sealed mode).
+    Guards keep it narrow and cheap: same-shape program
+    (checked by the caller), `ite` in the effect post, no
+    Prop binders (quotation-body callees keep the `okBody`
+    path in `tryAutoCallee`), and every effect binder assigned
+    from the pre picture (a binder only the post could ground
+    would leave a synthetic-opaque meta `simp_all` cannot
+    assign — the probe's recorded blocker). Atomic: any
+    failure rolls back and peeling proceeds exactly as before,
+    so verdicts are preserved wherever reconciliation does
+    not apply. A `Spec` effect at a `SpecExact` goal (`zero?`
+    under `empty?`) composes via `Spec.toExact`; a
+    `SpecExact` effect never frames to a `Spec` goal. -/
+def FbmVerify.tryAutoCalleeConseq (d : Name) : TacticM Bool := do
+  FbmVerify.atomic do
+    try
+      let mvar ← getMainGoal
+      let ty ← FbmVerify.goalTy mvar
+      let fn := ty.getAppFn
+      let isSpec := fn.isConstOf `Spec
+      let isExact := fn.isConstOf `SpecExact
+      if !(isSpec || isExact) then return false
+      let args := ty.getAppArgs
+      if args.size != 3 then return false
+      let ci ← getConstInfo d
+      let (mvars, _, body) ← forallMetaTelescope ci.type
+      for mv in mvars do
+        if ← isProp (← inferType mv) then return false
+      let bfn := body.getAppFn
+      let effSpec := bfn.isConstOf `Spec
+      let effExact := bfn.isConstOf `SpecExact
+      if !(effSpec || effExact) then return false
+      if isSpec && !effSpec then return false
+      let bargs := body.getAppArgs
+      if bargs.size != 3 then return false
+      let postHasIte := (bargs[2]!.find? fun e =>
+        match e with
+        | .const n _ => n == `ite
+        | _ => false).isSome
+      if !postHasIte then return false
+      -- Instantiate effect binders from the goal pre picture.
+      let effEqs ← FbmVerify.preEqRhs bargs[1]!
+      let goalEqs ← FbmVerify.preEqRhs args[1]!
+      if effEqs.isEmpty || goalEqs.isEmpty then return false
+      for (i, erhs) in effEqs do
+        match goalEqs.find? fun p => p.1 == i with
+        | some (_, grhs) =>
+          if !(← isDefEq erhs grhs) then return false
+        | none => pure ()
+      for mv in mvars do
+        match mv with
+        | .mvar id => if !(← id.isAssigned) then return false
+        | _ => return false
+      if !(← isDefEq bargs[0]! args[0]!) then return false
+      let effApp ← instantiateMVars
+        (mkAppN (← mkConstWithFreshMVarLevels d) mvars)
+      -- Build the conseq application directly in Meta:
+      -- `mkAppM`/`mkAppOptM` refuse results containing the
+      -- `hpre`/`hpost` metavariables, `refine … ?_ ?_` leaks
+      -- synthetic-opaque placeholders, and delaborating the
+      -- pre/post lambdas can leave cast metavariables
+      -- (`↑(List.length R)` under `empty?`). Instantiate the
+      -- conseq theorem's binders explicitly instead: implicits
+      -- from the goal/effect, `h` from the instantiated
+      -- effect, and the remaining `hpre`/`hpost` mvars are
+      -- the side goals.
+      let mid ← instantiateMVars bargs[1]!
+      let mid' ← instantiateMVars bargs[2]!
+      let effApp ←
+        if isExact && effSpec then do
+          let tci ← getConstInfo `Spec.toExact
+          let (tmvars, _, _) ← forallMetaTelescope tci.type
+          if tmvars.size != 4 then return false
+          tmvars[0]!.mvarId!.assign args[0]!
+          tmvars[1]!.mvarId!.assign mid
+          tmvars[2]!.mvarId!.assign mid'
+          tmvars[3]!.mvarId!.assign effApp
+          pure (mkAppN (← mkConstWithFreshMVarLevels `Spec.toExact)
+            tmvars)
+        else
+          pure effApp
+      let conseqName :=
+        if isExact then `SpecExact.conseq else `Spec.conseq
+      let cci ← getConstInfo conseqName
+      let (cmvars, _, _) ← forallMetaTelescope cci.type
+      if cmvars.size != 8 then return false
+      cmvars[0]!.mvarId!.assign args[0]!
+      cmvars[1]!.mvarId!.assign args[1]!
+      cmvars[2]!.mvarId!.assign mid
+      cmvars[3]!.mvarId!.assign args[2]!
+      cmvars[4]!.mvarId!.assign mid'
+      cmvars[5]!.mvarId!.assign effApp
+      let sideGoals := #[cmvars[6]!.mvarId!, cmvars[7]!.mvarId!]
+      let restGoals := (← getGoals).drop 1
+      mvar.assign
+        (mkAppN (← mkConstWithFreshMVarLevels conseqName) cmvars)
+      let simpTac : TSyntax `tactic ←
+        match ← fbmSealedSimpRef.get with
+        | some simpNames => do
+          let simpLemmas ← simpNames.mapM fun n =>
+            `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident)
+          `(tactic| simp_all only [$[$simpLemmas],*])
+        | none => `(tactic| simp_all)
+      let closers : Array Syntax := #[
+        (← `(tactic| intros _ _ _ _ _ _ h; exact h)).raw,
+        (← `(tactic| intros _ _ _ _ h; exact h)).raw,
+        -- Head-picture reconciliation first: `refine`/`congr`
+        -- reduces the post conjunction to the head-value
+        -- equation, which `split` + ruleset simp + `omega`
+        -- closes with a kernel-clean proof term (a bare
+        -- `simp_all` over the whole conjunction can leave
+        -- metavariables in its proof term).
+        (← `(tactic| intros _ _ _ _ h;
+            obtain ⟨hs, hq, ha, hd⟩ := h;
+            subst hs; subst hq; subst ha; subst hd;
+            refine ⟨?_, rfl, rfl, rfl⟩; congr 1;
+            split <;> split <;> $simpTac <;> omega)).raw,
+        (← `(tactic| intros _ _ _ _ h;
+            obtain ⟨hs, hq, ha, hd⟩ := h;
+            subst hs; subst hq; subst ha; subst hd; $simpTac)).raw,
+        (← `(tactic| intros; $simpTac)).raw,
+        -- Sealed-mode `simp_all only` over the default ruleset
+        -- cannot reconcile nested ifs by rewriting alone;
+        -- `split` cases on the if conditions and `omega`
+        -- discharges the contradictory literal cases
+        -- (`1 = 0` under a `1 = 0` hypothesis) that rewriting
+        -- leaves. Arithmetic closers are allowance-exempt
+        -- (design D3), so this stays sealed-honest.
+        (← `(tactic| intros _ _ _ _ h;
+            obtain ⟨hs, hq, ha, hd⟩ := h;
+            subst hs; subst hq; subst ha; subst hd;
+            split <;> split <;> $simpTac <;> omega)).raw,
+        (← `(tactic| intros;
+            split <;> split <;> $simpTac <;> omega)).raw
+      ]
+      for g in sideGoals do
+        setGoals [g]
+        let mut closed := false
+        for c in closers do
+          let ok ← FbmVerify.atomic do
+            try
+              evalTactic c
+              return ← g.isAssigned
+            catch _ => return false
+          if ok then closed := true; break
+        if !closed then return false
+      setGoals restGoals
+      return true
+    catch _ => return false
+
 /-- Auto-apply a callee `Spec` lemma (no-dep compositional).
     The candidate list is computed once per proof (caller passes the
     cached `localSpecThms`) since a full-environment fold per step is
@@ -2997,6 +3243,44 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
         for ((h1, h2), ds) in index do
           if h1 == gh1 && (h2 == gh2 || h2.isNone) then out := out ++ ds
         pure out
+    -- Candidate preference (sealed-definitions stage 1):
+    -- alias `Prog` definitions (`notProg := zero_x3fProg`,
+    -- `truthy_x3fProg := nz_x3fProg`) make several effects
+    -- same-shape by definitional equality, and committing the
+    -- first closing alias composes through a non-direct
+    -- callee (`nand`'s `zero?` tail closing via `not_effect`)
+    -- where the direct callee's effect also closes. Prefer an
+    -- exact goal-`Prog` constant match, then a non-alias
+    -- `Prog`, then alias/unknown programs; order within each
+    -- class is unchanged.
+    let goalProgName : Option Name :=
+      match prog.consumeMData.getAppFn with
+      | .const n _ => some n
+      | _ => none
+    let mut scored : Array (Nat × Name) := #[]
+    for d in cands do
+      let score ← try
+        match ← FbmVerify.lemmaProg d with
+        | none => pure 2
+        | some lp =>
+          match lp.consumeMData.getAppFn with
+          | .const n _ =>
+            if some n == goalProgName then pure 0
+            else
+              match (← getEnv).find? n with
+              | some (.defnInfo di) =>
+                match di.value.consumeMData.getAppFn with
+                | .const m _ =>
+                  pure (if m.toString.endsWith "Prog" then 2 else 1)
+                | _ => pure 1
+              | _ => pure 1
+          | _ => pure 1
+      catch _ => pure 2
+      scored := scored.push (score, d)
+    let cands :=
+      (scored.filter (·.1 == 0)).map (·.2) ++
+      (scored.filter (·.1 == 1)).map (·.2) ++
+      (scored.filter (·.1 == 2)).map (·.2)
     for d in cands do
       let s := d.toString
       if s.endsWith "branch_effect_1" then
@@ -3020,6 +3304,14 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
           return true
         catch _ => return false
       if ok then return true
+      -- If-then post reconciliation (sealed-definitions stage
+      -- 1): direct `apply` fails when the callee effect post is
+      -- an `if`-then picture that does not unify with the goal
+      -- post (`not`/`zero?`/`truthy?` tails). Compose through
+      -- `Spec.conseq` with binders instantiated from the goal
+      -- pre picture instead of peeling the callee; atomic
+      -- rollback to the paths below on any failure.
+      if ← FbmVerify.tryAutoCalleeConseq d then return true
       -- Quotation-body callees (`seq`, `times`, `loop`, ...): the
       -- strict attempt cannot close the `∀ X R qr, Spec body ..`
       -- hypothesis plus the post-reconciliation goal in one
