@@ -28,7 +28,7 @@ _atanh__scaled:
   branch
 ; /* @effect _atanh__scaled: N U V == ⌊10^N * atanh_ratio(U, V)⌋₀ @by-axiom "zero dispatch unproven" */ /* n u v _atanh__scaled == ⌊10ⁿ*atanh(u/v)⌋₀ for |u| < |v| */
 
-iatanh: 0 swap 1 _atanh__scaled ; /* @effect iatanh: X == ⌊atanh(X)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */ /* x iatanh == ⌊atanh(x)⌋₀ */
-natanh: 1 _atanh__scaled ; /* @effect natanh: N X == ⌊10^N * atanh(X)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */ /* n x natanh == ⌊10ⁿ*atanh(x)⌋₀ */
-qatanh: 0 bury _atanh__scaled ; /* @effect qatanh: U V == ⌊atanh_ratio(U, V)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */ /* u v qatanh == ⌊atanh(u/v)⌋₀ */
-atanh-inv: 1 swap _atanh__scaled ; /* @effect atanh-inv: N X == ⌊10^N * atanh_ratio(1, X)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */ /* n x atanh-inv == ⌊10ⁿ*atanh(1/x)⌋₀ */
+iatanh: 0 swap 1 _atanh__scaled ; /* @effect iatanh: X == ⌊atanh(X)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */
+natanh: 1 _atanh__scaled ; /* @effect natanh: N X == ⌊10^N * atanh(X)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */
+qatanh: 0 bury _atanh__scaled ; /* @effect qatanh: U V == ⌊atanh_ratio(U, V)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */
+atanh-inv: 1 swap _atanh__scaled ; /* @effect atanh-inv: N X == ⌊10^N * atanh_ratio(1, X)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */

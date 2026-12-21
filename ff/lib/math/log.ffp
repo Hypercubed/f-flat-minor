@@ -13,6 +13,6 @@ nln2:
   10 /
 ; /* @effect nln2: N == ⌊10^N * ln(2)⌋₀ @by-axiom "atanh-series value unproven (callee atanh-inv also unproven)" */
 
-ilb: dup 1 > [ 1 >> ilb ++ ] [ drop 0 ] branch ; /* x ilb == ⌊log2(x)⌋ */ /* @effect ilb: N == ⌊log2(N)⌋₀ requires 0 <= N @by-induction N >> 1 */
+ilb: dup 1 > [ 1 >> ilb ++ ] [ drop 0 ] branch ; /* @effect ilb: N == ⌊log2(N)⌋₀ requires 0 <= N @by-induction N >> 1 */
 ilog: dup 10 >= [ 10 / ilog ++ ] [ drop 0 ] branch ; /* @effect ilog: N == ⌊log10(N)⌋₀ requires 0 <= N @by-induction N / 10 */
 iln: ilb __ln2 * __s / ; /* @effect iln: X == ⌊log2(X)⌋₀*⌊10^20 * ln(2)⌋₀/10^20 requires 0 <= X @by-axiom "ilb-based approximation (floor-log2 * floor-ln2 / 10^20), not the true floor of ln" */

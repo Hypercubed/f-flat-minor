@@ -5,7 +5,7 @@
 __base: 2 >> __next 1 << ; /* @effect __base: N == 2*⌊sqrt(N>>2)⌋₀ requires 0 <= N @assume same n/4 strong induction as __next (mutual cluster: neither member proves without it) */
 
 __pick:
-  dup ++ dup * /* n x (x+1)² */
+  dup ++ dup * /* @snapshot N X W' ensures W' = (X+1)*(X+1) */
   dig /* x (x+1)² n */
   <=
   [ ++ ] /* x+1 */
