@@ -30,10 +30,48 @@ Pins:
       as emitter problems naming the macro (and both definition
       lines for the duplicate), with no theorem emitted for the
       ambiguous reference. Expected exit code 1.
+  snapshot-parse.ff — snapshot parse/bound-validation regressions
+      (CodeRabbit review of the parse stage): a leading snapshot
+      (valid, malformed, and in an empty body) is attributed to the
+      body and a malformed one suppresses the theorem; a named
+      rest matching no effect rest (`..Typo`) is an unbound-name
+      problem while `..R` and `...` are accepted; an arm witness
+      does not cross into a different quotation but is preserved
+      within its arm; diagnostics name file and line; the
+      quotation shorthand `[A -- C]` and its expanded spelling
+      both match the effect slot; a primed constructor field
+      (`[A' A]`) introduces a witness its `ensures` may use.
+      Emitter-level pin.
   proof-macro-rejected-comment.ff — a commented-out macro copy in
       a rejected @lean block must not poison the live definition:
       the theorem is emitted, rejection is the only problem.
       Emitter-level (check.py aborts on generator problems).
+
+snapshot.ff — snapshot segment obligations (snapshot task 4.3):
+      `rot` proved through a snapshot; a deliberately wrong
+      snapshot (`wrong`) fails naming that segment while its final
+      segment and composed effect still report; a strong-form
+      `ensures` fact (`strong`) is used by the suffix; a
+      branch-arm snapshot (`armw`) uses the branch fact; an
+      admitted segment (`admw`) taints the final effect, charged
+      once in the proven/assumed counts with segment obligations
+      not counted as separate words; an `@effect` proof clause
+      (`finproof`) covers only the final segment and an admitted
+      final segment (`finadm`) taints precisely; a queue-picture
+      witness (`qw`) is existential in the segment post; a
+      witness carried through a second midpoint (`carryw`) is
+      re-quantified there; a disjunctive requires mentioning
+      `F != 0` (`branchw`) does not decide the flag. Expected
+      exit code 1 — `wrong` intentionally fails its segment, and
+      it is the only `not ok` line allowed.
+  snapshot-induction.ff — a snapshot-driven `@by-induction
+      R.length` names the entry measure in full: the decreases
+      obligation and induction key carry `(R.length)`, never
+      `(R).toNat` on the rest list. Emitter-level pin.
+  snapshot-clean.ff — a snapshot inside a data-only quotation and
+      an unbound snapshot name are clean problems with no theorem
+      emitted. Emitter-level (check.py aborts on generator
+      problems).
 
 Sidecar pins (temporary fixtures under ff/lib/pin_sidecar_tmp,
 removed after each case): an imported file's sidecar model resolves
@@ -120,6 +158,14 @@ def has_ok(out, word, number=None):
                      re.M) is not None
 
 
+def has_line(out, needle):
+    """True iff some line starts with `needle`. Anchored at line
+    start so an `ok ...` needle never substring-matches the tail
+    of a `not ok ...` failure line."""
+    return re.search(rf"^{re.escape(needle)}", out,
+                     re.M) is not None
+
+
 def main():
     failures = []
 
@@ -191,6 +237,38 @@ def main():
         failures.append("proof-macro-diagnostics: ambiguous "
                         f"reference emitted a theorem\n{out}")
 
+    # Snapshot parse/bound-validation regressions (see docstring).
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "snapshot-parse.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    out = proc.stdout + proc.stderr
+    for needle in (
+            "@snapshot (lean-proof/pins/snapshot-parse.ff:10): "
+            "@snapshot has no assertion",
+            "resttypo: @snapshot 1 "
+            "(lean-proof/pins/snapshot-parse.ff:12): unbound name "
+            "'..Typo'",
+            'crossarm: @snapshot 2 '
+            '(lean-proof/pins/snapshot-parse.ff:15): unbound name '
+            '"W\'" in the ensures clause',
+    ):
+        if needle not in out:
+            failures.append(f"snapshot-parse: missing {needle!r}\n{out}")
+    for absent in ("outside a definition body",
+                   "does not match an effect input slot",
+                   "cannot appear in the outputs",
+                   'unbound name "A\'"'):
+        if absent in out:
+            failures.append(f"snapshot-parse: unexpected {absent!r}\n{out}")
+    for word in ("leadbad", "resttypo", "crossarm"):
+        if f"{word}_effect" in proc.stdout:
+            failures.append(f"snapshot-parse: {word} emitted a "
+                            f"theorem despite its problem\n{out}")
+    if out.count("unbound name") != 2:
+        failures.append("snapshot-parse: expected exactly the "
+                        f"resttypo and crossarm unbound problems\n{out}")
+
     # Rejected-block commented copy must not poison the live macro.
     proc = subprocess.run(
         [sys.executable, str(ROOT / "emitter.py"),
@@ -206,6 +284,104 @@ def main():
     if "ambiguously" in out or "defined twice" in out:
         failures.append("proof-macro-rejected-comment: commented "
                         f"copy poisoned the live macro\n{out}")
+
+    # Snapshot pins: segment TAP attribution and counting.
+    rc, out = run_pin("snapshot.ff")
+    if rc == 0:
+        failures.append("snapshot: expected exit 1 (wrong segment "
+                        f"must fail), got 0\n{out}")
+    for needle in (
+            "# proven 9, assumed 2",
+            "ok 1 - rot: @snapshot 1 (line 11)",
+            "ok 3 - rot: A B C == C B A",
+            "not ok 4 - wrong: @snapshot 1 (line 13)",
+            "ok 5 - wrong: @snapshot final segment",
+            "ok 7 - strong: @snapshot 1 (line 15)",
+            "ok 9 - strong: N == M",
+            "ok 11 - armw: @snapshot 2 in conditional arm (line 17)",
+            "ok 14 - armw: N == M",
+            "# ASSUMED: segment 1: \"trust bury\"",
+            "ok 18 - finproof: @snapshot 1 (line 21)",
+            "ok 19 - finproof: @snapshot final segment",
+            "ok 21 - finadm: @snapshot 1 (line 23)",
+            "# ASSUMED: segment final segment: \"trust swap\"",
+            "ok 24 - litw: @snapshot 1 (line 27)",
+            "ok 26 - litw: N == 0",
+            "ok 27 - qw: @snapshot 1 (line 29)",
+            "ok 29 - qw: A == A",
+            "ok 30 - carryw: @snapshot 1 (line 31)",
+            "ok 31 - carryw: @snapshot 2 (line 31)",
+            "ok 33 - carryw: A == A",
+            "ok 36 - branchw: @snapshot final segment",
+            "ok 37 - branchw: A F == A",
+    ):
+        if not has_line(out, needle):
+            failures.append(f"snapshot: missing {needle!r}\n{out}")
+    # `wrong`'s segment is the only deliberate failure; any other
+    # `not ok` line is a regression the ok needles above must not
+    # be able to mask.
+    unexpected = [line for line in out.splitlines()
+                  if line.startswith("not ok")
+                  and not line.startswith(
+                      "not ok 4 - wrong: @snapshot 1 (line 13)")]
+    if unexpected:
+        failures.append("snapshot: unexpected failure lines "
+                        f"{unexpected!r}\n{out}")
+    # The @effect clause covers only the final segment: the final
+    # segment theorem carries it, the mid segment does not, and the
+    # composed effect carries the generated composition proof.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "snapshot.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    lean = proc.stdout
+    if "fbm_effect finproof_snapshot_final finproof_snapshot_final_prog @by-proof (fbm_verify)" not in lean:
+        failures.append("snapshot: finproof final segment does not "
+                        f"carry the @effect @by-proof clause\n{lean}")
+    if "fbm_effect finproof_snapshot_1 finproof_snapshot_1_prog :" not in lean:
+        failures.append("snapshot: finproof first segment is not "
+                        f"clause-free\n{lean}")
+    if "fbm_effect finadm_snapshot_final finadm_snapshot_final_prog @by-axiom" not in lean:
+        failures.append("snapshot: finadm final segment does not "
+                        f"carry the @effect @by-axiom clause\n{lean}")
+
+    # Snapshot clean problems: data-only quotation, unbound name.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "snapshot-clean.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    out = proc.stdout + proc.stderr
+    for needle in (
+            "dataw: @snapshot "
+            "(lean-proof/pins/snapshot-clean.ff:7) is inside a "
+            "data-only quotation",
+            "unboundw: @snapshot 1 "
+            "(lean-proof/pins/snapshot-clean.ff:9): new unprimed "
+            "unbound name 'Z'",
+            "snapshot names were "
+            "removed; drop the `name:` prefix",
+            "0 theorem(s), 0 axiom(s), 3 problem(s)",
+    ):
+        if needle not in out:
+            failures.append(f"snapshot-clean: missing {needle!r}\n{out}")
+
+    # Snapshot induction: `@by-induction R.length` entry measure.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "snapshot-induction.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    out = proc.stdout + proc.stderr
+    for needle in (
+            "indw_snapshot_1_decreases",
+            ".toNat < (R.length)",
+            "(R.length) = m",
+    ):
+        if needle not in out:
+            failures.append(
+                f"snapshot-induction: missing {needle!r}\n{out}")
+    if "(R).toNat" in out:
+        failures.append("snapshot-induction: entry measure mapped "
+                        f"to the rest alone, `(R).toNat`\n{out}")
 
     # Sidecar pins. Each case uses a temporary pair under ff/lib so
     # Lake compiles it on demand, protected by a lock so concurrent
@@ -475,7 +651,11 @@ def main():
           "caught-false mynip refused (GOAL: B = A), mynip2 ok; "
           "proof-macro inc2/inc3 ok, badinc refused (Unknown "
           "identifier); proof-macro-diagnostics duplicate+unused "
-          "reported; rejected-comment copy does not poison; "
+          "reported; snapshot-parse leading/rest/arm/file/"
+          "shorthand/constructor pins ok; "
+          "rejected-comment copy does not poison; "
+          "snapshot rot/strong/arm/admitted/final-clause ok, "
+          "wrong segment refused, clean problems reported; "
           "sidecar import/rename/edit/unsafe/broken/outside/"
           "dup-macro/unused-macro/load/transitive-unsafe pins ok")
     return 0

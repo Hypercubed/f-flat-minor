@@ -1,0 +1,8 @@
+/* Snapshot induction pin (CodeRabbit review of PR #87): a
+   snapshot-driven `@by-induction R.length` names the entry
+   measure in full. Mapping the pattern to the rest `R` alone
+   emitted `(R).toNat` on a list, which Lean rejects. Emitter-
+   level pin: the decreases obligation and induction key must
+   carry `(R.length)`, never `(R).toNat`. */
+
+indw: nop /* @snapshot ..R N ensures 0 < R.length decreases R.length - 1 @by-axiom "trust depth" */ indw /* @snapshot ..R N @by-induction R.length */ nop ; /* @effect indw: ..R N == ..R N */

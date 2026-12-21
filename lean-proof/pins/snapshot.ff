@@ -1,0 +1,33 @@
+/* Snapshot pins (snapshot task 4.3): segment obligations composed
+   to the final effect, per-segment TAP attribution, admitted
+   segment taint charged once, and the final-segment rule for
+   `@effect` proof clauses. `wrong` intentionally contains a false
+   snapshot: its segment must fail naming that segment while the
+   other segments and words prove. Expected exit code 1. PR #87: `qw` queue witness, `carryw` carried witness, `branchw` undecided flag. */
+
+bury: swap q< swap q> ;
+nip: swap drop ;
+
+rot: bury /* @snapshot C A B */ swap ; /* @effect rot: A B C == C B A */
+
+wrong: swap /* @snapshot A B */ drop ; /* @effect wrong: A B == A */
+
+strong: dup 1 + /* @snapshot N W' ensures W' = N + 1 ∧ 0 < W' */ 2 * nip ; /* @effect strong: N == M requires 0 <= N ensures M = (N + 1) * 2 */
+
+armw: dup 0 > /* @snapshot N F' ensures F' = if 0 < N then 1 else 0 */ [ 1 - /* @snapshot M' ensures M' = N - 1 ∧ 0 < N */ ] ? ; /* @effect armw: N == M ensures M = if 0 < N then N - 1 else N */
+
+admw: bury /* @snapshot C A B @by-axiom "trust bury" */ swap ; /* @effect admw: A B C == C B A */
+
+finproof: bury /* @snapshot C A B */ swap ; /* @effect finproof: A B C == C B A @by-proof fbm_verify */
+
+finadm: bury /* @snapshot C A B */ swap ; /* @effect finadm: A B C == C B A @by-axiom "trust swap" */
+
+++: 1 + ;
+
+litw: 0 swap ++ /* @snapshot 0 K' ensures K' = N + 1 ∧ 0 <= K' */ drop ; /* @effect litw: N == 0 requires 0 <= N */
+
+qw: q< /* @snapshot ... | W' ensures W' = A */ q> ; /* @effect qw: A == A */
+
+carryw: dup /* @snapshot A W' */ nop /* @snapshot A W' */ drop ; /* @effect carryw: A == A */
+
+branchw: [ /* @snapshot A */ nop ] ? ; /* @effect branchw: A F == A requires F != 0 ∨ F = 0 */

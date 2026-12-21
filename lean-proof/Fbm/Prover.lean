@@ -301,6 +301,29 @@ theorem Spec.seq {p1 p2 : List Tok}
     execQ_append f1 p1 (s ++ R) (q ++ qq) inp1 orc1 acts defs
       (s1 ++ R) (q1 ++ qq) acts1 d1 (hu1 inp1 orc1) (fun i o => hu2 i o)⟩
 
+/-- `Spec.seqMid`: compose two specs through a predicate midpoint.
+    `Spec.seq` pins the midpoint with exact equalities, which covers
+    exact-picture snapshots and equation-`ensures` snapshots; a
+    snapshot whose `ensures` is not an equation (e.g. an invariant
+    `0 < W'`) puts a fact in the midpoint that equalities cannot
+    carry, so the midpoint becomes a predicate (existential witness
+    plus facts). Proved in the snapshot probe
+    (`lean-proof/probes/snapshot-probe.lean`, snapshot task 1.1) and
+    landed here with the snapshot implementation. -/
+theorem Spec.seqMid {p1 p2 : List Tok}
+    {pre : Stack → Stack → In → Oracle → List IOAction → Defs → Prop}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    {mid : Stack → Stack → List IOAction → Defs → Prop}
+    (h1 : Spec p1 pre mid)
+    (h2 : Spec p2 (fun s q _ _ acts defs => mid s q acts defs) post) :
+    Spec (p1 ++ p2) pre post := by
+  intro R qq inp orc acts defs s q hpre
+  obtain ⟨f1, s1, q1, a1, d1, hm, hu1⟩ := h1 R qq inp orc acts defs s q hpre
+  obtain ⟨f2, s2, q2, a2, d2, hp, hu2⟩ := h2 R qq inp orc a1 d1 s1 q1 hm
+  exact ⟨f1 + f2 + 1, s2, q2, a2, d2, hp, fun inp1 orc1 =>
+    execQ_append f1 p1 (s ++ R) (q ++ qq) inp1 orc1 acts defs
+      (s1 ++ R) (q1 ++ qq) a1 d1 (hu1 inp1 orc1) (fun i o => hu2 i o)⟩
+
 /-- `Spec.conseq`: consequence rule — strengthen the
     precondition / weaken the postcondition around a spec.
     Available for manual reconciliation; `fbm_verify` does not
@@ -363,6 +386,32 @@ theorem Spec.eval {qv : Int} {body : List Tok}
     Spec [Tok.eval]
     (fun s q _ _ acts' d => s = qv :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
     (fun s' q' acts' d' => s' = S ∧ q' = qq ∧ acts' = acts ∧ d' = defs') := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
+    hbody Rr qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
+  refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
+  intro inp1 orc1
+  have hstack : ((qv :: R) ++ Rr) = (qv :: (R ++ Rr)) := by simp
+  rw [hstack]
+  simp only [execQ, hlookup]
+  simpa using hue inp1 orc1
+
+/-- `Spec.eval_post`: `Spec.eval` with an arbitrary postcondition
+    predicate, for snapshot arm composition: the arm segment chain
+    ends in a predicate midpoint (picture plus `ensures` facts), not
+    exact equalities, and that predicate is the eval segment's post. -/
+theorem Spec.eval_post {qv : Int} {body : List Tok}
+    {R qq : Stack} {acts : List IOAction} {defs : Defs}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    (hlookup : lookup defs qv = some body)
+    (hbody : Spec body
+      (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+      post) :
+    Spec [Tok.eval]
+    (fun s q _ _ acts' d => s = qv :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    post := by
   intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
   obtain ⟨hs, hq, ha, hd⟩ := hpre
   rw [hs, hq, ha, hd]
@@ -726,6 +775,22 @@ theorem SpecExact.seq {p1 p2 : List Tok}
     execQ_append f1 p1 s (q ++ qq) inp1 orc1 acts defs
       s1 (q1 ++ qq) acts1 d1 (hu1 inp1 orc1) (fun i o => hu2 i o)⟩
 
+/-- `SpecExact.seqMid`: `Spec.seqMid` for the exact family, for
+    snapshots in exact-stack words. -/
+theorem SpecExact.seqMid {p1 p2 : List Tok}
+    {pre : Stack → Stack → In → Oracle → List IOAction → Defs → Prop}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    {mid : Stack → Stack → List IOAction → Defs → Prop}
+    (h1 : SpecExact p1 pre mid)
+    (h2 : SpecExact p2 (fun s q _ _ acts defs => mid s q acts defs) post) :
+    SpecExact (p1 ++ p2) pre post := by
+  intro qq inp orc acts defs s q hpre
+  obtain ⟨f1, s1, q1, a1, d1, hm, hu1⟩ := h1 qq inp orc acts defs s q hpre
+  obtain ⟨f2, s2, q2, a2, d2, hp, hu2⟩ := h2 qq inp orc a1 d1 s1 q1 hm
+  exact ⟨f1 + f2 + 1, s2, q2, a2, d2, hp, fun inp1 orc1 =>
+    execQ_append f1 p1 s (q ++ qq) inp1 orc1 acts defs
+      s1 (q1 ++ qq) a1 d1 (hu1 inp1 orc1) (fun i o => hu2 i o)⟩
+
 /-- `SpecExact.nil`: the empty program preserves everything. -/
 theorem SpecExact.nil {s0 q0 : Stack} {a0 : List IOAction} {d0 : Defs} :
     SpecExact []
@@ -892,6 +957,54 @@ theorem Spec.cond_zero {qv F : Int} {R qq : Stack}
   obtain ⟨hs, hq, ha, hd⟩ := hpre
   rw [hs, hq, ha, hd]
   refine ⟨1, R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
+  intro inp1 orc1
+  have hstack : ((qv :: F :: R) ++ Rr) = (qv :: F :: (R ++ Rr)) := by simp
+  rw [hstack]
+  simp [execQ, hf]
+
+/-- `Spec.cond_nonzero_post`: `Spec.cond_nonzero` with an arbitrary
+    postcondition predicate, for snapshot arm composition. The arm
+    segment chain ends in a predicate midpoint (merge picture plus
+    `ensures` facts); composition plugs the arm chain into the
+    concrete `hbody` here, not into `branch`'s effect theorems,
+    whose quotation hypothesis no concrete arm can supply (snapshot
+    probe finding). -/
+theorem Spec.cond_nonzero_post {qv F : Int} {body : List Tok}
+    {R qq : Stack} {acts : List IOAction} {defs : Defs}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    (hf : F ≠ 0) (hlookup : lookup defs qv = some body)
+    (hbody : Spec body
+      (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+      post) :
+    Spec [Tok.cond]
+    (fun s q _ _ acts' d => s = qv :: F :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    post := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
+    hbody Rr qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
+  refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
+  intro inp1 orc1
+  have hstack : ((qv :: F :: R) ++ Rr) = (qv :: F :: (R ++ Rr)) := by simp
+  rw [hstack]
+  simp [execQ, hlookup, hf]
+  simpa using hue inp1 orc1
+
+/-- `Spec.cond_zero_post`: the discard arm with an arbitrary
+    postcondition, discharged by a proof that the post holds of the
+    untouched stack. For a merge snapshot that holds on both paths. -/
+theorem Spec.cond_zero_post {qv F : Int} {R qq : Stack}
+    {acts : List IOAction} {defs : Defs}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    (hf : F = 0) (hpost : post R qq acts defs) :
+    Spec [Tok.cond]
+    (fun s q _ _ acts' d => s = qv :: F :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    post := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  refine ⟨1, R, qq, acts, defs, hpost, ?_⟩
   intro inp1 orc1
   have hstack : ((qv :: F :: R) ++ Rr) = (qv :: F :: (R ++ Rr)) := by simp
   rw [hstack]
@@ -2721,14 +2834,30 @@ def FbmVerify.progFirstTwo (prog : Expr) : MetaM (Option Name × Option Name) :=
     matches (a one-token or unknown-second program can only match
     by `isDefEq`, which fails fast on length mismatch). Built once
     per proof by the caller. -/
+/- Per-candidate two-token prefix cache, shared across proofs in
+    one generated file: a candidate theorem's program prefix never
+    changes once the theorem exists, but recomputing it
+    (`lemmaProg` + `whnf` over append chains of `Prog` defs) for
+    every candidate in every proof times out on exp-scale files
+    (the `icosh` snapshot segments: even `[push 0, swap]` spent
+    its whole heartbeat budget rebuilding the index). -/
+initialize fbmProgIndexCache :
+    IO.Ref (Lean.NameMap (Option Name × Option Name)) ←
+  IO.mkRef {}
+
 def FbmVerify.indexSpecThms (thms : Array Name) :
     MetaM (Array ((Option Name × Option Name) × Array Name) × Array Name) := do
   let mut index : Array ((Option Name × Option Name) × Array Name) := #[]
   let mut unknown : Array Name := #[]
   for d in thms do
-    let (h1, h2) ← match ← FbmVerify.lemmaProg d with
-      | none => pure ((none : Option Name), (none : Option Name))
-      | some lp => FbmVerify.progFirstTwo lp
+    let (h1, h2) ← match (← fbmProgIndexCache.get).find? d with
+      | some hit => pure hit
+      | none => do
+        let computed ← match ← FbmVerify.lemmaProg d with
+          | none => pure ((none : Option Name), (none : Option Name))
+          | some lp => FbmVerify.progFirstTwo lp
+        fbmProgIndexCache.modify (·.insert d computed)
+        pure computed
     match h1 with
     | none => unknown := unknown.push d
     | some _ =>
@@ -2741,6 +2870,52 @@ def FbmVerify.indexSpecThms (thms : Array Name) :
           break
       if !found then index := index.push (key, #[d])
   return (index, unknown)
+
+/-- Side-goal closer for `tryAutoCallee` (snapshot pilots, design
+    D7): the simple closers cannot discharge two callee side-goal
+    shapes that snapshot segments routinely produce -- a pure
+    post-reconciliation goal (e.g. `SpecHist2 .. = intRange ..`
+    under snapshot facts, or `|Y - floor (10^0 * cosh X)| <= 1`
+    against a `floor (cosh X)` post), which `simp_all` closes from
+    the context, and a quotation-body hypothesis
+    (`∀ X R qr, Spec body ..`, e.g. `seq`'s `[succ]` body), which
+    a nested `fbm_verify` closes. Both are shape-guarded: an
+    unguarded `simp_all` in the side-closer list times out
+    `_loop`'s induction proof (it fires on lookup/program goals
+    at every auto-callee attempt), so `simp_all` runs only on
+    pure Eq/inequality goals mentioning no `lookup`, `Spec`,
+    token, or `Prog` constant, and the nested verify only on
+    `∀`-quantified `Spec` goals. Anything else fails, leaving
+    the caller's atomic rollback to discard the callee attempt. -/
+syntax "fbm_side_close" : tactic
+
+elab_rules : tactic
+  | `(tactic| fbm_side_close) => do
+    let g ← getMainGoal
+    let ty ← FbmVerify.goalTy g
+    let isForallSpec ← forallTelescope ty fun _ body =>
+      pure (body.getAppFn.isConstOf `Spec ||
+        body.getAppFn.isConstOf `SpecExact)
+    if isForallSpec && ty.isForall then
+      evalTactic (← `(tactic| intros; fbm_verify))
+    else
+      let fn := ty.getAppFn
+      let pureHead := fn.isConstOf `Eq || fn.isConstOf `LE.le ||
+        fn.isConstOf `LT.lt || fn.isConstOf `Ne ||
+        fn.isConstOf `And || fn.isConstOf `Or ||
+        fn.isConstOf `Not || fn.isConstOf `Iff
+      let badConst := ty.find? fun e => match e with
+        | .const n _ =>
+          let s := n.toString
+          s == "lookup" || s == "Spec" || s == "SpecExact" ||
+            s.startsWith "Tok." || s.endsWith "Prog"
+        | _ => false
+      if pureHead && badConst.isNone then
+        evalTactic (← `(tactic| first | simpa | simp_all))
+      else if ty.isForall then
+        evalTactic (← `(tactic| intros; first | omega | fbm_verify))
+      else
+        throwError "fbm_side_close: goal shape not side-closeable"
 
 /-- Auto-apply a callee `Spec` lemma (no-dep compositional).
     The candidate list is computed once per proof (caller passes the
@@ -2804,10 +2979,47 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
       let t : Term ← `(term| $(mkIdent d))
       let ok ← FbmVerify.atomic do
         try
-          evalTactic (← `(tactic| apply $t <;> (first | rfl | assumption | contradiction | omega | decide)))
+          evalTactic (← `(tactic| apply $t <;> (first | rfl | assumption | contradiction | omega | fbm_side_close | decide)))
           return true
         catch _ => return false
       if ok then return true
+      -- Quotation-body callees (`seq`, `times`, `loop`, ...): the
+      -- strict attempt cannot close the `∀ X R qr, Spec body ..`
+      -- hypothesis plus the post-reconciliation goal in one
+      -- combinator pass, yet the main loop closes both (intro +
+      -- body callee, `simp_all` on the pure goal) -- exactly how
+      -- an explicit dep (`fbm_verify [seq_effect, succ_effect]`,
+      -- the old `range`/`count` macros) already commits. Mirror
+      -- that commit for auto-callees, guarded to attempts whose
+      -- side goals are all main-loop shapes and at least one is
+      -- a quotation-body hypothesis, so sibling-case attempts
+      -- without a body hypothesis keep strict backtracking.
+      let okBody ← FbmVerify.atomic do
+        try
+          evalTactic (← `(tactic| apply $t))
+          let gs ← getGoals
+          let mut hasBody := false
+          let mut allOk := true
+          for g in gs do
+            if ← g.isAssigned then continue
+            let ty ← FbmVerify.goalTy g
+            let isForallSpec ← forallTelescope ty fun _ body =>
+              pure (body.getAppFn.isConstOf `Spec ||
+                body.getAppFn.isConstOf `SpecExact)
+            if isForallSpec && ty.isForall then
+              hasBody := true
+            else
+              let fn := ty.getAppFn
+              let okShape := ty.isSort || ty.isForall ||
+                fn.isConstOf `Spec || fn.isConstOf `SpecExact ||
+                fn.isConstOf `Eq || fn.isConstOf `LE.le ||
+                fn.isConstOf `LT.lt || fn.isConstOf `Ne ||
+                fn.isConstOf `And || fn.isConstOf `Or ||
+                fn.isConstOf `Not || fn.isConstOf `Iff
+              if !okShape then allOk := false
+          return hasBody && allOk
+        catch _ => return false
+      if okBody then return true
     return false
   catch _ => return false
 
