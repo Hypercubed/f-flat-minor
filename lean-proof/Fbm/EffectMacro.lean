@@ -30,7 +30,13 @@ syntax (name := fbmEffect) "fbm_effect " ident term
   (" error" <|> " exact" <|> " io" <|> " exit")?
   (" with " bracketedBinder*)?
   ((" @by-proof " tacticSeq) <|> (" @by-induction " term) <|> (" @by-axiom " str) <|> (" @assume " str) <|> (" @by-shape " str))?
-  " : " fbmStack " == " fbmStack : command
+  " : " fbmStack " == " fbmStack
+  -- Sealed-definitions probe (task 1.2): trailing allowance, the
+  -- flat name list `fbm_verify_sealed` partitions by environment
+  -- kind (unfold / callee / simp). Trailing position keeps every
+  -- existing `stx.getArg` index stable; the emitter will compute
+  -- the list (task 2.2), authors never write it by hand.
+  (" allow " "[" ident,* "]")? : command
 
 -- 2.1a generic synthesis: straight-line + requires/ensures + IO.
 -- Statement assembly (binders, pre/post lambdas, Spec-family dispatch,
@@ -189,6 +195,18 @@ partial def FbmEff.collectIdents (s : Syntax) (acc : List Name) : List Name :=
       s.getKind == `Lean.Parser.Term.hygienicRParen then acc
   else if s.isAtom then acc
   else s.getArgs.toList.foldl (fun a c => FbmEff.collectIdents c a) acc
+
+/-- Trailing `allow [...]` allowance names (`stx.getArg 12`), if
+    present. Idents are collected recursively from the optional
+    group; atoms (`allow`, brackets, commas) are skipped. -/
+partial def FbmEff.collectAllowIdents (s : Syntax) : Array Name :=
+  if s.isIdent then #[s.getId]
+  else s.getArgs.foldl (fun acc c => acc ++ FbmEff.collectAllowIdents c) #[]
+
+def FbmEff.getAllow (stx : Syntax) : Option (Array Name) :=
+  let grp := stx.getArg 12
+  if grp.getNumArgs == 0 then none
+  else some (FbmEff.collectAllowIdents grp)
 
 /-- Replace ident `n` by `repl` throughout (rand `ensures` range:
     output var becomes `o % max`). Effect props have no binders. -/
@@ -451,14 +469,20 @@ partial def FbmEff.freshSupply (b : String) (taken : List Name) : Name :=
     imported words, which are proven in their own file's run). -/
 def FbmEff.elabQuotDecl (thm : TSyntax `ident)
     (bnds : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (ty : Term)
-    (assume? : Option Syntax) : CommandElabM Unit := do
+    (assume? : Option Syntax) (allow? : Option (Array Name) := none) :
+    CommandElabM Unit := do
   match assume? with
   | some _ =>
     -- Unused-hyp binders never occur in an axiom body; silence the
     -- linter for the axiom only (mirrors the generic axiom branch).
     elabCommand (← `(command| set_option linter.unusedVariables false in axiom $thm:ident $bnds:bracketedBinder* : $ty))
   | none =>
-    elabCommand (← `(command| theorem $thm:ident $bnds:bracketedBinder* : $ty := by fbm_verify))
+    match allow? with
+    | some names =>
+      let idents : Array (TSyntax `ident) := names.map mkIdent
+      elabCommand (← `(command| theorem $thm:ident $bnds:bracketedBinder* : $ty := by fbm_verify_sealed [$[$idents],*]))
+    | none =>
+      elabCommand (← `(command| theorem $thm:ident $bnds:bracketedBinder* : $ty := by fbm_verify))
 
 /-- Quotation synthesis (2.1b): eval / cond-run / cond-discard / cons /
     fun shapes. Statements mirror the Python `_emit_spec_quot`
@@ -468,7 +492,8 @@ def FbmEff.elabQuotDecl (thm : TSyntax `ident)
     anything else is a clean macro error. -/
 def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     (inSide outSide : FbmEff.Side)
-    (proof? : Option Syntax := none) (assume? : Option Syntax := none) : CommandElabM Unit := do
+    (proof? : Option Syntax := none) (assume? : Option Syntax := none)
+    (allow? : Option (Array Name) := none) : CommandElabM Unit := do
   let thm : TSyntax `ident := ⟨thmStx⟩
   let prog : Term := ⟨progStx⟩
   let prim := FbmEff.progPrim progStx
@@ -587,7 +612,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
       let post ← `(term| fun s' q' acts' d' =>
         s' = $rT ∧ q' = $qqR ∧ acts' = [] ∧ d' = $defsR)
       let ty ← `(term| Spec ($prog) $pre $post)
-      FbmEff.elabQuotDecl thm bnds ty assume?
+      FbmEff.elabQuotDecl thm bnds ty assume? allow?
       return
     bnds := bnds.push
       (← `(bracketedBinder| ($hlookI : lookup $defsR $qR = some $bR)))
@@ -605,7 +630,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     let post ← `(term| fun s' q' acts' d' =>
       s' = $sT ∧ q' = $qqR ∧ acts' = [] ∧ d' = $defsR)
     let ty ← `(term| Spec ($prog) $pre $post)
-    FbmEff.elabQuotDecl thm bnds ty assume?
+    FbmEff.elabQuotDecl thm bnds ty assume? allow?
     return
   if tag == "cons" then
     let aName ← match
@@ -654,7 +679,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     let post ← `(term| fun s' q' acts' d' =>
       s' = ($lenT) :: $rT ∧ q' = $qqR ∧ acts' = [] ∧ d' = $dExt)
     let ty ← `(term| Spec ($prog) $pre $post)
-    FbmEff.elabQuotDecl thm bnds ty assume?
+    FbmEff.elabQuotDecl thm bnds ty assume? allow?
     return
   if tag == "fun" then
     let sIn := inSide.slots[0]!
@@ -713,7 +738,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     let post ← `(term| fun s' q' acts' d' =>
       s' = $inStack ∧ q' = $qqR ∧ acts' = [] ∧ d' = $defsR)
     let ty ← `(term| Spec ($prog) $pre $post)
-    FbmEff.elabQuotDecl thm bnds ty assume?
+    FbmEff.elabQuotDecl thm bnds ty assume? allow?
     return
   throwError m!"fbm_effect: unsupported quotation shape for {prim}"
 
@@ -780,7 +805,8 @@ def FbmEff.verbatimOut (outSide : FbmEff.Side) (restName : Name) : Option Term :
     Emits a `Spec` / `SpecErr` / `SpecExact` / `SpecIO` / `SpecExit`
     theorem proved by bare `fbm_verify`. -/
 def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
-    (proof? : Option Syntax := none) (assume? : Option Syntax := none) : CommandElabM Unit := do
+    (proof? : Option Syntax := none) (assume? : Option Syntax := none)
+    (allow? : Option (Array Name) := none) : CommandElabM Unit := do
   let thm : TSyntax `ident := ⟨thmStx⟩
   let prog : Term := ⟨progStx⟩
   let prim := FbmEff.progPrim progStx
@@ -802,7 +828,7 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
   -- synthesis; the straight-line rest rules below do not apply
   -- (input and output rests differ by design).
   if !inSide.slots.isEmpty || !outSide.slots.isEmpty then
-    FbmEff.elabQuot stx thmStx progStx inSide outSide proof? assume?
+    FbmEff.elabQuot stx thmStx progStx inSide outSide proof? assume? allow?
     return
 
   -- `@by-axiom` / `@assume` here also serves per-file verification's
@@ -1073,9 +1099,12 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
     let cmd ← `(command| set_option linter.unusedVariables false in axiom $thm:ident $bnds:bracketedBinder* : $ty)
     elabCommand cmd
   | none =>
-    let proofTac : TSyntax `Lean.Parser.Tactic.tacticSeq ← match proof? with
-      | some tac => pure ⟨tac⟩
-      | none => `(tacticSeq| fbm_verify)
+    let proofTac : TSyntax `Lean.Parser.Tactic.tacticSeq ← match proof?, allow? with
+      | some tac, _ => pure ⟨tac⟩
+      | none, some names =>
+        let idents : Array (TSyntax `ident) := names.map mkIdent
+        `(tacticSeq| fbm_verify_sealed [$[$idents],*])
+      | none, none => `(tacticSeq| fbm_verify)
     let cmd ← `(command| theorem $thm:ident $bnds:bracketedBinder* : $ty := by $proofTac)
     elabCommand cmd
 
@@ -1426,8 +1455,15 @@ def elabFbmEffect : CommandElab := fun stx => do
   let thmStx := stx.getArg 1
   let progStx := stx.getArg 2
   let thmName : Name := thmStx.getId
-  match ← FbmEff.getClause stx with
-  | none => FbmEff.elabGeneric stx thmStx progStx
+  let allow? := FbmEff.getAllow stx
+  let clause? ← FbmEff.getClause stx
+  if clause?.isSome && allow?.isSome then
+    throwError m!"fbm_effect: allow clause is only wired for \
+      default-proved effects in the sealed probe; @by-proof is \
+      audited, @by-induction skeletons and axioms are not yet \
+      allowance-restricted"
+  match clause? with
+  | none => FbmEff.elabGeneric stx thmStx progStx (allow? := allow?)
   | some ("@by-proof", tac) => FbmEff.elabGeneric stx thmStx progStx (proof? := some tac)
   | some ("@by-induction", pat) => FbmEff.elabInduction stx thmStx progStx pat
   | some ("@by-axiom", just) =>
@@ -1456,6 +1492,7 @@ def elabFbmEffect : CommandElab := fun stx => do
 -- the `ident`-leading rule (a `term:51` value would gobble the bracket
 -- fatally, as in `A [B]`).
 fbm_effect unit_dup_test [Tok.dup] : A == A A
+fbm_effect unit_allow_test [Tok.dup] : A == A A allow []
 fbm_effect unit_requires_test [Tok.mod] requires B ≠ 0 : A B == (tmod (A) (B))
 fbm_effect unit_ensures_test [Tok.dup] ensures True : A == A A
 fbm_effect unit_ensures_exist_test [Tok.dup] ensures A ≤ Y ∧ Y ≤ A @by-proof (fbm_peel; intro s q inp orc acts d' hpre; obtain ⟨rfl, rfl, rfl, rfl⟩ := hpre; exact ⟨A, rfl, rfl, rfl, rfl, Int.le_refl _, Int.le_refl _⟩) : A == Y A
