@@ -4184,13 +4184,21 @@ def _snapshot_induction_info(ctx, plan):
         rec_seg.host.inline_induction = True
     pattern = induction_clause[1] if induction_clause else None
     # Entry measure: induction pattern target, else effect input top.
+    # A `R.length` pattern names the entry measure in full: mapping
+    # it to the rest `R` alone would emit `(R).toNat` on a list.
     entry_text = None
     if pattern:
-        for v in _expr_idents(pattern):
-            if v in _effect_vars(ctx.in_elems) or \
-                    v == _picture_rest_name(ctx.in_elems):
-                entry_text = v
-                break
+        m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_']*)\.length",
+                         pattern.strip())
+        if m and (m.group(1) in _effect_vars(ctx.in_elems) or
+                  m.group(1) == _picture_rest_name(ctx.in_elems)):
+            entry_text = pattern.strip()
+        else:
+            for v in _expr_idents(pattern):
+                if v in _effect_vars(ctx.in_elems) or \
+                        v == _picture_rest_name(ctx.in_elems):
+                    entry_text = v
+                    break
     if entry_text is None and ctx.in_elems and re.fullmatch(
             r"[A-Za-z_][A-Za-z0-9_']*", ctx.in_elems[-1]):
         entry_text = ctx.in_elems[-1]
@@ -4215,6 +4223,13 @@ def _snapshot_induction_info(ctx, plan):
         raise _SnapProblem(f"{word}: induction measure: {ex}")
     def nat_term(lean):
         lean = lean.strip()
+        # `R.length` translates to `(R.length : Int)`; the Nat
+        # measure is the length itself, not its Int coercion.
+        m = re.fullmatch(
+            r"\(?([A-Za-z_][A-Za-z0-9_']*)\.length"
+            r"(?:\s*:\s*Int)?\)?", lean)
+        if m:
+            return f"({m.group(1)}.length)"
         if lean.endswith(".length"):
             return f"({lean})"
         return f"({lean}).toNat"
@@ -4375,7 +4390,7 @@ def _make_segment_synth(ctx, seg, plan):
         raise _SnapProblem(
             temp_problems[-1] if temp_problems else
             f"{word}: snapshot segment cannot be emitted")
-    seg.binder_info = _binder_info(synth)
+    seg.binder_info = _binder_info(synth, seg)
     return synth, temp_lines
 
 
@@ -4403,13 +4418,27 @@ def _with_item_names(item):
     return m.group(1).split()
 
 
-def _binder_info(synth):
+def _binder_info(synth, seg=None):
     """Replicate the macro's binder list for a general-path
     statement: defs, Int vars (first-seen over ins/outs/requires/
     ensures, minus stoplist/rest/with/fresh-ensures vars), rest,
     second rest, hw, qq, with binders. Also fresh existential
-    output vars and C-var binders."""
+    output vars and C-var binders. A segment's queue pictures take
+    part too: a witness introduced in the outgoing queue picture
+    is existential in the segment post, not a universal binder."""
     ins, outs = synth.snap_ins, synth.snap_outs
+    in_queue = list(seg.in_queue) if seg is not None \
+        and seg.in_queue else []
+    out_queue = list(seg.out_queue) if seg is not None \
+        and seg.out_queue else []
+
+    def queue_elems(queue):
+        # Scalar queue elements only: rest markers and quotation
+        # slots contribute no Int binders.
+        return [e for e in queue
+                if e not in ("...", "∅", "..qq")
+                and not e.startswith("[")
+                and _quot_rest_name(e) is None]
     cond = synth.cond_lean
     ensures = synth.ensures_lean or synth.ensures_lean_raw
     with_items = synth.snap_with_items
@@ -4438,7 +4467,7 @@ def _binder_info(synth):
                 out.append(v)
         return out
     in_cands = []
-    for e in ins:
+    for e in ins + queue_elems(in_queue):
         for v in idents_of(e):
             if v not in in_cands:
                 in_cands.append(v)
@@ -4452,7 +4481,7 @@ def _binder_info(synth):
     ens_cands = idents_of(ensures)
     fresh = []
     if ensures is not None:
-        for e in outs:
+        for e in outs + queue_elems(out_queue):
             # Bare output elements, plus primed witnesses inside a
             # rendered stack term (prepare() collapses a picture
             # with a literal element, e.g. `0 K'`, into one
@@ -4468,7 +4497,8 @@ def _binder_info(synth):
                         and v != rest_name and v not in fresh:
                     fresh.append(v)
     vars_ = []
-    for text in ins + outs + ([cond] if cond else []) + \
+    for text in ins + outs + queue_elems(in_queue) + \
+            queue_elems(out_queue) + ([cond] if cond else []) + \
             ([ensures] if ensures else []):
         for v in idents_of(text):
             if v in _MACRO_STOPLIST or v == rest_name \
@@ -4765,7 +4795,7 @@ def _midpoint_obtain(seg_prev_entries, seg_prev_fresh, depth):
 def _seg_proof_lines(ctx, seg, depth, indent, enclosing,
                      enclosing_with_items, enclosing_binders,
                      prev_entries, prev_fresh, is_final,
-                     final_info, plan):
+                     final_info, plan, post_fresh=None):
     """Tactic lines proving `Spec segProg midPrev post` by
     intro/obtain/apply. The final segment rebuilds the effect post
     (C-var stack expressions may differ syntactically)."""
@@ -4818,7 +4848,36 @@ def _seg_proof_lines(ctx, seg, depth, indent, enclosing,
         applied = (f"{seg.theorem_name} {' '.join(args)} "
                    f"{frame_args} {pre_proof}")
     if not is_final:
-        lines.append(f"{indent}exact {applied}")
+        seg_fresh = seg.binder_info["fresh"] if seg.binder_info \
+            else []
+        carried = [v for v in (post_fresh or [])
+                   if v not in seg_fresh]
+        if not carried:
+            lines.append(f"{indent}exact {applied}")
+            return lines
+        # The midpoint re-quantifies witnesses carried in from the
+        # previous midpoint (they are not in scope where the
+        # seqMid refine names the midpoint, only after this
+        # bullet's obtain). Rebuild the applied result with the
+        # carried witnesses supplied from context.
+        lines.append(f"{indent}have hmid{depth} := {applied}")
+        lines.append(
+            f"{indent}obtain ⟨fuel{depth}, s1_{depth}, "
+            f"q1_{depth}, a1_{depth}, d1_{depth}, "
+            f"hpost{depth}, hexec{depth}⟩ := hmid{depth}")
+        post_names = list(seg_fresh) + [
+            f"hsm{depth}", f"hqm{depth}", f"ham{depth}",
+            f"hdm{depth}"] + [n for n, _t in seg.ensures_entries]
+        lines.append(
+            f"{indent}obtain ⟨{', '.join(post_names)}⟩ "
+            f":= hpost{depth}")
+        post_tuple = carried + list(seg_fresh) + [
+            f"hsm{depth}", f"hqm{depth}", f"ham{depth}",
+            f"hdm{depth}"] + [n for n, _t in seg.ensures_entries]
+        lines.append(
+            f"{indent}exact ⟨fuel{depth}, s1_{depth}, "
+            f"q1_{depth}, a1_{depth}, d1_{depth}, "
+            f"⟨{', '.join(post_tuple)}⟩, hexec{depth}⟩")
         return lines
     # Final segment: rebuild the post.
     lines.append(f"{indent}have hfin{depth} := {applied}")
@@ -4849,10 +4908,14 @@ def _seg_proof_lines(ctx, seg, depth, indent, enclosing,
     return lines
 
 
-def _mid_lambda(ctx, seg):
+def _mid_lambda(ctx, seg, carried=()):
     """Explicit midpoint predicate for seqMid: the segment post
     (existential witnesses, stack/queue equalities, cumulative
-    ensures facts). Refine cannot infer it from the bullets."""
+    ensures facts). Refine cannot infer it from the bullets.
+    Witnesses carried in from the previous midpoint are
+    re-quantified here: they only enter scope at the bullet's
+    obtain, after the refine has named this predicate, so the
+    predicate must not reference them free."""
     out_stack = _stack_term(seg.synth.snap_outs, True,
                             seg.synth.snap_ins)
     out_queue = _queue_term(ctx, seg.out_queue)
@@ -4861,7 +4924,7 @@ def _mid_lambda(ctx, seg):
             f"acts' = [] ∧ d' = defs")
     if ensures is not None:
         body += f" ∧ ({ensures})"
-    for v in reversed(seg.binder_info["fresh"]):
+    for v in reversed(list(carried) + seg.binder_info["fresh"]):
         body = f"∃ ({v} : Int), {body}"
     return f"(fun s' q' acts' d' => {body})"
 
@@ -4877,17 +4940,24 @@ def _chain_lines(ctx, segs, depth, indent, enclosing,
             enclosing_with_items, enclosing_binders, prev_entries,
             prev_fresh, True, final_info, plan)
     head = "SpecExact" if _seg_flag(ctx, segs[0]) == "exact" else "Spec"
+    seg = segs[0]
+    seg_fresh = seg.binder_info["fresh"] if seg.binder_info else []
+    carried = [v for v in prev_fresh if v not in seg_fresh]
+    mid_fresh = carried + seg_fresh
+    # p1/p2 explicit: with three or more segments, unification
+    # against the append goal can split at the wrong boundary.
+    rest_prog = " ++ ".join(s.prog_app for s in segs[1:])
     lines = [f"{indent}refine {head}.seqMid "
-             f"(mid := {_mid_lambda(ctx, segs[0])}) ?_ ?_"]
+             f"(p1 := {seg.prog_app}) (p2 := {rest_prog}) "
+             f"(mid := {_mid_lambda(ctx, seg, carried)}) ?_ ?_"]
     first = _seg_proof_lines(
-        ctx, segs[0], depth, indent + "  ", enclosing,
+        ctx, seg, depth, indent + "  ", enclosing,
         enclosing_with_items, enclosing_binders, prev_entries,
-        prev_fresh, False, final_info, plan)
+        prev_fresh, False, final_info, plan, post_fresh=mid_fresh)
     lines.append(f"{indent}· " + first[0].strip())
     lines.extend(first[1:])
-    seg = segs[0]
     next_entries = seg.ensures_entries
-    next_fresh = seg.binder_info["fresh"] if seg.binder_info else []
+    next_fresh = mid_fresh
     rest = _chain_lines(
         ctx, segs[1:], depth + 1, indent + "  ", enclosing,
         enclosing_with_items, enclosing_binders, next_entries,
@@ -4895,6 +4965,45 @@ def _chain_lines(ctx, segs, depth, indent, enclosing,
     lines.append(f"{indent}· " + rest[0].strip())
     lines.extend(rest[1:])
     return lines
+
+
+def _top_conjuncts(term):
+    """Top-level conjuncts of a Lean proposition term, outer
+    parentheses stripped. A fact under `∨`/`¬`/`→` is not a
+    conjunct and does not decide anything on its own."""
+    term = term.strip()
+    while term.startswith("(") and term.endswith(")"):
+        depth = 0
+        wraps = True
+        for i, ch in enumerate(term):
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+                if depth == 0 and i < len(term) - 1:
+                    wraps = False
+                    break
+        if not wraps:
+            break
+        term = term[1:-1].strip()
+    parts = []
+    depth = 0
+    start = 0
+    for i, ch in enumerate(term):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "∧" and depth == 0:
+            parts.append(term[start:i].strip())
+            start = i + 1
+    parts.append(term[start:].strip())
+    if len(parts) > 1:
+        out = []
+        for part in parts:
+            out.extend(_top_conjuncts(part))
+        return out
+    return parts
 
 
 def _cond_segment_proof(ctx, seg, plan, final_info):
@@ -4937,8 +5046,13 @@ def _cond_segment_proof(ctx, seg, plan, final_info):
         return "\n".join(lines)
     flag_lean = translate_expr(group["flag_elem"])
     cond_terms = [term for _n, term in seg.cond_parts]
-    decided_nonzero = any(f"{flag_lean} ≠ 0" in t for t in cond_terms)
-    decided_zero = any(f"{flag_lean} = 0" in t for t in cond_terms)
+    # The flag is decided only when a top-level conjunct of the
+    # requires/facts states it outright; `F ≠ 0` appearing under a
+    # disjunction (e.g. `F ≠ 0 ∨ F = 0`) decides nothing, and the
+    # by_cases route below must handle it.
+    conjuncts = [c for t in cond_terms for c in _top_conjuncts(t)]
+    decided_nonzero = f"{flag_lean} ≠ 0" in conjuncts
+    decided_zero = f"{flag_lean} = 0" in conjuncts
     post_facts = []
     for name, _term in seg.ensures_entries:
         # Host post facts are the cumulative entries; in the host
@@ -4971,8 +5085,10 @@ def _cond_segment_proof(ctx, seg, plan, final_info):
         # closes it when the merge picture is the arm picture with
         # the flag evaluated; otherwise omega must find the
         # requires/facts contradict the zero flag.
-        stack_proof = ("(by first | (rw [hbranch]; all_goals omega) "
-                       "| omega | (simp [hbranch] at hw ⊢; omega))")
+        stack_proof = ("(by first | rfl "
+                       "| (rw [hbranch]; all_goals omega) "
+                       "| omega | (simp [hbranch] at hw ⊢; omega) "
+                       "| simp [hbranch] at hw ⊢)")
         tuple_parts = [stack_proof, "rfl", "rfl", "rfl"] + fact_proofs
         zero_post = f"⟨{', '.join(tuple_parts)}⟩"
         lines.append(f"by_cases hbranch : {flag_lean} = 0")
@@ -5144,10 +5260,15 @@ def _rec_seg_applied(ctx, seg, plan, depth, frame_args, pre_proof,
     c_args = call_args[len(key_vars):]
     dec_proof = (f"(by have hdec := {dec_name} "
                  f"{' '.join(dec_args)}; omega)")
+    # Entry measure at the call equals the decreases measure: rfl
+    # for countdown shapes, but when the decrease is stated over
+    # entry variables and the call picture over a witness (or vice
+    # versa) the snapshot facts must bridge them, so omega.
     ih_app = (f"ih {dec['nat']} {dec_proof} "
               f"{' '.join(var_args)} {final_info['rest_name']} qq "
               + (" ".join(c_args) + " " if c_args else "")
-              + (" ".join(hw_arg) + " " if hw_arg else "") + "rfl")
+              + (" ".join(hw_arg) + " " if hw_arg else "")
+              + "(by omega)")
     hself = f"hself_{ctx.ln}"
     lines.append(
         f"{indent}have hrec{depth} := Spec.call {hself} ({ih_app})")

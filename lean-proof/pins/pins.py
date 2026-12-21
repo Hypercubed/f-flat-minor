@@ -57,8 +57,17 @@ snapshot.ff — snapshot segment obligations (snapshot task 4.3):
       once in the proven/assumed counts with segment obligations
       not counted as separate words; an `@effect` proof clause
       (`finproof`) covers only the final segment and an admitted
-      final segment (`finadm`) taints precisely. Expected exit
-      code 1 — `wrong` intentionally fails its segment.
+      final segment (`finadm`) taints precisely; a queue-picture
+      witness (`qw`) is existential in the segment post; a
+      witness carried through a second midpoint (`carryw`) is
+      re-quantified there; a disjunctive requires mentioning
+      `F != 0` (`branchw`) does not decide the flag. Expected
+      exit code 1 — `wrong` intentionally fails its segment, and
+      it is the only `not ok` line allowed.
+  snapshot-induction.ff — a snapshot-driven `@by-induction
+      R.length` names the entry measure in full: the decreases
+      obligation and induction key carry `(R.length)`, never
+      `(R).toNat` on the rest list. Emitter-level pin.
   snapshot-clean.ff — a snapshot inside a data-only quotation and
       an unbound snapshot name are clean problems with no theorem
       emitted. Emitter-level (check.py aborts on generator
@@ -146,6 +155,14 @@ def has_ok(out, word, number=None):
     substring) never counts as success."""
     num = number if number is not None else r"\d+"
     return re.search(rf"^ok {num} - {re.escape(word)}:", out,
+                     re.M) is not None
+
+
+def has_line(out, needle):
+    """True iff some line starts with `needle`. Anchored at line
+    start so an `ok ...` needle never substring-matches the tail
+    of a `not ok ...` failure line."""
+    return re.search(rf"^{re.escape(needle)}", out,
                      re.M) is not None
 
 
@@ -274,7 +291,7 @@ def main():
         failures.append("snapshot: expected exit 1 (wrong segment "
                         f"must fail), got 0\n{out}")
     for needle in (
-            "# proven 6, assumed 2",
+            "# proven 9, assumed 2",
             "ok 1 - rot: @snapshot 1 (line 11)",
             "ok 3 - rot: A B C == C B A",
             "not ok 4 - wrong: @snapshot 1 (line 13)",
@@ -290,9 +307,26 @@ def main():
             "# ASSUMED: segment final segment: \"trust swap\"",
             "ok 24 - litw: @snapshot 1 (line 27)",
             "ok 26 - litw: N == 0",
+            "ok 27 - qw: @snapshot 1 (line 29)",
+            "ok 29 - qw: A == A",
+            "ok 30 - carryw: @snapshot 1 (line 31)",
+            "ok 31 - carryw: @snapshot 2 (line 31)",
+            "ok 33 - carryw: A == A",
+            "ok 36 - branchw: @snapshot final segment",
+            "ok 37 - branchw: A F == A",
     ):
-        if needle not in out:
+        if not has_line(out, needle):
             failures.append(f"snapshot: missing {needle!r}\n{out}")
+    # `wrong`'s segment is the only deliberate failure; any other
+    # `not ok` line is a regression the ok needles above must not
+    # be able to mask.
+    unexpected = [line for line in out.splitlines()
+                  if line.startswith("not ok")
+                  and not line.startswith(
+                      "not ok 4 - wrong: @snapshot 1 (line 13)")]
+    if unexpected:
+        failures.append("snapshot: unexpected failure lines "
+                        f"{unexpected!r}\n{out}")
     # The @effect clause covers only the final segment: the final
     # segment theorem carries it, the mid segment does not, and the
     # composed effect carries the generated composition proof.
@@ -319,10 +353,10 @@ def main():
     out = proc.stdout + proc.stderr
     for needle in (
             "dataw: @snapshot "
-            "(lean-proof/pins/snapshot-clean.ff:6) is inside a "
+            "(lean-proof/pins/snapshot-clean.ff:7) is inside a "
             "data-only quotation",
-            "unboundw: @snapshot "
-            "(lean-proof/pins/snapshot-clean.ff:8): new unprimed "
+            "unboundw: @snapshot 1 "
+            "(lean-proof/pins/snapshot-clean.ff:9): new unprimed "
             "unbound name 'Z'",
             "snapshot names were "
             "removed; drop the `name:` prefix",
@@ -330,6 +364,24 @@ def main():
     ):
         if needle not in out:
             failures.append(f"snapshot-clean: missing {needle!r}\n{out}")
+
+    # Snapshot induction: `@by-induction R.length` entry measure.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "snapshot-induction.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    out = proc.stdout + proc.stderr
+    for needle in (
+            "indw_snapshot_1_decreases",
+            ".toNat < (R.length)",
+            "(R.length) = m",
+    ):
+        if needle not in out:
+            failures.append(
+                f"snapshot-induction: missing {needle!r}\n{out}")
+    if "(R).toNat" in out:
+        failures.append("snapshot-induction: entry measure mapped "
+                        f"to the rest alone, `(R).toNat`\n{out}")
 
     # Sidecar pins. Each case uses a temporary pair under ff/lib so
     # Lake compiles it on demand, protected by a lock so concurrent

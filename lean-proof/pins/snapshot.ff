@@ -3,7 +3,7 @@
    segment taint charged once, and the final-segment rule for
    `@effect` proof clauses. `wrong` intentionally contains a false
    snapshot: its segment must fail naming that segment while the
-   other segments and words prove. Expected exit code 1. */
+   other segments and words prove. Expected exit code 1. PR #87: `qw` queue witness, `carryw` carried witness, `branchw` undecided flag. */
 
 bury: swap q< swap q> ;
 nip: swap drop ;
@@ -25,3 +25,9 @@ finadm: bury /* @snapshot C A B */ swap ; /* @effect finadm: A B C == C B A @by-
 ++: 1 + ;
 
 litw: 0 swap ++ /* @snapshot 0 K' ensures K' = N + 1 ∧ 0 <= K' */ drop ; /* @effect litw: N == 0 requires 0 <= N */
+
+qw: q< /* @snapshot ... | W' ensures W' = A */ q> ; /* @effect qw: A == A */
+
+carryw: dup /* @snapshot A W' */ nop /* @snapshot A W' */ drop ; /* @effect carryw: A == A */
+
+branchw: [ /* @snapshot A */ nop ] ? ; /* @effect branchw: A F == A requires F != 0 ∨ F = 0 */
