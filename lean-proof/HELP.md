@@ -836,6 +836,30 @@ observes. `check.py` collects records as JSONL when
 per-file debt report. Baseline:
 `docs/sealing-audit-2026-12-19.md`.
 
+`FBM_SEALING_ENFORCE=1` turns on enforcement emission
+(sealed-definitions stage 2): the emitter computes each
+default-proved theorem's inferred allowance — own `Prog`,
+reachable same-file private helpers, direct callees' effect
+theorems, declared ruleset lemmas — and emits it as the trailing
+`allow [...]` list that switches the proof to `fbm_verify_sealed`
+(candidate restriction, sealed-`Prog` unfolding refused,
+`simp only` over the default ruleset plus allowance lemmas).
+Snapshot segments carry per-segment allowances. Clause theorems
+(`@by-proof`, `@by-induction`, axioms) are not yet
+allowance-restricted. Without the variable, output and verdicts
+are exactly as before; per-file enforcement selection is a later
+stage, so a leaking file run under the variable fails naming the
+sealed definition it would have peeled.
+
+`@ruleset NAME` clauses (trailing on `@effect`/`@snapshot`, after
+requires/ensures, before the proof clause, any number) widen a
+proof's simplification set with a named ruleset declared beside
+its lemmas in the owning file's sidecar or an `@lean` block:
+`fbm_ruleset NAME [lemma, ...]`. A ruleset name resolves in
+exactly one owning file; unknown names, malformed placement, and
+duplicate declarations are clean problems naming the effect and
+line. There is no `@unfolding` clause (design D8).
+
 ## Contract system: the new checker (emitter.py, 2026-11-30)
 
 Effects are contracts embedded in the ff/ffp files. The Lean
@@ -1013,9 +1037,9 @@ problem.
 Restrictions as implemented: IO snapshots are restricted with a clean
 problem naming the primitive (`SpecIO` has no composition lemma and its
 post does not pin leftover input/oracle); `ERROR` effect cases are
-likewise restricted (no `SpecErr` segment composition); `@ruleset`
-clauses are a clean problem naming the sealed-definitions change, which
-has not landed, and there is no snapshot `@unfolding` clause; cons-
+likewise restricted (no `SpecErr` segment composition); `@ruleset NAME`
+clauses cover the segment ending at the snapshot (the effect's clauses
+cover the final segment), and there is no snapshot `@unfolding` clause; cons-
 output and list-splice picture elements are clean problems in snapshot
 pictures. Failure attribution is per segment in TAP: word, effect case
 where applicable, ending snapshot position, file and line,

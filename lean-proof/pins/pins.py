@@ -73,6 +73,20 @@ snapshot.ff — snapshot segment obligations (snapshot task 4.3):
       emitted. Emitter-level (check.py aborts on generator
       problems).
 
+  sealed-ruleset.ff — sealed-definitions stage 2: inferred
+      allowances (own Prog, same-file private helper unfolded,
+      public callee reached inside it composed through its effect)
+      and `@ruleset` widening. Ambiently all prove; under
+      FBM_SEALING_ENFORCE=1 `cubew` (with `@ruleset`) proves sealed
+      and the identical `cubew2` (without) fails, segment
+      allowances ride snapshot segments, and ambient emitter output
+      carries no `allow`. Expected sealed exit code 1.
+  sealed-ruleset-parse.ff — unknown/misplaced/duplicate `@ruleset`,
+      `@unfolding` rejection, duplicate/malformed `fbm_ruleset`
+      declarations, unknown snapshot `@ruleset`: clean problems
+      naming effect/snapshot and line, control word still emits.
+      Emitter-level pin.
+
 Sidecar pins (temporary fixtures under ff/lib/pin_sidecar_tmp,
 removed after each case): an imported file's sidecar model resolves
 in the target's generated file; renaming a sidecar away fails loudly
@@ -85,6 +99,7 @@ sidecar is reported with both locations; an unused sidecar proof
 macro is reported with the sidecar path and line.
 """
 import fcntl
+import os
 import re
 import shutil
 import signal
@@ -382,6 +397,81 @@ def main():
     if "(R).toNat" in out:
         failures.append("snapshot-induction: entry measure mapped "
                         f"to the rest alone, `(R).toNat`\n{out}")
+
+    # Sealed-definitions stage 2: inferred allowances + rulesets.
+    # Ambient output carries no allowance; enforcement emission
+    # adds exactly the inferred list per theorem/segment.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "sealed-ruleset.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    if "allow [" in proc.stdout:
+        failures.append("sealed-ruleset: ambient emitter output "
+                        f"carries an allowance\\n{proc.stdout}")
+    sealed_env = dict(os.environ, FBM_SEALING_ENFORCE="1")
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "sealed-ruleset.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT, env=sealed_env)
+    lean = proc.stdout
+    for needle in (
+            "allow [viawProg, _x5fviaProg, bury_effect]",
+            "allow [cubewProg, pin_cube]",
+            "allow [cubew2Prog]",
+            "allow [snapcube_snapshot_1_prog, pin_cube]",
+            "allow [snapcube_snapshot_final_prog, pin_cube]",
+    ):
+        if needle not in lean:
+            failures.append(f"sealed-ruleset: missing {needle!r}\\n"
+                            f"{lean}")
+    rc, out = run_pin("sealed-ruleset.ff")
+    if rc != 0 or "not ok" in out:
+        failures.append("sealed-ruleset: ambient run must fully "
+                        f"prove (rc {rc})\\n{out}")
+    proc = subprocess.run(
+        [*CHECK, str(HERE / "sealed-ruleset.ff")],
+        capture_output=True, text=True, cwd=ROOT, env=sealed_env)
+    out = proc.stdout + proc.stderr
+    if proc.returncode == 0:
+        failures.append("sealed-ruleset: sealed run must fail on "
+                        f"cubew2\\n{out}")
+    for word in ("bury", "viaw", "cubew", "snapcube"):
+        if not has_ok(out, word):
+            failures.append(f"sealed-ruleset: {word} must prove "
+                            f"sealed\\n{out}")
+    if "not ok 4 - cubew2:" not in out:
+        failures.append("sealed-ruleset: cubew2 without @ruleset "
+                        f"must fail sealed\\n{out}")
+    if out.count("not ok") != 1:
+        failures.append("sealed-ruleset: cubew2 must be the only "
+                        f"sealed failure\\n{out}")
+
+    # Sealed-ruleset parse problems (emitter-level).
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "sealed-ruleset-parse.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    out = proc.stdout + proc.stderr
+    for needle in (
+            "malformed fbm_ruleset declaration",
+            "fbm_ruleset pin_cube_rules declared twice",
+            "unknownw (line 18): @ruleset no_such_rules: "
+            "unknown ruleset",
+            "unfoldw (line 20): @effect has no @unfolding clause",
+            "latew (line 22): @ruleset clauses sit before the "
+            "proof clause",
+            "duplicate @ruleset pin_cube_rules clause",
+            "junkw (line 26): @effect junkw: malformed @ruleset "
+            "placement",
+            "snapw: @snapshot 1 "
+            "(lean-proof/pins/sealed-ruleset-parse.ff:28): "
+            "@ruleset no_such_rules: unknown ruleset",
+            "1 theorem(s), 0 axiom(s), 8 problem(s)",
+            "fbm_effect controlw_effect controlwProg",
+    ):
+        if needle not in out:
+            failures.append(f"sealed-ruleset-parse: missing "
+                            f"{needle!r}\\n{out}")
 
     # Sidecar pins. Each case uses a temporary pair under ff/lib so
     # Lake compiles it on demand, protected by a lock so concurrent

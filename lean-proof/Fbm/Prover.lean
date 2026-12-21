@@ -2916,9 +2916,11 @@ def FbmVerify.indexSpecThms (thms : Array Name) :
 
 /-- Default simplification ruleset for sealed proofs (design
     D4), sized from the audit's measured simp consumption
-    (58 distinct lemmas on the 2026-12-20 baseline; the generic
-    head of that distribution). File-local lemmas join via the
-    allowance's simp names, never ambiently. -/
+    (60 distinct lemmas after stage 1; this is the generic subset
+    -- the rest are file-local/Arith lemmas that join via named
+    rulesets, never ambiently). Every sealed proof gets this set;
+    `@ruleset NAME` clauses add their lemmas through the
+    allowance. -/
 def FbmVerify.defaultRuleset : Array Name :=
   #[`eq_self, `and_self, `List.cons.injEq, `not_false_eq_true,
     `and_true, `true_and, `and_false, `false_or,
@@ -2931,7 +2933,98 @@ def FbmVerify.defaultRuleset : Array Name :=
     -- Stage 1 (if-then post reconciliation): sealed `hpost`
     -- goals reduce `if B = B then …` after `split` + hypothesis
     -- rewriting; without these the ruleset cannot finish.
-    `ite_true, `ite_false]
+    `ite_true, `ite_false,
+    -- Stage 2 (emitter allowances): the remaining generic lemmas
+    -- from the audit's measured consumption, resolvable in the
+    -- generated-file context (`Fbm.Prover` + `Fbm.Arith` +
+    -- `Fbm.EffectMacro`). `sup_of_le_left` is load-bearing
+    -- sealed: range/count snapshot segment 1 closes ambiently
+    -- through it (`max K' 0` under `0 ≤ K'`) and failed sealed
+    -- without it. File-local/Arith lemmas the audit measured
+    -- (`shr_toNat`, `floor_log2_step`, `SpecHist2_*`, ...) are
+    -- deliberately not here: they join via named `fbm_ruleset`
+    -- declarations beside their lemmas, so this set stays generic
+    -- vocabulary rather than file-local interface.
+    `sup_of_le_left, `pow_pos, `pow_ne_zero, `ne_eq,
+    `OfNat.ofNat_ne_zero, `CharP.cast_eq_zero,
+    `Nat.cast_pos', `Int.pred_toNat,
+    -- Snapshot witness existentials (`∃ K', B - A = K' ∧ ...` in
+    -- range/count segment 1) reconcile through these; ambient
+    -- `simp_all` uses them as simp procs/lemmas the audit's lemma
+    -- list does not name separately.
+    `existsAndEq, `Int.sub_nonneg, `add_sub_cancel,
+    -- The generic tail of the measured consumption (stage-2 audit
+    -- re-run, 60 distinct): everything ambient `simp_all` used
+    -- that is not file-local/Arith interface.
+    `Option.some.injEq, `ite_self, `false_and, `or_self,
+    `sub_self, `sub_zero, `zero_sub, `add_zero, `neg_neg,
+    `abs_neg, `Int.cast_one, `Int.cast_neg, `Int.toNat_natCast,
+    `ite_mul, `MulZeroClass.zero_mul, `implies_true,
+    `Nat.sub_eq_zero_of_le, `add_tsub_cancel_right]
+
+/-- Named simplification rulesets (sealed-definitions design D4,
+    stage 2): `fbm_ruleset NAME [lemma, ...]` declared beside the
+    lemmas it contains, in the owning file's sidecar (or an `@lean`
+    block). The emitter parses the same declaration text to expand
+    `@ruleset NAME` clauses on `@effect`/`@snapshot` into the
+    theorem's allowance, so contents are enumerable without running
+    Lean; this command is the Lean-side authority that every listed
+    name exists, is a theorem (a definition would partition as
+    may-unfold in the allowance, not as a simp lemma -- list its
+    helper/equation lemmas instead), and is not a `Spec`-family
+    effect theorem (callee candidates come from the segment's
+    direct calls, never from a ruleset). Names are fully qualified
+    as written: the allowance's simp names resolve at the use site
+    in the generated file. The registry makes a duplicate ruleset
+    name -- same file or across imported sidecars -- an error at
+    declaration; the emitter additionally enforces single owning
+    file with file/line diagnostics. -/
+initialize fbmRulesetExt :
+    SimplePersistentEnvExtension (Name × Array Name)
+      (Array (Name × Array Name)) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := Array.push
+    addImportedFn := Array.flatten }
+
+syntax "fbm_ruleset" ident "[" ident,* "]" : command
+
+elab_rules : command
+  | `(command| fbm_ruleset $name:ident [$lemmas:ident,*]) => do
+    let env ← getEnv
+    let rsName := name.getId
+    if env.find? rsName |>.isSome then
+      throwError m!"fbm_ruleset {rsName}: name already denotes a \
+        declaration; pick a ruleset name that is not a lemma name"
+    if (fbmRulesetExt.getState env).any (·.1 == rsName) then
+      throwError m!"fbm_ruleset {rsName}: ruleset already declared \
+        (a ruleset name resolves in exactly one owning file)"
+    let lemmaNames := lemmas.getElems.map (·.getId)
+    if lemmaNames.isEmpty then
+      throwError m!"fbm_ruleset {rsName}: ruleset has no lemmas"
+    for n in lemmaNames do
+      if (lemmaNames.filter (· == n)).size > 1 then
+        throwError m!"fbm_ruleset {rsName}: duplicate lemma {n}"
+      match env.find? n with
+      | none =>
+        throwError m!"fbm_ruleset {rsName}: unknown lemma {n} \
+          (write the fully qualified name)"
+      | some (.defnInfo _) =>
+        throwError m!"fbm_ruleset {rsName}: {n} is a definition, \
+          not a simplification lemma; list its helper or equation \
+          lemmas instead"
+      | some ci =>
+        let mut ty := ci.type
+        while ty.isForall do
+          ty := ty.bindingBody!
+        match ty.getAppFn with
+        | .const head _ =>
+          if head == `Spec || head == `SpecExact || head == `SpecIO ||
+              head == `SpecExit || head == `SpecErr then
+            throwError m!"fbm_ruleset {rsName}: {n} is a Spec-family \
+              effect theorem; callee candidates come from the \
+              segment's direct calls, not from a ruleset"
+        | _ => pure ()
+    modifyEnv fun env => fbmRulesetExt.addEntry env (rsName, lemmaNames)
 
 /-- Sealed-mode simp set for `fbm_side_close`, set by
     `FbmVerify.run` for the duration of a sealed proof (the
