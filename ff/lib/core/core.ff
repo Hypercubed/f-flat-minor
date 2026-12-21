@@ -90,6 +90,10 @@ loop: _loop drop ; /* @effect loop: A [X -- F X] N == iterates(F,N,A) [X -- F X]
 times: loop drop ; /* @effect times: A [X -- F X] N == iterates(F,N,A) when 0 <= N */
 seq: swap times ; /* @effect seq: A N [X -- F X] == iterates(F,N,A) when 0 <= N */
 
-range: over - /* @snapshot A K' ensures K' = B - A ∧ A + K'.toNat = B ∧ 0 <= K' */ [succ] seq ; /* @effect range: A B == intRange(A,B+1) when 0 <= B - A @by-proof fbm_verify [seq_effect, succ_effect] */
+range:
+  over - /* @snapshot A K' ensures K' = B - A ∧ A + K'.toNat = B ∧ 0 <= K' */
+  [succ] seq ; /* @effect range: A B == intRange(A,B+1) when 0 <= B - A @by-proof fbm_verify [seq_effect, succ_effect] */
 
-count: 0 swap ++ /* @snapshot 0 K' ensures K' = N + 1 ∧ K'.toNat = N + 1 ∧ 0 <= K' */ [succ] seq drop ; /* @effect count: N == intRange(0,N+1) when 0 <= N @by-proof fbm_verify [seq_effect, succ_effect] */
+count:
+  0 swap ++ /* @snapshot 0 K' ensures K' = N + 1 ∧ K'.toNat = N + 1 ∧ 0 <= K' */
+  [succ] seq drop ; /* @effect count: N == intRange(0,N+1) when 0 <= N @by-proof fbm_verify [seq_effect, succ_effect] */

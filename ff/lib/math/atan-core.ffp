@@ -6,11 +6,11 @@
  * introducing a circular import back through atan.ffp.
  */
 
-__u2_newp: /* u² p q odd v² */
-  [ atan_shared_over3 ] dip /* u² q*v²-p*odd*u² v² */
+__u2_newp:
+  [ atan_shared_over3 ] dip /* @snapshot U2 P Q O U2 V2 */
   dup
-  [ [ dig [ * * ] dip ] dip * swap - ] dip /* u² q*v²+p*odd*u² v² */
-; /* @effect __u2_newp: U2 P Q O V2 == U2 P2 V2 @by-axiom "nested dip/dig quot: checker makes no progress (fbm_verify stuck); traced P2 = Q*V2-P*O*U2 matches tailP" */ /* u² p q odd v² __u2_newp == u² p' v² */
+  [ [ dig [ * * ] dip ] dip * swap - ] dip /* u² q*v²-p*odd*u² v² */
+; /* @effect __u2_newp: U2 P Q O V2 == U2 P2 V2 @by-axiom "nested dip/dig quot: checker makes no progress (fbm_verify stuck); traced P2 = Q*V2-P*O*U2 matches tailP" */
 
 __tail_loop:
   over positive?
@@ -28,7 +28,7 @@ __tail_loop:
     [nip] dip
   ]
   branch
-; /* @effect __tail_loop: U V U2 P Q ODD V2 == U V P Q @by-axiom "recursive-arm composer doom-loop (see tasks 2.1); tailP/tailQ models now live in atan-core.lean for resume" */ /* u v u2 p q odd v2 __tail_loop == u v p q */
+; /* @effect __tail_loop: U V U2 P Q ODD V2 == U V P Q @by-axiom "recursive-arm composer doom-loop (see tasks 2.1); tailP/tailQ models now live in atan-core.lean for resume" */
 
 __parts:
   atan_shared_odd_from_precision
