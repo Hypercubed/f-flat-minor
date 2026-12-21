@@ -1018,7 +1018,7 @@ def extract_effects(text):
 # and each snapshot keeps its offset in the flattened text so it can be
 # attributed to a definition and a position in that definition's token
 # tree. The grammar (design D2) is
-#   @snapshot [name:] picture [| queue-picture] [ensures proposition]
+#   @snapshot picture [| queue-picture] [ensures proposition]
 #             [decreases expression] [@ruleset NAME ...] [proof-clause]
 # in fixed clause order, with `where` accepted as the `ensures` alias
 # (the emitter's existing normalization, confirmed in task 1.2) and no
@@ -1047,8 +1047,7 @@ class Snapshot:
         self.offset = offset
         self.body = body
         self.word = None
-        self.name = None
-        self.label = None          # name, or position "1", "2", ...
+        self.label = None          # position "1", "2", ...
         self.picture = []          # stack picture elements, bottom-to-top
         self.queue = None          # queue picture elements, or None
         self.ensures = None        # proposition text, or None
@@ -1062,8 +1061,6 @@ class Snapshot:
         self.witnesses = []        # primed names introduced here
 
     def describe(self):
-        if self.name:
-            return f"@snapshot {self.name}"
         return f"@snapshot {self.label}"
 
 
@@ -1096,15 +1093,16 @@ def parse_snapshot(body, line, offset):
         raise ValueError(
             "@snapshot has no @unfolding clause (sealed-definitions "
             "design D8); use @ruleset once that change lands")
-    # Optional name: `name:` as the first token. A picture element
-    # cannot contain a colon, so this is unambiguous.
+    # Snapshot names were removed 2026-12-20 (benefit too thin);
+    # a `name:` prefix is a clean problem, not silently accepted.
+    # A picture element cannot contain a colon, so this is
+    # unambiguous.
     m = _SNAPSHOT_NAME_RE.match(text)
     if m:
-        snap.name = m.group(1)
-        text = text[m.end():].strip()
-        if not text:
-            raise ValueError(
-                f"@snapshot {snap.name}: has a name but no assertion")
+        raise ValueError(
+            f"@snapshot name {m.group(1)!r}: snapshot names were "
+            "removed; drop the `name:` prefix (segments are "
+            "attributed by position)")
     # Proof clause last; @ruleset clauses sit before it.
     core, snap.clause_kind, snap.clause = _snapshot_clause_split(text)
     # @ruleset clauses: grammar position is after decreases, before
@@ -1381,28 +1379,16 @@ def _attribute_snapshots(text, snapshots, defs, src_path=None):
             continue
         snap.placement = placement
         by_word.setdefault(word, []).append(snap)
-    # Body order and labels: named snapshots keep their name,
-    # unnamed ones are labelled by position in body order.
+    # Body order and labels: snapshots are labelled by position
+    # in body order.
     for word, snaps in by_word.items():
         def order_key(s):
             if s.placement[0] == "top":
                 return (s.placement[1], 0, 0)
             return (s.placement[1], 1, s.placement[2])
         snaps.sort(key=order_key)
-        seen_names = {}
         for idx, snap in enumerate(snaps):
-            snap.label = snap.name if snap.name else str(idx + 1)
-            if snap.name:
-                if snap.name in seen_names:
-                    bad_words.add(word)
-                    first = _loc_str(snap.owner or src_path,
-                                     seen_names[snap.name])
-                    problems.append(
-                        f"{word}: duplicate @snapshot name "
-                        f"{snap.name!r} ({first} and "
-                        f"{_snap_loc(snap, src_path)})")
-                else:
-                    seen_names[snap.name] = snap.line
+            snap.label = str(idx + 1)
     return by_word, problems, bad_words
 
 

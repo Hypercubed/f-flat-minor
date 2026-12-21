@@ -275,20 +275,20 @@ def main():
                         f"must fail), got 0\n{out}")
     for needle in (
             "# proven 6, assumed 2",
-            "ok 1 - rot: @snapshot after-bury (line 11)",
+            "ok 1 - rot: @snapshot 1 (line 11)",
             "ok 3 - rot: A B C == C B A",
-            "not ok 4 - wrong: @snapshot after-swap (line 13)",
+            "not ok 4 - wrong: @snapshot 1 (line 13)",
             "ok 5 - wrong: @snapshot final segment",
-            "ok 7 - strong: @snapshot refined (line 15)",
+            "ok 7 - strong: @snapshot 1 (line 15)",
             "ok 9 - strong: N == M",
-            "ok 11 - armw: @snapshot dec in conditional arm (line 17)",
+            "ok 11 - armw: @snapshot 2 in conditional arm (line 17)",
             "ok 14 - armw: N == M",
-            "# ASSUMED: segment mid: \"trust bury\"",
-            "ok 18 - finproof: @snapshot mid (line 21)",
+            "# ASSUMED: segment 1: \"trust bury\"",
+            "ok 18 - finproof: @snapshot 1 (line 21)",
             "ok 19 - finproof: @snapshot final segment",
-            "ok 21 - finadm: @snapshot mid (line 23)",
+            "ok 21 - finadm: @snapshot 1 (line 23)",
             "# ASSUMED: segment final segment: \"trust swap\"",
-            "ok 24 - litw: @snapshot span (line 27)",
+            "ok 24 - litw: @snapshot 1 (line 27)",
             "ok 26 - litw: N == 0",
     ):
         if needle not in out:
@@ -304,8 +304,8 @@ def main():
     if "fbm_effect finproof_snapshot_final finproof_snapshot_final_prog @by-proof (fbm_verify)" not in lean:
         failures.append("snapshot: finproof final segment does not "
                         f"carry the @effect @by-proof clause\n{lean}")
-    if "fbm_effect finproof_snapshot_mid finproof_snapshot_mid_prog :" not in lean:
-        failures.append("snapshot: finproof mid segment is not "
+    if "fbm_effect finproof_snapshot_1 finproof_snapshot_1_prog :" not in lean:
+        failures.append("snapshot: finproof first segment is not "
                         f"clause-free\n{lean}")
     if "fbm_effect finadm_snapshot_final finadm_snapshot_final_prog @by-axiom" not in lean:
         failures.append("snapshot: finadm final segment does not "
@@ -321,10 +321,12 @@ def main():
             "dataw: @snapshot "
             "(lean-proof/pins/snapshot-clean.ff:6) is inside a "
             "data-only quotation",
-            "unboundw: @snapshot swapped "
+            "unboundw: @snapshot "
             "(lean-proof/pins/snapshot-clean.ff:8): new unprimed "
             "unbound name 'Z'",
-            "0 theorem(s), 0 axiom(s), 2 problem(s)",
+            "snapshot names were "
+            "removed; drop the `name:` prefix",
+            "0 theorem(s), 0 axiom(s), 3 problem(s)",
     ):
         if needle not in out:
             failures.append(f"snapshot-clean: missing {needle!r}\n{out}")

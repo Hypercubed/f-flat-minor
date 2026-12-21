@@ -931,7 +931,7 @@ can, because it only elaborates at the use site.
 
 Snapshots (`@snapshot`, snapshot change): a mid-body assertion is a
 local contract and proof cut point. Grammar, in fixed clause order: `/*
-@snapshot [name:] <picture> [| <queue-picture>] [ensures <prop>]
+@snapshot <picture> [| <queue-picture>] [ensures <prop>]
 [decreases <expr>] [@ruleset NAME ...] [proof clause] */`. The picture
 is the existing stack notation, bottom-to-top, no `==`, no word name;
 omitted rest marker means the framed rest is preserved, omitted queue
@@ -939,7 +939,7 @@ picture means the queue is preserved, `...`/`..R` names the rest and `∅`
 is the exact stack, as in effects. `ensures` is canonical; `where` is
 accepted as its alias through the emitter's existing normalization. A
 snapshot outside a definition body, a malformed or out-of-order clause,
-a duplicate snapshot name, a witness colliding with an effect binder,
+a snapshot name (names were removed 2026-12-20; segments are attributed by position), a witness colliding with an effect binder,
 and an unbound name in the picture or `ensures` are clean problems
 naming the word, file, and line.
 
@@ -958,8 +958,8 @@ segment obligations: effect inputs plus `requires` to `S1`, each `Si` to
 `Spec` family, composed through `Spec.seqMid` / `SpecExact.seqMid`
 (predicate midpoint carrying existential witnesses and cumulative
 `ensures` facts) into the final `@effect` theorem with its statement
-unchanged. Segment theorems are named `<word>_snapshot_<name-or-
-position>`, the final segment `<word>_snapshot_final`. Segment
+unchanged. Segment theorems are named `<word>_snapshot_<position>`,
+the final segment `<word>_snapshot_final`. Segment
 obligations use `fbm_effect` where the picture shape allows and a raw
 `Spec`/`SpecExact` statement where it does not (non-preserved queue
 pictures, lowercase/compound/literal picture elements, `@by-shape`
@@ -1018,7 +1018,7 @@ clauses are a clean problem naming the sealed-definitions change, which
 has not landed, and there is no snapshot `@unfolding` clause; cons-
 output and list-splice picture elements are clean problems in snapshot
 pictures. Failure attribution is per segment in TAP: word, effect case
-where applicable, ending snapshot name or position, file and line,
+where applicable, ending snapshot position, file and line,
 residual goal in snapshot terms where names map back; the composed final
 effect is reported as today.
 
