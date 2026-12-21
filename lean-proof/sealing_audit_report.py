@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Aggregate sealing-audit JSONL records into a markdown report.
 
-    FBM_SEALING_AUDIT=1 FBM_SEALING_AUDIT_OUT=/tmp/audit.jsonl \
+    FBM_SEALING_AUDIT_OUT=/tmp/audit.jsonl \
         FF_SHELL_TRACE=0 prove --exec "../shell/ff-prove.sh" <gate files>
     python3 sealing_audit_report.py /tmp/audit.jsonl > report.md
 
-Records come from check.py audit mode (see Fbm/Prover.lean
-`fbm_audit_thm` and emitter.py `_audit_lines`). A theorem "leaks"
+Records come from check.py, which measures contract debt on
+every run (see Fbm/Prover.lean `fbm_audit_thm` and emitter.py
+`_audit_lines`); this report is the per-theorem detail behind
+the per-file `# sealing-debt:` gate line, with each file's mode
+and recorded baseline from sealing.toml. A theorem "leaks"
 when its proof term traverses a public Prog definition without
 applying that word's effect theorem, applies an effect theorem
 for a word it does not directly call, references a model
@@ -20,6 +23,9 @@ import collections
 import json
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sealing_config
 
 
 def main():
@@ -69,16 +75,34 @@ def main():
     out.append("")
     out.append("## Per-file debt")
     out.append("")
-    out.append("| file | theorems | leaking | sealed Prog | non-direct | "
-               "model refs | static |")
-    out.append("|---|---|---|---|---|---|---|")
-    for f, rs in sorted(by_file.items()):
+    out.append("| file | mode | debt | baseline | theorems | leaking | "
+               "sealed Prog | non-direct | model refs | static |")
+    out.append("|---|---|---|---|---|---|---|---|---|---|")
+    try:
+        config = {Path(e["path"]).name: e
+                  for e in sealing_config.load().values()}
+    except sealing_config.SealingConfigError:
+        config = {}
+    all_by_file = collections.defaultdict(list)
+    for r in records:
+        all_by_file[Path(r["file"]).name].append(r)
+    for f in sorted(set(by_file) | set(all_by_file)):
+        rs = by_file.get(f, [])
+        entry = config.get(f, {})
+        debt = sum(
+            len(r.get("sealed_prog", []))
+            + len(r.get("non_direct_callee", []))
+            + len(r.get("model_refs", []))
+            + len(r.get("static", []))
+            for r in all_by_file.get(f, []))
         out.append(
-            f"| {f} | {len(rs)} | {sum(1 for r in rs if leaks(r))} | "
+            f"| {f} | {entry.get('mode', '?')} | {debt} | "
+            f"{entry.get('debt', '?')} | {len(rs)} | "
+            f"{sum(1 for r in rs if leaks(r))} | "
             f"{sum(len(r.get('sealed_prog', [])) for r in rs)} | "
             f"{sum(len(r.get('non_direct_callee', [])) for r in rs)} | "
             f"{sum(len(r.get('model_refs', [])) for r in rs)} | "
-            f"{sum(len(r.get('static', [])) for r in rs)} |")
+            f"{sum(len(r.get('static', [])) for r in all_by_file.get(f, []))} |")
     out.append("")
     out.append("## Most-traversed sealed definitions")
     out.append("")

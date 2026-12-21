@@ -818,38 +818,60 @@ leave both sides assumed and neither proven. Single file by hand:
 way, always reruns, and a failing proof fails the task; `:build`
 keeps the oleans fresh.
 
-### Sealing audit (opt-in)
+### Sealing: per-file enforcement and contract debt
 
-`FBM_SEALING_AUDIT=1` turns on the sealed-definitions audit
-(OpenSpec `sealed-definitions` task 1.1): the emitter appends one
-`fbm_audit_thm` command per proven theorem, which inspects the
-finished proof term and logs what it used against the sealing
-boundary — public `Prog` definitions traversed without applying
-that word's effect theorem, effect theorems applied for words not
-directly called, model/equation references beyond the statement,
-and `@[simp]` lemmas consumed — plus a static scan of proof bodies
-for direct unfolding forms (`unfold`/`delta`/`simp [NAME]`/
-`show`/`change`). Verdicts and TAP are unchanged; audit mode only
-observes. `check.py` collects records as JSONL when
-`FBM_SEALING_AUDIT_OUT` names a file (appended per run), and
-`sealing_audit_report.py` aggregates a full-gate JSONL into the
-per-file debt report. Baseline:
-`docs/sealing-audit-2026-12-19.md`.
+Sealed definitions (OpenSpec `sealed-definitions`): a public
+word's body is sealed to its callers — same-file callers included,
+eval-free shuffles included — and a caller composes the callee
+through its `@effect` theorem instead of peeling its tokens.
+Own-body unfolding and same-file private (`_`-prefixed) helpers
+unfold normally. There is no `@unfolding` exception clause
+(design D8): a proof that needs a sealed body is measured
+contract debt, fixed by a stronger `@effect`, a snapshot, a
+helper lemma, or prover improvement.
 
-`FBM_SEALING_ENFORCE=1` turns on enforcement emission
-(sealed-definitions stage 2): the emitter computes each
-default-proved theorem's inferred allowance — own `Prog`,
+Which files enforce is recorded in `sealing.toml`, one entry per
+gate file with a mode and a measured debt baseline. An
+`enforced` file's default-proved theorems and snapshot segments
+prove sealed under their inferred allowances — own `Prog`,
 reachable same-file private helpers, direct callees' effect
-theorems, declared ruleset lemmas — and emits it as the trailing
-`allow [...]` list that switches the proof to `fbm_verify_sealed`
-(candidate restriction, sealed-`Prog` unfolding refused,
-`simp only` over the default ruleset plus allowance lemmas).
-Snapshot segments carry per-segment allowances. Clause theorems
-(`@by-proof`, `@by-induction`, axioms) are not yet
-allowance-restricted. Without the variable, output and verdicts
-are exactly as before; per-file enforcement selection is a later
-stage, so a leaking file run under the variable fails naming the
-sealed definition it would have peeled.
+theorems, declared `@ruleset` lemmas — emitted as the trailing
+`allow [...]` list that switches the proof to
+`fbm_verify_sealed` (candidate restriction, sealed-`Prog`
+unfolding refused naming the definition, `simp only` over the
+default ruleset plus allowance lemmas). Its `@by-proof` bodies,
+snapshot `@by-proof` clauses, and proof macros are also
+statically scanned: a direct unfolding form (`unfold`/`delta`/
+`simp [NAME]`/`show`/`change`) naming a sealed definition is a
+clean problem naming it. Clause theorems carry no allowance:
+`@by-proof` enforcement is that static scan plus the measured
+debt check below, and `@by-induction` skeletons are not yet
+allowance-restricted. An `audit` file proves ambiently and its
+violations are debt; it moves to `enforced` only when its audit
+is empty and its sealed run passes.
+
+Every run measures debt and prints one TAP diagnostic,
+`# sealing-debt: <file> mode=<mode> debt=<n> baseline=<n>
+leaking=<k>/<proven>`, where debt counts sealed `Prog`
+traversals, non-direct callee applications, model references
+beyond the statement, and static unfolding forms in the file's
+own proof bodies/macros. Measured debt above the recorded
+baseline is an extra failing test naming the leaking theorems,
+so a debt increase is never silent; lowering a baseline in
+`sealing.toml` is the reviewed record that debt fell.
+`FBM_SEALING_AUDIT_OUT` names a JSONL file (appended per run)
+with the per-theorem records; `sealing_audit_report.py`
+aggregates a full-gate JSONL into the per-file/per-theorem
+report. `FBM_SEALING_AUDIT=0` skips measurement and the debt
+line says `debt=unmeasured`. Diagnostics: `FBM_SEALING_ENFORCE=1`
+forces enforcement emission for the target file whatever the
+config says (a leaking file then fails naming the sealed
+definition it would have peeled), `=0` forces audit mode (debt
+still measured and checked), and `FBM_SEALING_CONFIG` names an
+alternate config (the pins use it). Sealing is proof policy,
+not a kernel guarantee: the static scan is a lint over the
+enumerated forms, and definitional unfolding that leaves no
+constant in the proof term is invisible to the audit.
 
 `@ruleset NAME` clauses (trailing on `@effect`/`@snapshot`, after
 requires/ensures, before the proof clause, any number) widen a
@@ -858,7 +880,7 @@ its lemmas in the owning file's sidecar or an `@lean` block:
 `fbm_ruleset NAME [lemma, ...]`. A ruleset name resolves in
 exactly one owning file; unknown names, malformed placement, and
 duplicate declarations are clean problems naming the effect and
-line. There is no `@unfolding` clause (design D8).
+line.
 
 ## Contract system: the new checker (emitter.py, 2026-11-30)
 

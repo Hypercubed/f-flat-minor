@@ -29,6 +29,8 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sealing_config
 _LEAN_IMPORT_RE = re.compile(r"^[ \t]*import[ \t]+([^\s]+)", re.M)
 
 # ---------------------------------------------------------------------------
@@ -3128,8 +3130,9 @@ class Effect:
         """Trailing `allow [...]` allowance (probe encoding), or ""
         in ambient mode. Only default-proved theorems carry it: the
         macro rejects `allow` beside a proof clause, because
-        `@by-proof` is audited and `@by-induction` skeletons/axioms
-        are not yet allowance-restricted (stage 3)."""
+        `@by-proof` is statically scanned (task 3.4) and
+        `@by-induction` skeletons/axioms are not
+        allowance-restricted (recorded limit, design D3)."""
         if self.allowance_names is None:
             return ""
         return f" allow [{', '.join(self.allowance_names)}]"
@@ -5616,10 +5619,10 @@ def _segment_decl_lines(ctx, seg, dry_lines):
 # the prover (trailing `allow [...]` on `fbm_effect`, partitioned by
 # environment kind in `fbm_verify_sealed`) and the audit (direct
 # callees below). Emission is gated: `allow [...]` switches a proof
-# to sealed mode, so it is emitted only when enforcement emission
-# is selected for the run (`FBM_SEALING_ENFORCE=1`; per-file
-# selection is stage 3) and only on default-proved theorems.
-# Ambient output is byte-identical to before this stage.
+# to sealed mode, so it is emitted only when the run's target file
+# is selected enforced (sealing.toml, stage 3; FBM_SEALING_ENFORCE
+# overrides for diagnostics) and only on default-proved theorems.
+# An audit-mode file's output carries no allowance.
 # ---------------------------------------------------------------------------
 
 def _ordered_callees(tokens, defs):
@@ -5709,6 +5712,35 @@ def _compute_allowance(gen, defs, def_files, owner, own_word, own_prog,
         if lemma not in names:
             names.append(lemma)
     return names
+
+
+def _allowance_direct_words(gen, defs, def_files, owner, own_word,
+                            tokens):
+    """Direct callees for audit classification, matching the
+    allowance computation: top-level callees plus callees reached
+    inside unfolded same-file private helpers (transitively,
+    recursive-frontier helpers not unfolded). A callee composed
+    through its effect from inside a private helper is direct,
+    not leakage; the audit and the allowance must agree or an
+    enforced proof would measure as debt."""
+    out = []
+    visited = set()
+
+    def visit(toks):
+        for callee in _ordered_callees(toks, defs):
+            if callee == own_word:
+                continue
+            if callee not in out:
+                out.append(callee)
+            if callee.startswith("_") \
+                    and def_files.get(callee) == owner \
+                    and callee not in gen.frontier \
+                    and callee not in visited:
+                visited.add(callee)
+                visit(defs.get(callee, []))
+
+    visit(tokens)
+    return out
 
 
 _RULESET_DECL_RE = re.compile(
@@ -5806,14 +5838,28 @@ def _parse_args(argv):
 
 
 # ---------------------------------------------------------------------------
-# Sealing audit (sealed-definitions task 1.1, audit mode only).
-# With FBM_SEALING_AUDIT=1 the emitter appends one `fbm_audit_thm`
-# command per proven theorem (proof-term classification in
-# Fbm/Prover.lean) plus static-scan findings as comments, and
-# check.py collects both. Default output is byte-identical.
+# Sealing audit + static enforcement (sealed-definitions tasks
+# 1.1/3.4). With FBM_SEALING_AUDIT=1 the emitter appends one
+# `fbm_audit_thm` command per proven theorem (proof-term
+# classification in Fbm/Prover.lean) plus static-scan findings as
+# comments, and check.py collects both and reports the measured
+# contract debt. The same static scan is enforcement for a file
+# selected enforced in sealing.toml (or forced with
+# FBM_SEALING_ENFORCE=1): a direct unfolding form naming a sealed
+# definition in the file's own `@by-proof` bodies, snapshot
+# `@by-proof` clauses, or proof macros is a clean problem naming
+# the definition. Own-body unfolding is exempt (design D1): the
+# defining proof may inspect its own `Prog`, and an inline
+# `@by-proof` body has every `*Prog` token rewritten to the
+# word's own `Prog` at emission, so the scan applies that same
+# rewriting before judging. Model definitions are not exempt in
+# proof bodies: their helper lemmas are the interface (the exp
+# macros unfolding `nexpM`/`nexpK` are the measured case).
 # ---------------------------------------------------------------------------
 
-_AUDIT_UNFOLD_RE = re.compile(r"\b(unfold|delta)\s+([A-Za-z_][\w'.]*)")
+_AUDIT_UNFOLD_RE = re.compile(
+    r"\b(unfold|delta)[ \t]+"
+    r"([A-Za-z_][\w'.]*(?:[ \t]+[A-Za-z_][\w'.]*)*)")
 _AUDIT_SIMP_RE = re.compile(r"\bsimp(?:\s+only)?\s*\[([^\]]*)\]")
 _AUDIT_SHOW_RE = re.compile(
     r"\b(show|change)\b[^\n;]*?\b([A-Za-z_]\w*Prog)\b")
@@ -5832,8 +5878,10 @@ def _audit_static_scan(owner, body, sealed_names):
     masked = _mask_lean_noncode(body)
     out = []
     for m in _AUDIT_UNFOLD_RE.finditer(masked):
-        if m.group(2) in sealed_names:
-            out.append((owner, m.group(1), m.group(2)))
+        # `unfold A B` names several definitions at once.
+        for name in m.group(2).split():
+            if name in sealed_names:
+                out.append((owner, m.group(1), name))
     for m in _AUDIT_SIMP_RE.finditer(masked):
         for name in _AUDIT_IDENT_RE.findall(m.group(1)):
             if name in sealed_names:
@@ -5844,23 +5892,94 @@ def _audit_static_scan(owner, body, sealed_names):
     return out
 
 
-def _audit_lines(ctxs, defs, lean_blocks, sidecar_entries):
-    """Audit commands + static findings for the proven theorems."""
+def _sealed_static_names(defs, lean_blocks, sidecar_entries):
+    """Names the static scan treats as sealed: public words'
+    `Prog` definitions plus model definitions from sidecars /
+    `@lean` blocks."""
     sealed = {lean_name(w) + "Prog" for w in defs
               if not w.startswith("_")}
-    # Model definitions from sidecars / @lean blocks, for the
-    # static scan's simp-list matching.
     for _line, body, _off in lean_blocks:
         if not body.startswith("-- ERROR:"):
             sealed.update(_AUDIT_DEF_RE.findall(body))
     for entry in sidecar_entries:
         if entry["safe"]:
             sealed.update(_AUDIT_DEF_RE.findall(entry["text"]))
+    return sealed
+
+
+def _macro_bodies(lean_blocks, sidecar_entries, segments, prove_path):
+    """Lean texts that may define proof macros, restricted to
+    the target file's own in prove-file mode: a macro is its
+    owning file's debt (and its owning file's enforcement
+    problem), not every importer's."""
+    bodies = []
+    for _line, body, off in lean_blocks:
+        if not body.startswith("-- ERROR:"):
+            bodies.append((_segment_at(segments, off), body))
+    for entry in sidecar_entries:
+        if entry["safe"]:
+            bodies.append((entry["owner"], entry["text"]))
+    if prove_path is not None:
+        bodies = [body for owner, body in bodies
+                  if owner is not None
+                  and Path(owner).resolve() == prove_path]
+    else:
+        bodies = [body for _owner, body in bodies]
+    return bodies
+
+
+def _static_findings(ctxs, snap_by_word, macro_bodies, sealed):
+    """Static unfolding findings as (owner, form, name, where):
+    inline `@by-proof` bodies and snapshot `@by-proof` clauses of
+    the given theorems, plus proof-macro bodies. Own-`Prog`
+    unfolding is exempt; inline bodies are scanned after the
+    emitter's `*Prog` -> own-`Prog` rewriting, exactly as
+    emitted."""
+    findings = []
+
+    def scan_inline(owner_word, own_prog, body, where):
+        rewritten = re.sub(r"[A-Za-z_][A-Za-z0-9_']*Prog",
+                           own_prog, body)
+        for owner, form, name in _audit_static_scan(
+                owner_word, rewritten, sealed):
+            if name != own_prog:
+                findings.append((owner, form, name, where))
+
+    for ctx in ctxs:
+        if ctx.by_proof and not ctx.by_proof_macro \
+                and not ctx.by_proof_generated:
+            scan_inline(ctx.name, f"{ctx.ln}Prog", ctx.by_proof,
+                        "@by-proof body")
+        for snap in (snap_by_word or {}).get(ctx.name, []):
+            if snap.clause_kind == "by-proof" and snap.clause \
+                    and not snap.clause_macro:
+                scan_inline(ctx.name, f"{ctx.ln}Prog", snap.clause,
+                            "snapshot @by-proof clause")
+    for body in macro_bodies:
+        defs_at = list(_proof_macro_defs(body))
+        for i, (macro_name, off) in enumerate(defs_at):
+            end = defs_at[i + 1][1] if i + 1 < len(defs_at) else len(body)
+            for owner, form, name in _audit_static_scan(
+                    macro_name, body[off:end], sealed):
+                # Own-body unfolding is exempt (design D1): a
+                # macro named <word>_proof unfolding <word>Prog.
+                if macro_name.endswith("_proof") and name == \
+                        lean_name(macro_name[:-6]) + "Prog":
+                    continue
+                findings.append((owner, form, name,
+                                 "proof macro body"))
+    return findings
+
+
+def _audit_lines(ctxs, defs, lean_blocks, sidecar_entries,
+                 segments, prove_path, snap_by_word):
+    """Audit commands + static findings for the proven theorems."""
+    sealed = _sealed_static_names(defs, lean_blocks, sidecar_entries)
     lines = []
     for ctx in ctxs:
         # Direct callees from the same allowance computation the
-        # prover consumes (stage 2); the audit classification is
-        # unchanged (top-level direct calls of the whole body).
+        # prover consumes, including callees reached inside
+        # unfolded same-file private helpers.
         direct_words = ctx.allowance_direct_words
         if direct_words is None:
             direct_words = _direct_callees_of_tokens(
@@ -5872,35 +5991,13 @@ def _audit_lines(ctxs, defs, lean_blocks, sidecar_entries):
             f'fbm_audit_thm {ctx.ln}_effect{ctx.suffix} '
             f'"{ctx.name}" "{ctx.ln}Prog"'
             + (f" {args}" if args else ""))
-        if ctx.by_proof and not ctx.by_proof_macro:
-            for owner, form, name in _audit_static_scan(
-                    ctx.name, ctx.by_proof, sealed):
-                lines.append(
-                    f"-- FBM_AUDIT_STATIC\t{owner}\t{form}\t{name}")
-    # Proof-macro bodies: scan each macro definition's text chunk
-    # (definition to next macro definition or end of block).
-    bodies = []
-    for _line, body, _off in lean_blocks:
-        if not body.startswith("-- ERROR:"):
-            bodies.append(body)
-    for entry in sidecar_entries:
-        if entry["safe"]:
-            bodies.append(entry["text"])
-    for body in bodies:
-        defs_at = list(_proof_macro_defs(body))
-        for i, (macro_name, off) in enumerate(defs_at):
-            end = defs_at[i + 1][1] if i + 1 < len(defs_at) else len(body)
-            for owner, form, name in _audit_static_scan(
-                    macro_name, body[off:end], sealed):
-                # Own-body unfolding is exempt (design D1): a
-                # macro named <word>_proof unfolding <word>Prog.
-                if macro_name.endswith("_proof") and name == \
-                        lean_name(macro_name[:-6]) + "Prog":
-                    continue
-                lines.append(
-                    f"-- FBM_AUDIT_STATIC\t{owner}\t{form}\t{name}")
+    for owner, form, name, _where in _static_findings(
+            ctxs, snap_by_word,
+            _macro_bodies(lean_blocks, sidecar_entries, segments,
+                          prove_path),
+            sealed):
+        lines.append(f"-- FBM_AUDIT_STATIC\t{owner}\t{form}\t{name}")
     return lines
-
 
 def generate(text, src_path=Path("<stdin>"), prove_file=None):
     """Generate Lean from flat ff text.
@@ -6522,15 +6619,49 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     # Inferred allowances (stage 2), computed for every theorem in
     # emission order so callee candidates are exactly the effect
     # theorems declared above it. Emission of `allow [...]` is
-    # gated on FBM_SEALING_ENFORCE=1 (per-file enforcement
-    # selection is stage 3; emitting everywhere now would switch
-    # leaking files to sealed mode and break them) and on the
-    # theorem being default-proved: clause theorems (@by-proof
-    # audited, @by-induction skeletons, axioms/@by-shape) and the
-    # composed final theorem of a snapshotted word carry no
-    # allowance yet -- their segments do. Ambient output is
-    # unchanged; the audit consumes the same computation.
-    enforce_emission = os.environ.get("FBM_SEALING_ENFORCE") == "1"
+    # gated on per-file enforcement selection (stage 3,
+    # sealing.toml via sealing_config.py: the target file's mode,
+    # with FBM_SEALING_ENFORCE=1/0 as a diagnostic override) and
+    # on the theorem being default-proved: clause theorems
+    # (@by-proof statically scanned below, @by-induction
+    # skeletons, axioms/@by-shape) and the composed final theorem
+    # of a snapshotted word carry no allowance -- their segments
+    # do. An audit-mode file's output is unchanged; the audit
+    # consumes the same allowance computation either way. A
+    # malformed config is a clean problem, never a silent
+    # fall-back to ambient proving.
+    try:
+        sealing_mode, _sealing_baseline, _sealing_entry = \
+            sealing_config.selection(target_file)
+    except sealing_config.SealingConfigError as ex:
+        problems.append(str(ex))
+        sealing_mode = "audit"
+    enforce_emission = sealing_mode == "enforced"
+    if enforce_emission:
+        # Task 3.4: the `@by-proof` static audit promoted to
+        # enforcement for this file. Clause theorems carry no
+        # allowance, so this scan (plus the measured-debt check
+        # in check.py over the finished proof terms) is their
+        # enforcement; `@by-induction` skeletons have no body
+        # text to scan and remain a recorded limit (design D3).
+        local_ctxs = [
+            ctx for ctx in ctxs
+            if prove_path is None or (
+                ctx.owner is not None
+                and Path(ctx.owner).resolve() == prove_path)]
+        sealed_names = _sealed_static_names(
+            defs, lean_blocks, sidecar_entries)
+        for owner, form, name, where in _static_findings(
+                local_ctxs, snap_by_word,
+                _macro_bodies(lean_blocks, sidecar_entries,
+                              segments, prove_path),
+                sealed_names):
+            problems.append(
+                f"{owner}: sealed definition {name} unfolded by "
+                f"`{form}` in {where} of an enforced file "
+                f"(sealed-definitions task 3.4); compose it "
+                f"through its effect theorem or helper lemmas — "
+                f"there is no @unfolding exception (design D8)")
     effect_thms = {}
     for ctx in ctxs:
         effect_thms.setdefault(ctx.name, []).append(
@@ -6551,8 +6682,9 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             "declared_before": set(declared_before),
             "ruleset_lemmas": ruleset_lemmas,
         }
-        ctx.allowance_direct_words = _direct_callees_of_tokens(
-            defs.get(ctx.name, []), defs)
+        ctx.allowance_direct_words = _allowance_direct_words(
+            gen, defs, def_files, body_owner, ctx.name,
+            defs.get(ctx.name, []))
         if enforce_emission and not ctx.snapshots \
                 and ctx.by_proof is None \
                 and ctx.by_induction is None \
@@ -6612,7 +6744,8 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             proven_ctxs.append(ctx)
     if os.environ.get("FBM_SEALING_AUDIT") == "1":
         out_lines.extend(_audit_lines(
-            proven_ctxs, defs, lean_blocks, sidecar_entries))
+            proven_ctxs, defs, lean_blocks, sidecar_entries,
+            segments, prove_path, snap_by_word))
 
     output = "\n".join(out_lines)
     return output, problems, (proven, assumed)

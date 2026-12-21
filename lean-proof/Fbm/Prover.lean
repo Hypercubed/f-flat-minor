@@ -3519,6 +3519,18 @@ partial def FbmVerify.progHeadComp (own : Option Name)
       if unfoldable n then
         match ← unfoldDefinition? lhs with
         | some body =>
+          -- A private helper (or the own body) aliasing a single
+          -- public callee (`_via := bury` at the head of
+          -- `_via ++ [swap]`): the callee is the head component,
+          -- composed through its effect like a direct call.
+          -- Without this the head check below would refuse a
+          -- composition the allowance already permits, and
+          -- ambient peeling would traverse the callee instead.
+          match body.headBeta.getAppFn with
+          | .const bn _ =>
+            if FbmVerify.isPublicProgName bn && some bn != own then
+              return some (bn, body.headBeta, rhs)
+          | _ => pure ()
           -- Applied `Prog` (`sort2Prog lit0`) delta-unfolds to a
           -- beta redex; reduce it or the chain structure is lost
           -- and `normTac` then flattens the program to cons form.
@@ -3610,10 +3622,46 @@ def FbmVerify.tryMidChainSplit (auto : Array Name)
 
 /-- Sealed-mode permitted-unfolding check (design D3): after
     whole-shape and mid-chain composition have had their chance,
-    a goal whose head is a sealed public callee (whole program
-    or append-chain head component) must not fall through to
-    token peeling. Fail naming the sealed definition instead.
+    a goal whose head is a sealed callee (whole program or
+    append-chain head component) must not fall through to token
+    peeling. Fail naming the sealed definition instead. The walk
+    delta-unfolds only the proof's own `Prog` and
+    allowance-listed definitions: an alias-shaped own body
+    (`useincProg := incwProg`) resolves to the sealed callee it
+    aliases, and a private helper outside the allowance (a
+    cross-file private helper, or a recursive-frontier helper
+    composed through its effect) is sealed here even though
+    ambient decomposition unfolds private helpers by name.
     Only called when an allowance is in force. -/
+partial def FbmVerify.sealedHeadCheckProg (own : Option Name)
+    (allowUnfold : Array Name) (prog : Expr) (midChain : Bool) :
+    TacticM Unit := do
+  let prog ← instantiateMVars prog.consumeMData
+  if prog.hasMVar then return
+  match FbmVerify.appendArgs prog with
+  | some (lhs, rhs) =>
+    if FbmVerify.isNilList rhs then return
+    FbmVerify.sealedHeadCheckProg own allowUnfold lhs true
+  | none =>
+    match prog.getAppFn with
+    | .const n _ =>
+      if some n == own || allowUnfold.contains n then
+        match ← unfoldDefinition? prog with
+        | some body =>
+          FbmVerify.sealedHeadCheckProg own allowUnfold
+            body.headBeta midChain
+        | none => return
+      else if FbmVerify.isProgName n then
+        if midChain then
+          throwError m!"fbm_verify_sealed: sealed definition {n} may \
+            not be unfolded mid-chain; compose it through its effect \
+            theorem (allowance must list it and the effect must close)"
+        else
+          throwError m!"fbm_verify_sealed: sealed definition {n} may \
+            not be unfolded; compose it through its effect theorem \
+            (allowance must list it and the effect must close)"
+    | _ => return
+
 def FbmVerify.sealedHeadCheck (own : Option Name)
     (allowUnfold : Array Name) : TacticM Unit := do
   let mvar ← getMainGoal
@@ -3622,22 +3670,7 @@ def FbmVerify.sealedHeadCheck (own : Option Name)
   if !(fn.isConstOf `Spec || fn.isConstOf `SpecExact) then return
   let args := ty.getAppArgs
   if args.size != 3 then return
-  let prog := args[0]!
-  if prog.hasMVar then return
-  match prog.consumeMData.getAppFn with
-  | .const n _ =>
-    if FbmVerify.isPublicProgName n && some n != own &&
-        !allowUnfold.contains n then
-      throwError m!"fbm_verify_sealed: sealed definition {n} may \
-        not be unfolded; compose it through its effect theorem \
-        (allowance must list it and the effect must close)"
-  | _ => pure ()
-  match ← FbmVerify.progHeadComp own allowUnfold prog with
-  | some (hn, _, _) =>
-    throwError m!"fbm_verify_sealed: sealed definition {hn} may \
-      not be unfolded mid-chain; compose it through its effect \
-      theorem (allowance must list it and the effect must close)"
-  | none => pure ()
+  FbmVerify.sealedHeadCheckProg own allowUnfold args[0]! false
 
 /-- Apply an `ih` dep with backtracking: `apply ih` unifies the
     conclusion, leaving `0 ≤ N'`, `N'.toNat = k` side goals. If those

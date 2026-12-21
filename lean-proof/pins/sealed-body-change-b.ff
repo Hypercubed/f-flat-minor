@@ -1,0 +1,10 @@
+/* Sealed-definitions stage 3 pin (task 4.3), variant B:
+   `bury`'s body is a different implementation (dig twice) with the identical `@effect` as variant A
+   (sealed-body-change-a.ff). The caller `usebury` below is
+   byte-identical to variant A's and must prove sealed
+   untouched: a callee body change preserving its effect does
+   not disturb a sealed caller. */
+
+bury: q< swap q> swap q< swap q> swap ; /* @effect bury: A B C == C A B */
+
+usebury: swap bury swap ; /* @effect usebury: A B C == B C A */
