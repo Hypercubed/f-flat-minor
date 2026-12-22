@@ -1,0 +1,131 @@
+# Per-file sealing selection and contract-debt baselines
+# (sealed-definitions design D6, tasks 4.2/5.2/5.3).
+#
+# One entry per gate file (the `test:lean` set in
+# chompfile.toml). `mode = "enforced"` proves the file's
+# default-proved theorems sealed under their inferred allowances
+# and statically scans its `@by-proof` bodies and proof macros
+# for sealed unfolding as a clean problem. `mode = "audit"`
+# proves ambiently; the measured violations are contract debt.
+# `debt` is the measured audit-violation count for the file's
+# own run (sealed Prog traversals + non-direct callee
+# applications + model references + static unfolding forms in
+# the file's own proof bodies/macros) at the time of recording.
+# check.py prints the measured debt on every run and fails the
+# run when it exceeds the baseline here, so a debt increase is
+# never silent; lowering a baseline is the reviewed record that
+# debt fell. Enforced files record debt = 0. A file moves to
+# enforced only when its audit is empty and its sealed run
+# passes; there is no declared-exception shortcut (design D8).
+#
+# Baselines recorded 2026-12-20 (stage 3): full-gate audit,
+# 153 proven theorems, 48 leaking / 105 clean, 114 sealed Prog
+# traversals, 14 non-direct applications, 4 model references,
+# 6 static forms. seq/atanh/atanh-core record debt 0 in audit
+# mode because they have no proven theorems (every effect is
+# assumed/by-shape) — vacuous, not enforced.
+
+[[file]]
+path = "ff/__tests__/primitives.test.ffp"
+mode = "enforced"
+debt = 0
+
+[[file]]
+path = "ff/lib/core/core.ff"
+mode = "audit"
+debt = 33
+
+[[file]]
+path = "ff/lib/math/num.ffp"
+mode = "audit"
+debt = 5
+
+[[file]]
+path = "ff/lib/math/ack.ffp"
+mode = "audit"
+debt = 1
+
+[[file]]
+path = "ff/lib/math/pred.ffp"
+mode = "enforced"
+debt = 0
+
+[[file]]
+path = "ff/lib/math/arith.ffp"
+mode = "audit"
+debt = 4
+
+[[file]]
+path = "ff/lib/math/precision.ffp"
+mode = "audit"
+debt = 3
+
+[[file]]
+path = "ff/lib/math/atan-shared.ffp"
+mode = "audit"
+debt = 16
+
+[[file]]
+path = "ff/lib/math/atan-core.ffp"
+mode = "audit"
+debt = 3
+
+[[file]]
+path = "ff/lib/math/pi.ffp"
+mode = "enforced"
+debt = 0
+
+[[file]]
+path = "ff/lib/math/atan.ffp"
+mode = "audit"
+debt = 2
+
+[[file]]
+path = "ff/lib/math/atanh-core.ffp"
+mode = "audit"
+debt = 0
+
+[[file]]
+path = "ff/lib/math/atanh.ffp"
+mode = "audit"
+debt = 0
+
+[[file]]
+path = "ff/lib/math/cbrt.ffp"
+mode = "audit"
+debt = 6
+
+[[file]]
+path = "ff/lib/math/gcd.ffp"
+mode = "enforced"
+debt = 0
+
+[[file]]
+path = "ff/lib/math/exp.ffp"
+mode = "audit"
+debt = 45
+
+[[file]]
+path = "ff/lib/math/log.ffp"
+mode = "audit"
+debt = 7
+
+[[file]]
+path = "ff/lib/math/primes.ffp"
+mode = "audit"
+debt = 3
+
+[[file]]
+path = "ff/lib/math/print.ffp"
+mode = "audit"
+debt = 5
+
+[[file]]
+path = "ff/lib/math/sqrt.ffp"
+mode = "audit"
+debt = 5
+
+[[file]]
+path = "ff/lib/seq/seq.ffp"
+mode = "audit"
+debt = 0

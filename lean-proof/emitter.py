@@ -29,6 +29,8 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sealing_config
 _LEAN_IMPORT_RE = re.compile(r"^[ \t]*import[ \t]+([^\s]+)", re.M)
 
 # ---------------------------------------------------------------------------
@@ -849,6 +851,48 @@ def _split_proof_clauses(body):
     return core, by_proof, by_ind, assume, by_shape
 
 
+# `@ruleset NAME` clauses (sealed-definitions design D2/D4, stage
+# 2): trailing clauses of an `@effect`/`@snapshot` core, after the
+# picture/requires/ensures and before the proof clause, any number
+# per annotation. A ruleset name is a Lean identifier (the
+# declaration beside its lemmas is `fbm_ruleset NAME [...]` in a
+# sidecar or `@lean` block); resolution to lemmas happens in
+# `generate`, where the declaration registry is known. There is no
+# `@unfolding` clause (design D8): it is rejected wherever it
+# appears in an annotation, never parsed as an exception.
+_RULESET_NAME = r"[A-Za-z_][A-Za-z0-9_'.]*"
+_UNFOLDING_RE = re.compile(r"(?<![A-Za-z0-9_'])@unfolding\b")
+_RULESET_CLAUSE_RE = re.compile(r"(?<![A-Za-z0-9_'])@ruleset\b")
+
+
+def _parse_ruleset_tail(text, where):
+    """Split trailing `@ruleset NAME ...` clauses off an annotation
+    core. Returns `(core, [names])`; malformed placement (anything
+    but `@ruleset NAME` clauses in the tail, a missing name, a
+    duplicate) is a ValueError naming the annotation."""
+    m = _RULESET_CLAUSE_RE.search(text)
+    if not m:
+        return text, []
+    core = text[:m.start()].strip()
+    tail = text[m.start():].strip()
+    names = []
+    pos = 0
+    while pos < len(tail):
+        mm = re.match(rf"@ruleset\s+({_RULESET_NAME})\s*", tail[pos:])
+        if not mm:
+            raise ValueError(
+                f"{where}: malformed @ruleset placement near "
+                f"{tail[pos:pos + 24]!r}; @ruleset NAME clauses are "
+                f"trailing, after the picture/requires/ensures and "
+                f"before the proof clause")
+        if mm.group(1) in names:
+            raise ValueError(
+                f"{where}: duplicate @ruleset {mm.group(1)} clause")
+        names.append(mm.group(1))
+        pos += mm.end()
+    return core, names
+
+
 # One identifier rule for proof-macro names, shared by definition
 # scanning (in @lean blocks) and @by-proof reference resolution, so
 # every definable name is referenceable and vice versa. Apostrophes
@@ -1022,9 +1066,10 @@ def extract_effects(text):
 #             [decreases expression] [@ruleset NAME ...] [proof-clause]
 # in fixed clause order, with `where` accepted as the `ensures` alias
 # (the emitter's existing normalization, confirmed in task 1.2) and no
-# `@unfolding` clause. `@ruleset` clauses are accepted by the grammar
-# only when the sealed-definitions change has landed; it has not, so
-# they are a clean problem naming the missing feature (design D2).
+# `@unfolding` clause. `@ruleset NAME` clauses (sealed-definitions
+# stage 2) cover the segment ending at the snapshot; unknown names
+# are clean problems in `generate`, where the declaration registry
+# is known.
 # ---------------------------------------------------------------------------
 
 _SNAPSHOT_NAME_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*):(?=\s|$)")
@@ -1052,7 +1097,7 @@ class Snapshot:
         self.queue = None          # queue picture elements, or None
         self.ensures = None        # proposition text, or None
         self.decreases = None      # measure expression text, or None
-        self.ruleset = None        # @ruleset payload text, or None
+        self.rulesets = []         # @ruleset NAME clauses, in order
         self.clause_kind = None    # by-proof/by-induction/assume/by-shape
         self.clause = None         # clause payload text
         self.clause_macro = False  # by-proof payload is a proof macro
@@ -1089,10 +1134,11 @@ def parse_snapshot(body, line, offset):
     text = body.strip()
     if not text:
         raise ValueError("@snapshot has no assertion")
-    if "@unfolding" in text:
+    if _UNFOLDING_RE.search(text):
         raise ValueError(
             "@snapshot has no @unfolding clause (sealed-definitions "
-            "design D8); use @ruleset once that change lands")
+            "design D8); contract debt is measured by the audit, "
+            "and @ruleset NAME widens simplification only")
     # Snapshot names were removed 2026-12-20 (benefit too thin);
     # a `name:` prefix is a clean problem, not silently accepted.
     # A picture element cannot contain a colon, so this is
@@ -1105,20 +1151,20 @@ def parse_snapshot(body, line, offset):
             "attributed by position)")
     # Proof clause last; @ruleset clauses sit before it.
     core, snap.clause_kind, snap.clause = _snapshot_clause_split(text)
+    if snap.clause is not None and _RULESET_CLAUSE_RE.search(snap.clause):
+        raise ValueError(
+            "@snapshot @ruleset clauses sit before the proof clause: "
+            "picture, ensures, decreases, @ruleset, proof clause")
     # @ruleset clauses: grammar position is after decreases, before
-    # the proof clause. Everything from the first @ruleset to the end
-    # of the core is ruleset payload; a clause keyword after it is
-    # out of order.
-    rm = re.search(r"(?<![A-Za-z0-9_'])@ruleset\b", core)
-    if rm:
-        snap.ruleset = core[rm.end():].strip()
-        core = core[:rm.start()].strip()
-        if not snap.ruleset:
-            raise ValueError("@snapshot @ruleset clause has no name")
-        if _SNAPSHOT_CLAUSE_RE.search(snap.ruleset):
-            raise ValueError(
-                "@snapshot clause order: picture, ensures, decreases, "
-                "@ruleset, proof clause")
+    # the proof clause; an ensures/decreases keyword in the tail is
+    # out of order, anything else malformed is named by the shared
+    # tail parser.
+    rm = _RULESET_CLAUSE_RE.search(core)
+    if rm and _SNAPSHOT_CLAUSE_RE.search(core[rm.start():]):
+        raise ValueError(
+            "@snapshot clause order: picture, ensures, decreases, "
+            "@ruleset, proof clause")
+    core, snap.rulesets = _parse_ruleset_tail(core, "@snapshot")
     # ensures / decreases in fixed order. The first ensures/where
     # keyword opens the ensures proposition; a decreases keyword
     # after it opens the measure. A decreases before any ensures is
@@ -1573,11 +1619,6 @@ def _validate_snapshot_bounds(word, snaps, effect_cases, src_path=None):
                         problems.append(
                             f"{where}: unbound name {v!r} in the "
                             f"{clause_name} clause")
-            if snap.ruleset is not None:
-                problems.append(
-                    f"{where}: @ruleset clauses need the "
-                    f"sealed-definitions change, which has not "
-                    f"landed yet")
     # The same problem can fire once per effect case; report each
     # distinct problem once.
     seen = []
@@ -2538,6 +2579,20 @@ class Effect:
         self.snap_outs = []
         self.has_snapshots = False
         self.snapshots = None
+        # Sealed-definitions stage 2: `@ruleset NAME` clauses from
+        # the annotation, the annotation's owning file, and the
+        # inferred allowance. `allowance_names` is the flat list
+        # emitted as trailing `allow [...]` (which switches the
+        # proof to `fbm_verify_sealed`); it stays None unless
+        # enforcement emission is on for this run and this theorem
+        # is default-proved, so ambient output is unchanged.
+        # `allowance_info` carries the shared computation context
+        # (segment allowances, audit direct callees) either way.
+        self.rulesets = []
+        self.owner = None
+        self.allowance_names = None
+        self.allowance_info = None
+        self.allowance_direct_words = None
 
     def problem(self, msg):
         self.problems.append(f"{self.name}: {msg}")
@@ -3071,6 +3126,17 @@ class Effect:
 
     # -- emission ----------------------------------------------------------
 
+    def _allow_suffix(self):
+        """Trailing `allow [...]` allowance (probe encoding), or ""
+        in ambient mode. Only default-proved theorems carry it: the
+        macro rejects `allow` beside a proof clause, because
+        `@by-proof` is statically scanned (task 3.4) and
+        `@by-induction` skeletons/axioms are not
+        allowance-restricted (recorded limit, design D3)."""
+        if self.allowance_names is None:
+            return ""
+        return f" allow [{', '.join(self.allowance_names)}]"
+
     def emit(self):
         """Write the doc comment and the `fbm_effect` declaration.
         Returns True when a declaration was emitted."""
@@ -3219,7 +3285,7 @@ class Effect:
         # file's run), so it emits the same statement as an axiom. The
         # local path still emits a bare theorem (proved below).
         self.out_lines.append(f"/- {self.name}: @effect {self.effect_body} -/")
-        self.out_lines.append(stmt)
+        self.out_lines.append(stmt + self._allow_suffix())
         return True
 
     def _emit_general(self):
@@ -3610,7 +3676,8 @@ class Effect:
             parts.append(f'@by-axiom "{just}"')
         elif self.by_induction is not None:
             parts.append(f"@by-induction {self.by_induction}")
-        elif self._needs_peel_guide(out_vals_btt):
+        elif self.allowance_names is None \
+                and self._needs_peel_guide(out_vals_btt):
             # A where-eq substituted a compound (non-if) term into the
             # output (closer): the macro's bare `fbm_verify` thrashes
             # on the `++` goal, so ride the peel guide the old Spec
@@ -3618,6 +3685,10 @@ class Effect:
             # Last resort only: never overrides a source clause
             # (@by-proof/@by-axiom/@by-induction), and never for a
             # recursive word (unfolding a self Prog loops in whnf).
+            # Under enforcement emission the allowance replaces the
+            # guide: candidate restriction is the thrash bound the
+            # guide was approximating, and the sealed proof either
+            # closes under its allowance or fails naming why.
             parts.append(f"@by-proof (fbm_verify [{self.ln}Prog])")
         if self.by_assume is not None:
             self.out_lines.append(f"-- ASSUMED: {self.by_assume}")
@@ -3631,11 +3702,12 @@ class Effect:
         if "\n" in joined:
             self.out_lines.append(
                 joined + "\n  : " + " ".join(ins)
-                + " == " + " ".join(outs))
+                + " == " + " ".join(outs) + self._allow_suffix())
         else:
             self.out_lines.append(joined
                                    + " : " + " ".join(ins)
-                                   + " == " + " ".join(outs))
+                                   + " == " + " ".join(outs)
+                                   + self._allow_suffix())
         return True
 
 
@@ -3705,6 +3777,7 @@ class _Seg:
         self.clause_kind = None
         self.clause = None
         self.clause_macro = False
+        self.rulesets = []         # @ruleset names covering this segment
         self.facts_before = []     # [(fact_name, lean_term)]
         self.ensures_entries = []  # post ensures [(fact_name, lean)]
         self.where_text = None
@@ -3952,12 +4025,16 @@ def _snapshot_plan(ctx, snaps, text):
             out_elems, out_queue = list(ctx.out_elems), None
             clause_kind, clause, clause_macro = (
                 _clause_of_effect(ctx))
+            # Final-segment rule, rulesets included: the @effect
+            # @ruleset clauses cover the final segment.
+            seg_rulesets = list(ctx.rulesets)
             ensures_entries = []
             where_text = ctx.where_text
         else:
             out_elems, out_queue = list(ending.picture), ending.queue
             clause_kind, clause, clause_macro = (
                 ending.clause_kind, ending.clause, ending.clause_macro)
+            seg_rulesets = list(ending.rulesets)
             ensures_entries = facts + _ensures_entries(ending)
             where_text = None
         seg = _Seg(
@@ -3966,7 +4043,8 @@ def _snapshot_plan(ctx, snaps, text):
             in_elems=in_elems, in_queue=in_queue,
             out_elems=out_elems, out_queue=out_queue,
             ending=ending, clause_kind=clause_kind, clause=clause,
-            clause_macro=clause_macro, facts_before=list(facts),
+            clause_macro=clause_macro, rulesets=seg_rulesets,
+            facts_before=list(facts),
             ensures_entries=ensures_entries, where_text=where_text,
             is_final=is_final, seg_index=seg_i,
             token_start=start, token_end=end)
@@ -4038,6 +4116,7 @@ def _snapshot_plan(ctx, snaps, text):
                 out_elems, out_queue = list(host.out_elems), host.out_queue
                 clause_kind, clause, clause_macro = (
                     host.clause_kind, host.clause, host.clause_macro)
+                seg_rulesets = list(host.rulesets)
                 # Final arm post is the host segment post: merge
                 # ensures entries, or the effect ensures when the
                 # host is the final segment. Arm facts are carried
@@ -4060,6 +4139,7 @@ def _snapshot_plan(ctx, snaps, text):
                 clause_kind, clause, clause_macro = (
                     ending.clause_kind, ending.clause,
                     ending.clause_macro)
+                seg_rulesets = list(ending.rulesets)
                 ensures_entries = arm_facts + _ensures_entries(ending)
                 where_text = None
             seg = _Seg(
@@ -4068,7 +4148,7 @@ def _snapshot_plan(ctx, snaps, text):
                 in_elems=in_elems, in_queue=in_queue,
                 out_elems=out_elems, out_queue=out_queue,
                 ending=ending, clause_kind=clause_kind, clause=clause,
-                clause_macro=clause_macro,
+                clause_macro=clause_macro, rulesets=seg_rulesets,
                 facts_before=list(arm_facts),
                 ensures_entries=ensures_entries,
                 where_text=where_text, is_final=is_arm_final,
@@ -4086,6 +4166,7 @@ def _snapshot_plan(ctx, snaps, text):
         host.clause_kind = None
         host.clause = None
         host.clause_macro = False
+        host.rulesets = []
     plan = {"top_segs": top_segs, "snaps": snaps}
     _snapshot_induction_info(ctx, plan)
     return plan
@@ -4347,6 +4428,26 @@ def _make_segment_synth(ctx, seg, plan):
     synth.force_general = True
     synth.force_flag = _seg_flag(ctx, seg)
     synth.by_proof_generated = seg.generated_proof is not None
+    synth.rulesets = list(seg.rulesets)
+    synth.owner = ctx.owner
+    # Per-segment allowance (design D7): inferred from this
+    # segment's tokens alone, so the suffix may not unfold the
+    # prefix segment or definitions only the prefix used. Emitted
+    # only under enforcement emission and only for a default-proved
+    # segment (a clause segment is audited/admitted as today; the
+    # generated cond-host composition and inline-induction segments
+    # have no standalone default proof to restrict).
+    if ctx.allowance_info is not None \
+            and ctx.allowance_info["enforce"] \
+            and seg.clause_kind is None \
+            and seg.generated_proof is None \
+            and not seg.inline_induction:
+        info = ctx.allowance_info
+        synth.allowance_names = _compute_allowance(
+            gen, gen.defs, info["def_files"], info["owner"],
+            word, seg.prog_name, seg.tokens, info["effect_thms"],
+            info["declared_before"],
+            info["ruleset_lemmas"](seg.rulesets))
     # Full prepare even for @by-shape segments: statement parts
     # (slots, cond, ensures) are needed for composition.
     synth.has_snapshots = True
@@ -4673,6 +4774,11 @@ def _raw_segment_lines(ctx, seg):
         if not seg.clause_macro:
             proof = re.sub(r"[A-Za-z_][A-Za-z0-9_']*Prog",
                            f"{ctx.ln}Prog", proof)
+    elif synth.allowance_names is not None:
+        # Raw segment under enforcement emission: same allowance,
+        # carried by the tactic instead of `fbm_effect ... allow`.
+        proof = (f"fbm_verify_sealed "
+                 f"[{', '.join(synth.allowance_names)}]")
     else:
         proof = "fbm_verify"
     lines.append(_seg_doc(ctx, seg))
@@ -5507,6 +5613,181 @@ def _segment_decl_lines(ctx, seg, dry_lines):
 
 
 # ---------------------------------------------------------------------------
+# Sealed-definitions stage 2: inferred allowances + named rulesets
+# (design D2/D4, tasks 2.1-2.4). The allowance for one theorem (or
+# one snapshot segment) is computed here, once, and consumed by both
+# the prover (trailing `allow [...]` on `fbm_effect`, partitioned by
+# environment kind in `fbm_verify_sealed`) and the audit (direct
+# callees below). Emission is gated: `allow [...]` switches a proof
+# to sealed mode, so it is emitted only when the run's target file
+# is selected enforced (sealing.toml, stage 3; FBM_SEALING_ENFORCE
+# overrides for diagnostics) and only on default-proved theorems.
+# An audit-mode file's output carries no allowance.
+# ---------------------------------------------------------------------------
+
+def _ordered_callees(tokens, defs):
+    """Direct callees of a token list in first-appearance order:
+    defined words and primitives, including words inside quotation
+    literals (their `Prog` rides a lookup hypothesis and their
+    effect is the composition interface at eval)."""
+    out = []
+    seen = set()
+
+    def visit(toks):
+        for tok in toks:
+            if isinstance(tok, str) and tok.startswith("["):
+                try:
+                    visit(_literal_inner_tokens(tok))
+                except ValueError:
+                    continue
+            elif isinstance(tok, str) and (tok in defs or tok in PRIMS):
+                if tok not in seen:
+                    seen.add(tok)
+                    out.append(tok)
+
+    visit(tokens)
+    return out
+
+
+def _compute_allowance(gen, defs, def_files, owner, own_word, own_prog,
+                       tokens, effect_thms, declared_before,
+                       ruleset_lemmas):
+    """The inferred allowance (design D2) as the flat name list the
+    probe encoding carries: own `Prog` (or segment `Prog`),
+    reachable same-file private helpers' `Prog` definitions
+    (transitively; a helper on the recursion frontier is composed
+    through its effect instead of unfolded, the D1 recursive-call
+    exception), direct callees' effect theorems (including callees
+    reached inside unfolded private helpers and quotation
+    literals, and imported axioms in per-file mode), then the
+    declared rulesets' lemmas. The default ruleset is not listed:
+    `fbm_verify_sealed` always adds `FbmVerify.defaultRuleset`.
+
+    `owner` is the file defining the word/segment body (boundary
+    marks; None for markerless input, which acts as one pseudo-file
+    so private helpers are same-file there). Public/private is the
+    `_` prefix rule. A callee effect theorem declared after this
+    theorem in the generated file is omitted: the prover cannot
+    apply a constant that does not exist yet, and naming it would
+    be an unknown-name error, so that shape stays audit debt until
+    the annotation order or the contract changes. The word's own
+    effect is never a candidate (recursive calls compose through
+    `ih`)."""
+    unfold = [own_prog]
+    callees = []
+    visited_helpers = set()
+
+    def add_callee_effects(word):
+        for thm in effect_thms.get(word, []):
+            if thm in declared_before and thm not in callees:
+                callees.append(thm)
+
+    def visit(toks):
+        for callee in _ordered_callees(toks, defs):
+            if callee == own_word:
+                continue
+            if callee in PRIMS and callee not in defs:
+                add_callee_effects(callee)
+                continue
+            private_same_file = (
+                callee.startswith("_")
+                and def_files.get(callee) == owner)
+            if private_same_file and callee not in gen.frontier:
+                prog = lean_name(callee) + "Prog"
+                if prog not in unfold:
+                    unfold.append(prog)
+                add_callee_effects(callee)
+                if callee not in visited_helpers:
+                    visited_helpers.add(callee)
+                    visit(defs.get(callee, []))
+            else:
+                # Public callee, cross-file private helper, or
+                # recursive-frontier helper: sealed, composed
+                # through its effect theorem if it has one.
+                add_callee_effects(callee)
+
+    visit(tokens)
+    names = unfold + callees
+    for lemma in ruleset_lemmas:
+        if lemma not in names:
+            names.append(lemma)
+    return names
+
+
+def _allowance_direct_words(gen, defs, def_files, owner, own_word,
+                            tokens):
+    """Direct callees for audit classification, matching the
+    allowance computation: top-level callees plus callees reached
+    inside unfolded same-file private helpers (transitively,
+    recursive-frontier helpers not unfolded). A callee composed
+    through its effect from inside a private helper is direct,
+    not leakage; the audit and the allowance must agree or an
+    enforced proof would measure as debt."""
+    out = []
+    visited = set()
+
+    def visit(toks):
+        for callee in _ordered_callees(toks, defs):
+            if callee == own_word:
+                continue
+            if callee not in out:
+                out.append(callee)
+            if callee.startswith("_") \
+                    and def_files.get(callee) == owner \
+                    and callee not in gen.frontier \
+                    and callee not in visited:
+                visited.add(callee)
+                visit(defs.get(callee, []))
+
+    visit(tokens)
+    return out
+
+
+_RULESET_DECL_RE = re.compile(
+    rf"^[ \t]*fbm_ruleset[ \t]+({_RULESET_NAME})[ \t]*\[([^\]]*)\]",
+    re.M)
+_RULESET_DECL_START_RE = re.compile(r"^[ \t]*fbm_ruleset\b", re.M)
+
+
+def _ruleset_decls(body, where, line_base=0):
+    """`fbm_ruleset NAME [lemma, ...]` declarations in one Lean text
+    (sidecar or `@lean` block), comments/strings masked so examples
+    do not register. Returns `(decls, problems)` with decls as
+    `(name, [lemmas], line)`; a malformed declaration is a clean
+    problem naming the file and line (the Lean command rejects it
+    too, but the emitter must not silently drop a ruleset an
+    annotation may reference)."""
+    masked = _mask_lean_noncode(body)
+    decls = []
+    problems = []
+    for m in _RULESET_DECL_START_RE.finditer(masked):
+        line = body.count("\n", 0, m.start()) + 1 + line_base
+        dm = _RULESET_DECL_RE.match(masked, m.start())
+        if dm is None:
+            problems.append(
+                f"{where}:{line}: malformed fbm_ruleset declaration "
+                f"(expected `fbm_ruleset NAME [lemma, ...]`)")
+            continue
+        lemmas = [t for t in re.split(r"[\s,]+", dm.group(2).strip())
+                  if t]
+        bad = [t for t in lemmas
+               if not re.fullmatch(_RULESET_NAME, t)]
+        if bad:
+            problems.append(
+                f"{where}:{line}: fbm_ruleset {dm.group(1)}: "
+                f"malformed lemma name {bad[0]!r}")
+            continue
+        if not lemmas:
+            problems.append(
+                f"{where}:{line}: fbm_ruleset {dm.group(1)} has no "
+                f"lemmas")
+            continue
+        decls.append((dm.group(1), lemmas, line - line_base))
+    return decls, problems
+
+
+
+# ---------------------------------------------------------------------------
 # Driver: same CLI and output contract as the old generator. `else ERROR`
 # expands into two entries (success + error with the negated condition);
 # @lean blocks paste verbatim after the header; Prog defs emit up front
@@ -5557,14 +5838,28 @@ def _parse_args(argv):
 
 
 # ---------------------------------------------------------------------------
-# Sealing audit (sealed-definitions task 1.1, audit mode only).
-# With FBM_SEALING_AUDIT=1 the emitter appends one `fbm_audit_thm`
-# command per proven theorem (proof-term classification in
-# Fbm/Prover.lean) plus static-scan findings as comments, and
-# check.py collects both. Default output is byte-identical.
+# Sealing audit + static enforcement (sealed-definitions tasks
+# 1.1/3.4). With FBM_SEALING_AUDIT=1 the emitter appends one
+# `fbm_audit_thm` command per proven theorem (proof-term
+# classification in Fbm/Prover.lean) plus static-scan findings as
+# comments, and check.py collects both and reports the measured
+# contract debt. The same static scan is enforcement for a file
+# selected enforced in sealing.toml (or forced with
+# FBM_SEALING_ENFORCE=1): a direct unfolding form naming a sealed
+# definition in the file's own `@by-proof` bodies, snapshot
+# `@by-proof` clauses, or proof macros is a clean problem naming
+# the definition. Own-body unfolding is exempt (design D1): the
+# defining proof may inspect its own `Prog`, and an inline
+# `@by-proof` body has every `*Prog` token rewritten to the
+# word's own `Prog` at emission, so the scan applies that same
+# rewriting before judging. Model definitions are not exempt in
+# proof bodies: their helper lemmas are the interface (the exp
+# macros unfolding `nexpM`/`nexpK` are the measured case).
 # ---------------------------------------------------------------------------
 
-_AUDIT_UNFOLD_RE = re.compile(r"\b(unfold|delta)\s+([A-Za-z_][\w'.]*)")
+_AUDIT_UNFOLD_RE = re.compile(
+    r"\b(unfold|delta)[ \t]+"
+    r"([A-Za-z_][\w'.]*(?:[ \t]+[A-Za-z_][\w'.]*)*)")
 _AUDIT_SIMP_RE = re.compile(r"\bsimp(?:\s+only)?\s*\[([^\]]*)\]")
 _AUDIT_SHOW_RE = re.compile(
     r"\b(show|change)\b[^\n;]*?\b([A-Za-z_]\w*Prog)\b")
@@ -5583,8 +5878,10 @@ def _audit_static_scan(owner, body, sealed_names):
     masked = _mask_lean_noncode(body)
     out = []
     for m in _AUDIT_UNFOLD_RE.finditer(masked):
-        if m.group(2) in sealed_names:
-            out.append((owner, m.group(1), m.group(2)))
+        # `unfold A B` names several definitions at once.
+        for name in m.group(2).split():
+            if name in sealed_names:
+                out.append((owner, m.group(1), name))
     for m in _AUDIT_SIMP_RE.finditer(masked):
         for name in _AUDIT_IDENT_RE.findall(m.group(1)):
             if name in sealed_names:
@@ -5595,46 +5892,138 @@ def _audit_static_scan(owner, body, sealed_names):
     return out
 
 
-def _audit_lines(ctxs, defs, lean_blocks, sidecar_entries):
-    """Audit commands + static findings for the proven theorems."""
+def _sealed_static_names(defs, lean_blocks, sidecar_entries):
+    """Names the static scan treats as sealed: public words'
+    `Prog` definitions plus model definitions from sidecars /
+    `@lean` blocks."""
     sealed = {lean_name(w) + "Prog" for w in defs
               if not w.startswith("_")}
-    # Model definitions from sidecars / @lean blocks, for the
-    # static scan's simp-list matching.
     for _line, body, _off in lean_blocks:
         if not body.startswith("-- ERROR:"):
             sealed.update(_AUDIT_DEF_RE.findall(body))
     for entry in sidecar_entries:
         if entry["safe"]:
             sealed.update(_AUDIT_DEF_RE.findall(entry["text"]))
-    lines = []
-    for ctx in ctxs:
-        direct = sorted(
-            lean_name(c) + "_effect"
-            for c in _direct_callees_of_tokens(defs.get(ctx.name, []), defs))
-        args = " ".join(f'"{d}"' for d in direct)
-        lines.append(
-            f'fbm_audit_thm {ctx.ln}_effect{ctx.suffix} '
-            f'"{ctx.name}" "{ctx.ln}Prog"'
-            + (f" {args}" if args else ""))
-        if ctx.by_proof and not ctx.by_proof_macro:
-            for owner, form, name in _audit_static_scan(
-                    ctx.name, ctx.by_proof, sealed):
-                lines.append(
-                    f"-- FBM_AUDIT_STATIC\t{owner}\t{form}\t{name}")
-    # Proof-macro bodies: scan each macro definition's text chunk
-    # (definition to next macro definition or end of block).
+    return sealed
+
+
+def _macro_bodies(lean_blocks, sidecar_entries, segments, prove_path):
+    """Lean texts that may define proof macros, restricted to
+    the target file's own in prove-file mode: a macro is its
+    owning file's debt (and its owning file's enforcement
+    problem), not every importer's."""
     bodies = []
-    for _line, body, _off in lean_blocks:
+    for _line, body, off in lean_blocks:
         if not body.startswith("-- ERROR:"):
-            bodies.append(body)
+            bodies.append((_segment_at(segments, off), body))
     for entry in sidecar_entries:
         if entry["safe"]:
-            bodies.append(entry["text"])
-    for body in bodies:
-        defs_at = list(_proof_macro_defs(body))
-        for i, (macro_name, off) in enumerate(defs_at):
-            end = defs_at[i + 1][1] if i + 1 < len(defs_at) else len(body)
+            bodies.append((entry["owner"], entry["text"]))
+    if prove_path is not None:
+        bodies = [body for owner, body in bodies
+                  if owner is not None
+                  and Path(owner).resolve() == prove_path]
+    else:
+        bodies = [body for _owner, body in bodies]
+    return bodies
+
+
+_TOP_LEVEL_DECL_RE = re.compile(
+    r"^[ \t]*(?:@\[[^\]]*\][ \t]*\n[ \t]*)?"
+    r"(?:private[ \t]+|protected[ \t]+|noncomputable[ \t]+|"
+    r"partial[ \t]+|unsafe[ \t]+)*"
+    r"(?:theorem|lemma|def|instance|structure|inductive|class|"
+    r"abbrev|opaque|axiom|example|macro|fbm_ruleset|namespace|"
+    r"section|end|open|variable|attribute|syntax|elab|"
+    r"declare_syntax_cat|infixl?|infixr?|prefix|postfix|"
+    r"notation)\b",
+    re.M)
+
+
+def _proof_macro_body_end(body, off):
+    """End offset (exclusive) of the proof-macro definition at
+    `off`: the close paren matching its `fbm_unscoped (`, so a
+    standalone declaration after the macro is not scanned as part
+    of the macro body. Comments/raw strings are masked first and
+    ordinary string/char literals are skipped, so parens inside
+    them do not unbalance the scan. Falls back to the next
+    top-level declaration (or end of block) when no matching
+    paren is found."""
+    masked = _mask_lean_noncode(body)
+    m = re.search(r"\bfbm_unscoped\s*\(", masked[off:])
+    if m is not None:
+        i = off + m.end() - 1
+        depth = 0
+        while i < len(masked):
+            ch = masked[i]
+            if ch == '"':
+                i += 1
+                while i < len(masked):
+                    if masked[i] == "\\":
+                        i += 2
+                    elif masked[i] == '"':
+                        i += 1
+                        break
+                    else:
+                        i += 1
+                continue
+            if ch == "'" and (i == 0 or not (
+                    masked[i - 1].isalnum()
+                    or masked[i - 1] in "_'")):
+                cm = _CHAR_LITERAL_RE.match(masked, i)
+                if cm is not None:
+                    i = cm.end()
+                    continue
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+            i += 1
+    decl = _TOP_LEVEL_DECL_RE.search(masked, off + 1)
+    return decl.start() if decl is not None else len(body)
+
+
+def _static_findings(ctxs, snap_by_word, macro_bodies, sealed):
+    """Static unfolding findings as (owner, form, name, where):
+    inline `@by-proof` bodies and snapshot `@by-proof` clauses of
+    the given theorems, plus proof-macro bodies. Own-`Prog`
+    unfolding is exempt; inline bodies are scanned after the
+    emitter's `*Prog` -> own-`Prog` rewriting, exactly as
+    emitted."""
+    findings = []
+
+    def scan_inline(owner_word, own_prog, body, where):
+        rewritten = re.sub(r"[A-Za-z_][A-Za-z0-9_']*Prog",
+                           own_prog, body)
+        for owner, form, name in _audit_static_scan(
+                owner_word, rewritten, sealed):
+            if name != own_prog:
+                findings.append((owner, form, name, where))
+
+    scanned_snapshots = set()
+    for ctx in ctxs:
+        if ctx.by_proof and not ctx.by_proof_macro \
+                and not ctx.by_proof_generated:
+            scan_inline(ctx.name, f"{ctx.ln}Prog", ctx.by_proof,
+                        "@by-proof body")
+        for snap in (snap_by_word or {}).get(ctx.name, []):
+            # One snapshot annotation is shared by every effect
+            # case of its word: scan it once, or a word with two
+            # cases is charged the same static finding twice.
+            # Identity, not text: distinct annotations with the
+            # same clause are distinct findings.
+            if id(snap) in scanned_snapshots:
+                continue
+            scanned_snapshots.add(id(snap))
+            if snap.clause_kind == "by-proof" and snap.clause \
+                    and not snap.clause_macro:
+                scan_inline(ctx.name, f"{ctx.ln}Prog", snap.clause,
+                            "snapshot @by-proof clause")
+    for body in macro_bodies:
+        for macro_name, off in _proof_macro_defs(body):
+            end = _proof_macro_body_end(body, off)
             for owner, form, name in _audit_static_scan(
                     macro_name, body[off:end], sealed):
                 # Own-body unfolding is exempt (design D1): a
@@ -5642,10 +6031,38 @@ def _audit_lines(ctxs, defs, lean_blocks, sidecar_entries):
                 if macro_name.endswith("_proof") and name == \
                         lean_name(macro_name[:-6]) + "Prog":
                     continue
-                lines.append(
-                    f"-- FBM_AUDIT_STATIC\t{owner}\t{form}\t{name}")
-    return lines
+                findings.append((owner, form, name,
+                                 "proof macro body"))
+    return findings
 
+
+def _audit_lines(ctxs, defs, lean_blocks, sidecar_entries,
+                 segments, prove_path, snap_by_word):
+    """Audit commands + static findings for the proven theorems."""
+    sealed = _sealed_static_names(defs, lean_blocks, sidecar_entries)
+    lines = []
+    for ctx in ctxs:
+        # Direct callees from the same allowance computation the
+        # prover consumes, including callees reached inside
+        # unfolded same-file private helpers.
+        direct_words = ctx.allowance_direct_words
+        if direct_words is None:
+            direct_words = _direct_callees_of_tokens(
+                defs.get(ctx.name, []), defs)
+        direct = sorted(
+            lean_name(c) + "_effect" for c in direct_words)
+        args = " ".join(f'"{d}"' for d in direct)
+        lines.append(
+            f'fbm_audit_thm {ctx.ln}_effect{ctx.suffix} '
+            f'"{ctx.name}" "{ctx.ln}Prog"'
+            + (f" {args}" if args else ""))
+    for owner, form, name, _where in _static_findings(
+            ctxs, snap_by_word,
+            _macro_bodies(lean_blocks, sidecar_entries, segments,
+                          prove_path),
+            sealed):
+        lines.append(f"-- FBM_AUDIT_STATIC\t{owner}\t{form}\t{name}")
+    return lines
 
 def generate(text, src_path=Path("<stdin>"), prove_file=None):
     """Generate Lean from flat ff text.
@@ -5755,6 +6172,84 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     for _blk_line, blk_name, blk_off in rejected_lean_macros:
         proof_macro_poisoned.add((_segment_at(segments, blk_off),
                                   blk_name))
+    # Named rulesets (design D4): declarations beside their lemmas
+    # in sidecars (including sidecars imported transitively by a
+    # sidecar) and `@lean` blocks. A name resolves in exactly one
+    # owning file: a second declaration is a clean problem naming
+    # both, and the first wins so references stay deterministic.
+    # The Lean `fbm_ruleset` command validates the lemma names
+    # themselves; this registry is what `@ruleset NAME` clauses
+    # resolve against, in ambient mode too.
+    ruleset_registry = {}
+
+    def register_rulesets(body, owner, where, line_base=0):
+        decls, decl_problems = _ruleset_decls(body, where, line_base)
+        problems.extend(decl_problems)
+        for rs_name, lemmas, decl_line in decls:
+            line = decl_line + line_base
+            if rs_name in ruleset_registry:
+                first = ruleset_registry[rs_name]
+                problems.append(
+                    f"fbm_ruleset {rs_name} declared twice "
+                    f"({first['where']}:{first['line']} and "
+                    f"{where}:{line}); a ruleset name resolves in "
+                    f"exactly one owning file")
+                continue
+            ruleset_registry[rs_name] = {
+                "lemmas": lemmas, "owner": owner,
+                "where": where, "line": line}
+
+    sidecar_seen_paths = set()
+    sidecar_queue = []
+    for entry in sidecar_entries:
+        if entry["safe"]:
+            sidecar_seen_paths.add(entry["path"].resolve())
+            sidecar_queue.append(
+                (entry["text"], entry["owner"], entry["display"]))
+    # Transitive ff.lib sidecar imports: screened with the entry
+    # that imports them, and their rulesets are in scope in the
+    # generated file, so they register too.
+    queue_idx = 0
+    while queue_idx < len(sidecar_queue):
+        body, _owner, _where = sidecar_queue[queue_idx]
+        queue_idx += 1
+        for module in _lean_import_modules(body):
+            dep = _module_to_sidecar_path(module)
+            if dep is None or dep.resolve() in sidecar_seen_paths:
+                continue
+            sidecar_seen_paths.add(dep.resolve())
+            try:
+                dep_text = dep.read_text()
+            except OSError:
+                continue
+            dep_owner = None
+            for suffix in (".ffp", ".ff"):
+                cand = dep.with_suffix(suffix)
+                if cand.is_file():
+                    dep_owner = str(cand.resolve())
+                    break
+            sidecar_queue.append(
+                (dep_text, dep_owner, _short_path(dep, REPO_ROOT)))
+    for body, owner, where in sidecar_queue:
+        register_rulesets(body, owner, where)
+    for lean_line, lean_body, lean_off in lean_blocks:
+        if lean_body.startswith("-- ERROR:"):
+            continue
+        register_rulesets(
+            lean_body, _segment_at(segments, lean_off),
+            str(src_path), line_base=lean_line)
+
+    def ruleset_lemmas(names):
+        """Lemma names for declared rulesets, in clause order.
+        Unknown names were already reported where the clause was
+        parsed; they contribute nothing here."""
+        out = []
+        for rs_name in names:
+            entry = ruleset_registry.get(rs_name)
+            if entry is not None:
+                out.extend(entry["lemmas"])
+        return out
+
     proof_macro_used = set()
     marked_files = {Path(p).resolve() for p, _s, _e in segments}
     if prove_path is not None:
@@ -5791,6 +6286,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     effect_text = {}
     effect_line = {}
     effect_full = {}
+    effect_rulesets = {}
     for src_line, e, eff_off in effects_list:
         m = re.match(r"^([^\s:]+):\s+(.*)$", e, re.DOTALL)
         if m:
@@ -5802,7 +6298,33 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                 raise ValueError(f"@effect has no inputs and no word: {e!r}")
             word = left[-1]
         try:
+            if _UNFOLDING_RE.search(body):
+                raise ValueError(
+                    "@effect has no @unfolding clause "
+                    "(sealed-definitions design D8); contract debt "
+                    "is measured by the audit, and @ruleset NAME "
+                    "widens simplification only")
             core_body, by_proof, by_ind, by_assume, by_shape = _split_proof_clauses(body)
+            for payload in (by_proof, by_ind, by_assume, by_shape):
+                if payload is not None \
+                        and _RULESET_CLAUSE_RE.search(payload):
+                    raise ValueError(
+                        "@ruleset clauses sit before the proof "
+                        "clause: picture, requires/ensures, "
+                        "@ruleset, proof clause")
+            # Provenance text keeps the @ruleset clauses; the
+            # parsed core drops them.
+            core_with_rulesets = core_body
+            core_body, effect_ruleset_names = _parse_ruleset_tail(
+                core_body, f"@effect {word}")
+            for rs_name in effect_ruleset_names:
+                if rs_name not in ruleset_registry:
+                    raise ValueError(
+                        f"@ruleset {rs_name}: unknown ruleset "
+                        f"(declare it beside its lemmas with "
+                        f"`fbm_ruleset {rs_name} [lemma, ...]` in "
+                        f"the owning file's sidecar or an @lean "
+                        f"block)")
         except ValueError as ex:
             problems.append(f"{word} (line {src_line}): {ex}")
             out_lines.append(
@@ -5858,9 +6380,11 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
              by_proof, by_ind, by_assume, by_shape))
         effect_owner.setdefault(word, []).append(
             _segment_at(segments, eff_off))
-        effect_text.setdefault(word, []).append(core_body)
+        effect_text.setdefault(word, []).append(core_with_rulesets)
         effect_line.setdefault(word, []).append(src_line)
         effect_full.setdefault(word, []).append(re.sub(r"\s*\n\s*", " ", e))
+        effect_rulesets.setdefault(word, []).append(
+            effect_ruleset_names)
 
     snap_parse_bad_words = set()
     # Snapshots: attribute to definition bodies, validate bound
@@ -5922,6 +6446,16 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                  for entry in effects[snap_word]]
         bound_problems = _validate_snapshot_bounds(
             snap_word, snaps, cases, src_path)
+        for snap in snaps:
+            for rs_name in snap.rulesets:
+                if rs_name not in ruleset_registry:
+                    bound_problems.append(
+                        f"{snap_word}: {snap.describe()} "
+                        f"({_snap_loc(snap, src_path)}): @ruleset "
+                        f"{rs_name}: unknown ruleset (declare it "
+                        f"beside its lemmas with `fbm_ruleset "
+                        f"{rs_name} [lemma, ...]` in the owning "
+                        f"file's sidecar or an @lean block)")
         problems.extend(bound_problems)
         if bound_problems or snap_word in snap_bad_words \
                 or snap_word in snap_parse_bad_words:
@@ -5989,29 +6523,35 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             src_line = effect_line[name][idx]
             full = effect_full[name][idx]
             owner = effect_owner[name][idx]
+            rs_names = effect_rulesets[name][idx]
             if else_error:
                 expanded.append((owner, in_elems, out_elems, cond, where_text,
-                                 body, src_line, full, by_proof, by_ind, by_assume, by_shape))
+                                 body, src_line, full, by_proof, by_ind, by_assume, by_shape,
+                                 rs_names))
                 try:
                     neg = negate_cond(cond)
                 except ExprError:
                     neg = f"¬ ({cond})"
                 expanded.append((owner, in_elems, ["ERROR"], neg, None,
                                  body + " [else ERROR]", src_line,
-                                 full + " [else ERROR]", None, None, None, None))
+                                 full + " [else ERROR]", None, None, None, None,
+                                 rs_names))
             else:
                 expanded.append((owner, in_elems, out_elems, cond, where_text,
-                                 body, src_line, full, by_proof, by_ind, by_assume, by_shape))
+                                 body, src_line, full, by_proof, by_ind, by_assume, by_shape,
+                                 rs_names))
         for idx, (owner, in_elems, out_elems, cond, where_text, body, src_line,
-                  full, by_proof, by_ind, by_assume, by_shape) in enumerate(expanded):
+                  full, by_proof, by_ind, by_assume, by_shape,
+                  rs_names) in enumerate(expanded):
             entries.append((name, idx, len(expanded), owner, in_elems, out_elems,
                             cond, where_text, body, src_line, full,
-                            by_proof, by_ind, by_assume, by_shape))
+                            by_proof, by_ind, by_assume, by_shape, rs_names))
 
     prog_emitted = set()
     ctxs = []
     for (name, idx, n_effects, owner, in_elems, out_elems, cond, where_text,
-         effect_body, src_line, _full, by_proof, by_ind, by_assume, by_shape) in entries:
+         effect_body, src_line, _full, by_proof, by_ind, by_assume, by_shape,
+         rs_names) in entries:
         if prove_path is not None and owner is None:
             # Not local, and not importable either: the annotation sits
             # outside every file boundary mark, so no marked region owns
@@ -6063,6 +6603,8 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         ctx.has_snapshots = local and name in snap_by_word
         if ctx.has_snapshots:
             ctx.snapshots = snap_by_word[name]
+        ctx.owner = owner
+        ctx.rulesets = list(rs_names)
         if not ctx.prepare():
             continue
         ctx.is_assumed = assumed_here
@@ -6139,6 +6681,86 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         # Imported axioms first: the prover's same-file callee lookup only
         # sees constants declared above the theorem that uses them.
         ctxs.sort(key=lambda c: 0 if c.is_assumed else 1)
+    # Inferred allowances (stage 2), computed for every theorem in
+    # emission order so callee candidates are exactly the effect
+    # theorems declared above it. Emission of `allow [...]` is
+    # gated on per-file enforcement selection (stage 3,
+    # sealing.toml via sealing_config.py: the target file's mode,
+    # with FBM_SEALING_ENFORCE=1/0 as a diagnostic override) and
+    # on the theorem being default-proved: clause theorems
+    # (@by-proof statically scanned below, @by-induction
+    # skeletons, axioms/@by-shape) and the composed final theorem
+    # of a snapshotted word carry no allowance -- their segments
+    # do. An audit-mode file's output is unchanged; the audit
+    # consumes the same allowance computation either way. A
+    # malformed config is a clean problem, never a silent
+    # fall-back to ambient proving.
+    try:
+        sealing_mode, _sealing_baseline, _sealing_entry = \
+            sealing_config.selection(target_file)
+    except sealing_config.SealingConfigError as ex:
+        problems.append(str(ex))
+        sealing_mode = "audit"
+    enforce_emission = sealing_mode == "enforced"
+    if enforce_emission:
+        # Task 3.4: the `@by-proof` static audit promoted to
+        # enforcement for this file. Clause theorems carry no
+        # allowance, so this scan (plus the measured-debt check
+        # in check.py over the finished proof terms) is their
+        # enforcement; `@by-induction` skeletons have no body
+        # text to scan and remain a recorded limit (design D3).
+        local_ctxs = [
+            ctx for ctx in ctxs
+            if prove_path is None or (
+                ctx.owner is not None
+                and Path(ctx.owner).resolve() == prove_path)]
+        sealed_names = _sealed_static_names(
+            defs, lean_blocks, sidecar_entries)
+        for owner, form, name, where in _static_findings(
+                local_ctxs, snap_by_word,
+                _macro_bodies(lean_blocks, sidecar_entries,
+                              segments, prove_path),
+                sealed_names):
+            problems.append(
+                f"{owner}: sealed definition {name} unfolded by "
+                f"`{form}` in {where} of an enforced file "
+                f"(sealed-definitions task 3.4); compose it "
+                f"through its effect theorem or helper lemmas — "
+                f"there is no @unfolding exception (design D8)")
+    effect_thms = {}
+    for ctx in ctxs:
+        effect_thms.setdefault(ctx.name, []).append(
+            (ctx.idx, f"{ctx.ln}_effect{ctx.suffix}"))
+    effect_thms = {
+        word: [thm for _idx, thm in sorted(cases)]
+        for word, cases in effect_thms.items()}
+    declared_before = set()
+    for ctx in ctxs:
+        # Same-file is the body-defining file; a re-annotation in
+        # another file still unfolds that body's private helpers.
+        body_owner = def_files.get(ctx.name, ctx.owner)
+        ctx.allowance_info = {
+            "enforce": enforce_emission,
+            "def_files": def_files,
+            "owner": body_owner,
+            "effect_thms": effect_thms,
+            "declared_before": set(declared_before),
+            "ruleset_lemmas": ruleset_lemmas,
+        }
+        ctx.allowance_direct_words = _allowance_direct_words(
+            gen, defs, def_files, body_owner, ctx.name,
+            defs.get(ctx.name, []))
+        if enforce_emission and not ctx.snapshots \
+                and ctx.by_proof is None \
+                and ctx.by_induction is None \
+                and ctx.by_assume is None \
+                and ctx.by_shape is None:
+            ctx.allowance_names = _compute_allowance(
+                gen, defs, def_files, body_owner, ctx.name,
+                f"{ctx.ln}Prog", defs.get(ctx.name, []),
+                effect_thms, declared_before,
+                ruleset_lemmas(ctx.rulesets))
+        declared_before.add(f"{ctx.ln}_effect{ctx.suffix}")
     # Everything after this line is a declaration this pipeline emits
     # (one per annotated effect); everything before it -- header, pasted
     # `@lean` blocks, Prog defs -- is not a theorem to report. check.py
@@ -6187,7 +6809,8 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             proven_ctxs.append(ctx)
     if os.environ.get("FBM_SEALING_AUDIT") == "1":
         out_lines.extend(_audit_lines(
-            proven_ctxs, defs, lean_blocks, sidecar_entries))
+            proven_ctxs, defs, lean_blocks, sidecar_entries,
+            segments, prove_path, snap_by_word))
 
     output = "\n".join(out_lines)
     return output, problems, (proven, assumed)

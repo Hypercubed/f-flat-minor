@@ -1,0 +1,12 @@
+/* Sealed-definitions stage 3 pin (task 4.3), variant A: the
+   caller `usebury` composes the shuffle `bury` through its
+   effect theorem mid-chain. Variant B
+   (sealed-body-change-b.ff) changes `bury`'s body to a
+   different token sequence with the identical `@effect`; the
+   caller text is byte-identical in both files and must prove
+   sealed in both, untouched — that is the contract boundary
+   sealing exists to make honest. */
+
+bury: swap q< swap q> ; /* @effect bury: A B C == C A B */
+
+usebury: swap bury swap ; /* @effect usebury: A B C == B C A */

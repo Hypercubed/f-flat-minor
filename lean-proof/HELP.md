@@ -818,23 +818,119 @@ leave both sides assumed and neither proven. Single file by hand:
 way, always reruns, and a failing proof fails the task; `:build`
 keeps the oleans fresh.
 
-### Sealing audit (opt-in)
+### Sealing: per-file enforcement and contract debt
 
-`FBM_SEALING_AUDIT=1` turns on the sealed-definitions audit
-(OpenSpec `sealed-definitions` task 1.1): the emitter appends one
-`fbm_audit_thm` command per proven theorem, which inspects the
-finished proof term and logs what it used against the sealing
-boundary — public `Prog` definitions traversed without applying
-that word's effect theorem, effect theorems applied for words not
-directly called, model/equation references beyond the statement,
-and `@[simp]` lemmas consumed — plus a static scan of proof bodies
-for direct unfolding forms (`unfold`/`delta`/`simp [NAME]`/
-`show`/`change`). Verdicts and TAP are unchanged; audit mode only
-observes. `check.py` collects records as JSONL when
-`FBM_SEALING_AUDIT_OUT` names a file (appended per run), and
-`sealing_audit_report.py` aggregates a full-gate JSONL into the
-per-file debt report. Baseline:
-`docs/sealing-audit-2026-12-19.md`.
+Sealed definitions (OpenSpec `sealed-definitions`): a public word's
+body is sealed to its callers — same-file callers included, eval-
+free shuffles included, no transparent-vocabulary exemption — and a
+caller composes the callee through its `@effect` theorem instead of
+peeling its tokens. Public means the name does not start with `_`
+(so `--` and `++` are public). Model functions in a sidecar (non-
+lemma definitions such as `nexpM`, `fact`) are sealed outside their
+owning file the same way; their published helper lemmas are the
+interface. Primitives, the `Spec` combinators, quotation machinery,
+and Mathlib definitions are not sealed.
+
+What may unfold normally: the word's own body in its own proof (and
+a model's own defining proofs in its owning file), and same-file
+private (`_`-prefixed) helpers reachable from the segment being
+proved, transitively. The standing exception is recursion: a
+recursive helper is composed through its effect contract or the
+induction hypothesis at the recursive call, not unfolded inline. A
+snapshot seals its prefix likewise: each segment gets its own
+inferred allowance from that segment's calls, and the suffix starts
+from the snapshot state.
+
+There is no `@unfolding` exception clause (design D8, deferred): it
+is rejected wherever it appears in an annotation, on effects and
+snapshots alike. A proof that needs a sealed body is measured
+contract debt, fixed in preference order by (1) a stronger `@effect`
+on the callee stating the fact the caller needs, (2) a snapshot when
+the missing contract is a midpoint state in the caller, (3) a helper
+lemma published beside the model or word, or (4) prover improvement
+when the contracts are already sufficient — recorded as a prover
+gap, never by weakening an effect to make sealing pass. `@unfolding`
+is revisited only if audit data after composition and migration
+shows legitimate exceptions resisting all four; until then the audit
+report, not a source annotation, is the debt list.
+
+Which files enforce is recorded in `sealing.toml`, one entry per
+gate file with a mode and a measured debt baseline. An
+`enforced` file's default-proved theorems and snapshot segments
+prove sealed under their inferred allowances — own `Prog`,
+reachable same-file private helpers, direct callees' effect
+theorems, declared `@ruleset` lemmas — emitted as the trailing
+`allow [...]` list that switches the proof to
+`fbm_verify_sealed` (candidate restriction, sealed-`Prog`
+unfolding refused naming the definition, `simp only` over the
+default ruleset plus allowance lemmas). Its `@by-proof` bodies,
+snapshot `@by-proof` clauses, and proof macros are also
+statically scanned: a direct unfolding form (`unfold`/`delta`/
+`simp [NAME]`/`show`/`change`) naming a sealed definition is a
+clean problem naming it. Clause theorems carry no allowance yet:
+`@by-proof` enforcement is that static scan plus the measured-debt
+check below over the finished proof, `@by-induction` skeletons are
+not allowance-restricted, and snapshot segment obligations are
+audited through the composed final theorem plus the clause scan — so
+an enforced file with clause theorems rests partly on those checks,
+not on sealed proving alone. Own-body unfolding is exempt in the
+static scan; model definitions are not exempt, helper lemmas are
+their interface. An `audit` file proves ambiently and its violations
+are debt; it moves to `enforced` only when its audit is empty and
+its sealed run passes.
+
+Every run measures debt and prints one TAP diagnostic,
+`# sealing-debt: <file> mode=<mode> debt=<n> baseline=<n>
+leaking=<k>/<proven>`, where debt counts sealed `Prog`
+traversals, non-direct callee applications, model references
+beyond the statement, and static unfolding forms in the file's
+own proof bodies/macros. Measured debt above the recorded
+baseline is an extra failing test naming the leaking theorems,
+so a debt increase is never silent; lowering a baseline in
+`sealing.toml` is the reviewed record that debt fell.
+`FBM_SEALING_AUDIT_OUT` names a JSONL file (appended per run)
+with the per-theorem records; `sealing_audit_report.py`
+aggregates a full-gate JSONL into the per-file/per-theorem
+report. `FBM_SEALING_AUDIT=0` skips measurement and the debt
+line says `debt=unmeasured`. Diagnostics: `FBM_SEALING_ENFORCE=1`
+forces enforcement emission for the target file whatever the
+config says (a leaking file then fails naming the sealed
+definition it would have peeled), `=0` forces audit mode (debt
+still measured and checked), and `FBM_SEALING_CONFIG` names an
+alternate config (the pins use it). Sealing is proof policy,
+not a kernel guarantee: the static scan is a lint over the
+enumerated forms, and definitional unfolding that leaves no
+constant in the proof term is invisible to the audit.
+
+Bounded trial diagnostics (design D5 — re-running a failing sealed
+proof admitting one candidate at a time to name the missing contract
+fact) are not implemented: a sealed failure names the definition it
+would have peeled, and the fix choice is the preference order above.
+Known blocker: quotation-combinator body contracts
+(`sip`/`bi`-shaped words in `core.ff`) cannot yet compose through
+`slip`'s effect, whose body hypothesis is not supplyable from a
+frame-preserving caller contract; that frame-polymorphic body-
+contract vocabulary gap (or eval-point snapshots) is the recorded
+blocker for core enforcement, with branch/loop/proof-macro shapes
+behind it. `dip` seals because its body contract matches `slip`'s
+shape exactly.
+
+`@ruleset NAME` clauses (trailing on `@effect`/`@snapshot`, after
+requires/ensures/decreases, before the proof clause, any number; a
+snapshot's clauses cover the segment ending at it, the effect's the
+final segment) widen a proof's simplification set beyond the
+measured default ruleset with a named ruleset declared beside its
+lemmas in the owning file's sidecar or an `@lean` block:
+`fbm_ruleset NAME [lemma, ...]`. A ruleset name resolves in exactly
+one owning file; unknown names, malformed placement, and duplicate
+clauses or declarations are clean problems naming the effect and
+line. The declaration itself rejects unknown names, duplicates,
+empty lists, definitions (list helper or equation lemmas instead),
+and `Spec`-family effect theorems; lemma names are fully qualified
+as written, resolving at the use site. No allowance is ever written
+by hand: the emitter infers it (own `Prog`, reachable same-file
+private helpers, direct callees' effect theorems, declared ruleset
+lemmas) and the audit consumes the same computation.
 
 ## Contract system: the new checker (emitter.py, 2026-11-30)
 
@@ -1013,9 +1109,9 @@ problem.
 Restrictions as implemented: IO snapshots are restricted with a clean
 problem naming the primitive (`SpecIO` has no composition lemma and its
 post does not pin leftover input/oracle); `ERROR` effect cases are
-likewise restricted (no `SpecErr` segment composition); `@ruleset`
-clauses are a clean problem naming the sealed-definitions change, which
-has not landed, and there is no snapshot `@unfolding` clause; cons-
+likewise restricted (no `SpecErr` segment composition); `@ruleset NAME`
+clauses cover the segment ending at the snapshot (the effect's clauses
+cover the final segment), and there is no snapshot `@unfolding` clause; cons-
 output and list-splice picture elements are clean problems in snapshot
 pictures. Failure attribution is per segment in TAP: word, effect case
 where applicable, ending snapshot position, file and line,

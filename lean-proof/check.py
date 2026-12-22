@@ -38,6 +38,19 @@ failing test reads e.g.:
     #   rest : Stack
     #   ⊢ b = a ∧ a = b
 
+Every run also reports the file's measured contract debt
+(sealed-definitions design D6): one `# sealing-debt:` TAP
+diagnostic with the file's mode from `sealing.toml`
+(`enforced` files prove sealed, `audit` files prove ambiently),
+the measured audit-violation count, and the recorded baseline.
+Debt is measured on every run (the generator is run with
+`FBM_SEALING_AUDIT=1` unless the caller set it to `0`, in which
+case the line says `debt=unmeasured`); per-theorem detail goes
+to the JSONL report (`FBM_SEALING_AUDIT_OUT`, aggregated by
+`sealing_audit_report.py`). Measured debt above the recorded
+baseline is an extra failing TAP test naming the leaking
+theorems, so a debt increase is never silent.
+
 TAP is the only output (there is no --tap flag and no friendly
 report): stdout is pure TAP, so `prove` and `chomp` can consume
 it directly. Exit code 0 when every emitted theorem proves and
@@ -62,6 +75,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 GENERATOR = HERE / "emitter.py"
+sys.path.insert(0, str(HERE))
+import sealing_config
 
 THEOREM_RE = re.compile(
     r"^(?:theorem|axiom|fbm_effect|"
@@ -111,13 +126,25 @@ def resolve_lake(explicit):
     return None
 
 
+def generator_env():
+    """Environment for the generator subprocess. Debt is measured
+    on every run, so audit emission is on unless the caller
+    explicitly set FBM_SEALING_AUDIT=0 (the debt line then says
+    unmeasured rather than silently skipping)."""
+    env = dict(os.environ)
+    if env.get("FBM_SEALING_AUDIT") != "0":
+        env["FBM_SEALING_AUDIT"] = "1"
+    return env
+
+
 def run_generator(src_path, generator=GENERATOR, prove_file=None):
     """Run the generator (emitter.py by default, or --generator)
     on src_path. Returns (lean_text, stderr, returncode)."""
     cmd = [sys.executable, str(generator), str(src_path)]
     if prove_file:
         cmd += ["--prove-file", str(prove_file)]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True,
+                          env=generator_env())
     return proc.stdout, proc.stderr, proc.returncode
 
 
@@ -130,7 +157,8 @@ def run_generator_stdin(flat_text, generator=GENERATOR, prove_file=None):
     if prove_file:
         cmd += ["--prove-file", str(prove_file)]
     proc = subprocess.run(
-        cmd, input=flat_text, capture_output=True, text=True)
+        cmd, input=flat_text, capture_output=True, text=True,
+        env=generator_env())
     return proc.stdout, proc.stderr, proc.returncode
 
 
@@ -255,7 +283,8 @@ def count_results(theorems, grouped):
     return n_proven, n_assumed
 
 
-def emit_tap(theorems, grouped, problem_lines, unmapped):
+def emit_tap(theorems, grouped, problem_lines, unmapped,
+             debt_failure=None):
     """Print pure TAP version 13 to stdout: one test per emitted
     theorem in file order, named by effect text, generator problems
     as extra `not ok` tests after them, and unmapped errors (no
@@ -295,7 +324,61 @@ def emit_tap(theorems, grouped, problem_lines, unmapped):
         print(f"not ok {n} - (generated Lean, line {gen_line})")
         for line in message.splitlines():
             print(f"# {line}")
+    if debt_failure is not None:
+        # Contract debt above the recorded baseline: an extra
+        # failing test, with the leaking theorems as diagnostics,
+        # so the increase is visible in the gate rather than
+        # buried in a proof body (design D6). Lowering the
+        # baseline in sealing.toml is the reviewed record that
+        # debt fell; raising it needs the same review.
+        n += 1
+        failed += 1
+        label, debt, baseline, detail = debt_failure
+        print(f"not ok {n} - sealing debt increased for {label}: "
+              f"debt {debt} > baseline {baseline} "
+              f"(lean-proof/sealing.toml)")
+        for line in detail:
+            print(f"# {line}")
     return n, failed
+
+
+def debt_of(records):
+    """Measured contract debt and leaking-theorem detail from
+    audit records: sealed Prog traversals + non-direct callee
+    applications + model references + static unfolding forms.
+    Returns (debt, leaking, proven, detail_lines)."""
+    debt = 0
+    leaking = 0
+    proven = 0
+    detail = []
+    for rec in records:
+        violations = (
+            len(rec.get("sealed_prog", []))
+            + len(rec.get("non_direct_callee", []))
+            + len(rec.get("model_refs", []))
+            + len(rec.get("static", [])))
+        debt += violations
+        if rec["kind"] == "proven":
+            proven += 1
+            if violations:
+                leaking += 1
+        if violations:
+            bits = []
+            if rec.get("sealed_prog"):
+                bits.append("unfolds "
+                            + ", ".join(rec["sealed_prog"]))
+            if rec.get("non_direct_callee"):
+                bits.append("applies "
+                            + ", ".join(rec["non_direct_callee"]))
+            if rec.get("model_refs"):
+                bits.append("model refs "
+                            + ", ".join(rec["model_refs"]))
+            if rec.get("static"):
+                bits.append("static " + ", ".join(
+                    f"{h['form']} {h['name']}"
+                    for h in rec["static"]))
+            detail.append(f"{rec['word']}: " + "; ".join(bits))
+    return debt, leaking, proven, detail
 
 
 def main():
@@ -401,22 +484,37 @@ def main():
         grouped.setdefault(theorem, []).append(message)
 
 
-    # Sealing audit (opt-in): collect fbm_audit_thm info lines and
-    # emitter static-scan comments as JSONL records. TAP output is
-    # unchanged; records go to $FBM_SEALING_AUDIT_OUT (append) or a
-    # one-line summary on stderr.
-    if os.environ.get("FBM_SEALING_AUDIT") == "1":
-        label = args.prove_file or (args.input or "<stdin>")
+    # Sealing audit + contract debt (design D6, task 4.2):
+    # collect fbm_audit_thm info lines and emitter static-scan
+    # comments as records on every run (generator_env turns audit
+    # emission on unless FBM_SEALING_AUDIT=0). Records go to
+    # $FBM_SEALING_AUDIT_OUT as JSONL when set (the full report,
+    # aggregated by sealing_audit_report.py); the debt count
+    # itself is a TAP diagnostic below, checked against the
+    # sealing.toml baseline for the target file.
+    label = args.prove_file or (args.input or "<stdin>")
+    try:
+        sealing_mode, sealing_baseline, sealing_entry = \
+            sealing_config.selection(
+                args.prove_file or args.input)
+    except sealing_config.SealingConfigError as ex:
+        print(f"check: {ex}", file=sys.stderr)
+        return 1
+    debt_label = sealing_entry["path"] if sealing_entry else label
+    records = []
+    debt_measured = os.environ.get("FBM_SEALING_AUDIT") != "0"
+    if debt_measured:
         static = {}
         for line in lean_text.splitlines():
             if line.startswith("-- FBM_AUDIT_STATIC\t"):
                 _tag, owner, form, name = line[3:].split("\t")
                 static.setdefault(owner, []).append(
                     {"form": form, "name": name})
-        records = []
+        attached = set()
         for line in audit_lines:
             parts = line.split("\t")
-            rec = {"file": label, "theorem": parts[1], "word": parts[2],
+            rec = {"file": label, "theorem": parts[1],
+                   "word": parts[2],
                    "kind": parts[3] if len(parts) > 3 else "?"}
             if rec["kind"] == "proven" and len(parts) >= 8:
                 rec["sealed_prog"] = [x for x in parts[4].split(",") if x]
@@ -424,13 +522,19 @@ def main():
                     x for x in parts[5].split(",") if x]
                 rec["model_refs"] = [x for x in parts[6].split(",") if x]
                 rec["simp_lemmas"] = [x for x in parts[7].split(",") if x]
-            rec["static"] = static.get(rec["word"], [])
+            # Static findings attach to the word's first theorem
+            # record only: a word with several effect cases must
+            # not multiply its static debt per case.
+            if rec["word"] in static and rec["word"] not in attached:
+                rec["static"] = static[rec["word"]]
+                attached.add(rec["word"])
+            else:
+                rec["static"] = []
             records.append(rec)
         # Static findings owned by proof macros (not words) ride on
         # their own record so nothing is dropped.
-        words = {r["word"] for r in records}
         for owner, hits in static.items():
-            if owner not in words:
+            if owner not in attached:
                 records.append({"file": label, "theorem": "",
                                 "word": owner, "kind": "static-only",
                                 "static": hits})
@@ -439,18 +543,39 @@ def main():
             with open(out_path, "a") as f:
                 for rec in records:
                     f.write(json.dumps(rec) + "\n")
-        else:
+        elif os.environ.get("FBM_SEALING_AUDIT") == "1":
             leaking = sum(
                 1 for r in records if r.get("sealed_prog")
                 or r.get("non_direct_callee") or r.get("static"))
             print(f"sealing audit: {len(records)} record(s), "
                   f"{leaking} leaking", file=sys.stderr)
+    if debt_measured:
+        debt, leaking, proven_audited, debt_detail = debt_of(records)
+        baseline_text = (str(sealing_baseline)
+                         if sealing_baseline is not None else "none")
+        debt_line = (f"# sealing-debt: {debt_label} "
+                     f"mode={sealing_mode} debt={debt} "
+                     f"baseline={baseline_text} "
+                     f"leaking={leaking}/{proven_audited}")
+        debt_failure = None
+        if sealing_baseline is not None and debt > sealing_baseline:
+            debt_failure = (debt_label, debt, sealing_baseline,
+                            debt_detail)
+    else:
+        baseline_text = (str(sealing_baseline)
+                         if sealing_baseline is not None else "none")
+        debt_line = (f"# sealing-debt: {debt_label} "
+                     f"mode={sealing_mode} debt=unmeasured "
+                     f"(FBM_SEALING_AUDIT=0) "
+                     f"baseline={baseline_text}")
+        debt_failure = None
 
     # Pure TAP on stdout (the plan, then one test per theorem
     # in file order, problems and unmapped errors after them).
     # Nothing else may go to stdout or prove cannot parse it;
     # the temp-file path goes to stderr instead.
-    total = len(theorems) + len(problem_lines) + len(unmapped)
+    total = (len(theorems) + len(problem_lines) + len(unmapped)
+             + (1 if debt_failure is not None else 0))
     n_proven, n_assumed = count_results(theorems, grouped)
     print("TAP version 13")
     print(f"1..{total}")
@@ -458,7 +583,9 @@ def main():
     # imported words are axioms, so the run is conditional on their own
     # files' runs. Zero assumed is the whole-program (flat suite) mode.
     print(f"# proven {n_proven}, assumed {n_assumed}")
-    _n, tap_failed = emit_tap(theorems, grouped, problem_lines, unmapped)
+    print(debt_line)
+    _n, tap_failed = emit_tap(theorems, grouped, problem_lines,
+                              unmapped, debt_failure)
     if tap_failed:
         print(f"generated Lean kept at {lean_path}", file=sys.stderr)
         return 1
