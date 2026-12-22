@@ -59,16 +59,17 @@ falsey?: zero? ; .inline /* @effect falsey?: N == N=0 */
 >=: < not ; .inline /* @effect >=: A B == F ensures F = if A < B then 0 else 1 */
 
 sort2: dup2 > [swap] ? ; .inline /* @effect sort2: A B == X Y ensures X = if A < B then A else B ∧ Y = if A < B then B else A */
-between?: [sort2] dip swap dupd < bury < and ; .inline /* @effect between?: LO HI N == F ensures F = if LO < HI then (if LO < N ∧ N < HI then 1 else 0) else (if HI < N ∧ N < LO then 1 else 0) */
-
-/* binary operators */
-bxor: dup2 ~ & rot ~ & | ; /* @effect bxor: A B == A⊕B */
 
 /* logical */
 and: * truthy? ; /* @effect and: A B == A*B!=0 */
 or: + truthy? ; /* @effect or: A B == A+B!=0 */
 nand: * zero? ; /* @effect nand: A B == A*B=0 */
 nor: + zero? ; /* @effect nor: A B == A+B=0 */
+
+between?: [sort2] dip swap dupd < bury < and ; .inline /* @effect between?: LO HI N == F ensures F = if LO < HI then (if LO < N ∧ N < HI then 1 else 0) else (if HI < N ∧ N < LO then 1 else 0) */
+
+/* binary operators */
+bxor: dup2 ~ & rot ~ & | ; /* @effect bxor: A B == A⊕B */
 
 /* short circuit */
 or_else: [ sip swap ] dip swap [ drop2 true ] [eval] branch ; .inline /* @effect or_else: A [A -- B] [A -- C] == F requires (B = 0 ∨ B = 1) ∧ (C = 0 ∨ C = 1) ensures F = if B != 0 then 1 else C */

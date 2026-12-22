@@ -2994,15 +2994,24 @@ class Effect:
 
     def _generic_stack_hyp(self, slot):
         """The generic body contract for a stack-form quot slot (its
-        output rest is the statement's output rest): `forall` over
-        the frame R0, the output stack S0, and the queue qq0. The
-        body produces a whole stack, not values on the frame."""
+        output rest is the statement's output rest): the slot's
+        named rests are bound, and only the queue qq0 is quantified
+        over. The body transforms the declared input stack (its
+        input values on the named input rest) into the named output
+        stack, preserving whatever queue it runs under -- the queue
+        quantifier is load-bearing because a combinator like `slip`
+        runs the body with the preserved element riding the queue
+        (`qu = B :: qq`), a picture a `qu = qq` hypothesis does
+        not cover. Quantifying over fresh input/output stacks
+        instead (the pre-2026-12-22 form) made the hypothesis
+        unsatisfiable for every body: it demanded one body produce
+        every output stack from the same input."""
         in_vals = [f"({translate_expr(v)})" for v in reversed(slot.in_vals)]
-        in_stack = " :: ".join(in_vals + ["R0"]) if in_vals else "R0"
-        return (f"(hbody : ∀ (R0 S0 qq0 : Stack), Spec {slot.body} "
+        in_stack = " :: ".join(in_vals + [slot.in_rest]) if in_vals else slot.in_rest
+        return (f"(hbody : ∀ (qq0 : Stack), Spec {slot.body} "
                 f"(fun st qu _ _ acts d => st = {in_stack} ∧ qu = qq0 ∧ "
                 f"acts = [] ∧ d = defs) "
-                f"(fun s' q' acts' d' => s' = S0 ∧ q' = qq0 ∧ "
+                f"(fun s' q' acts' d' => s' = {slot.out_rest} ∧ q' = qq0 ∧ "
                 f"acts' = [] ∧ d' = defs))")
 
     def _fun_slot_items(self):

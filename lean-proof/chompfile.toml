@@ -160,6 +160,7 @@ deps = [
   './pins/sealed-body-change-b.ff',
   './pins/sealed-static.ff',
   './pins/sealed-simp.ff',
+  './pins/quotation-contracts.ff',
   './sealing.toml',
   './sealing_config.py',
   './sealing_audit_report.py',

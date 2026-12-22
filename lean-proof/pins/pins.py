@@ -103,6 +103,16 @@ snapshot.ff — snapshot segment obligations (snapshot task 4.3):
   sealed-body-change-{a,b}.ff — stage 3 (task 4.3): identical
       caller text, callee body changed preserving its `@effect`;
       the sealed caller proves untouched in both variants.
+  quotation-contracts.ff — bound-rest stack-form body hypothesis:
+      the emitted `hbody` binds the slot's named rests and
+      quantifies only over the queue (never the unsatisfiable
+      `∀ (R0 S0 qq0 : Stack)` form); frame-preserving (`sipw`,
+      `usew`), value-form (`biw`), and concrete-quotation
+      (`dupdipw`) callers prove sealed through the combinators;
+      a recursive word with a `branch` body (`cdw`) still proves
+      by peeling inside its induction skeleton (the
+      `branch_effect_*` auto-callee guard under `ih`/`ih_call`).
+      Ambiently and sealed, every word proves.
   sealed-static.ff — stage 3 (task 3.4): `@by-proof`/proof-macro
       static unfolding forms are measured debt ambiently and clean
       problems naming the definition under enforcement; own-body
@@ -566,6 +576,51 @@ def main():
     if bury_lines[0] == bury_lines[1]:
         failures.append("sealed-body-change: callee body did not "
                         "change between variants")
+
+    # Quotation body contracts: bound-rest hbody shape, sealed
+    # combinator composition, induction branch guard.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "quotation-contracts.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    lean = proc.stdout
+    for needle in (
+            "(hbody : ∀ (qq0 : Stack), Spec B_body "
+            "(fun st qu _ _ acts d => st = R ∧ qu = qq0 ∧ "
+            "acts = [] ∧ d = defs) "
+            "(fun s' q' acts' d' => s' = S ∧ q' = qq0 ∧ "
+            "acts' = [] ∧ d' = defs))",
+            "(hbody : ∀ (qq0 : Stack), Spec B_body "
+            "(fun st qu _ _ acts d => st = (A) :: R ∧ qu = qq0 ∧ "
+            "acts = [] ∧ d = defs) "
+            "(fun s' q' acts' d' => s' = S ∧ q' = qq0 ∧ "
+            "acts' = [] ∧ d' = defs))",
+            "(fun s' q' acts' d' => s' = T ∧ q' = qq0 ∧ "
+            "acts' = [] ∧ d' = defs))",
+    ):
+        if needle not in lean:
+            failures.append(f"quotation-contracts: missing bound-"
+                            f"rest hbody {needle!r}\n{lean}")
+    if "∀ (R0 S0 qq0 : Stack)" in lean:
+        failures.append("quotation-contracts: unsatisfiable "
+                        "fresh-stack hbody form still emitted\n"
+                        f"{lean}")
+    rc, out = run_pin("quotation-contracts.ff")
+    if rc != 0 or "not ok" in out:
+        failures.append("quotation-contracts: ambient run must "
+                        f"fully prove (rc {rc})\n{out}")
+    proc = subprocess.run(
+        [*CHECK, str(HERE / "quotation-contracts.ff")],
+        capture_output=True, text=True, cwd=ROOT, env=sealed_env)
+    out = proc.stdout + proc.stderr
+    if proc.returncode != 0 or "not ok" in out:
+        failures.append("quotation-contracts: sealed run must "
+                        f"fully prove (rc {proc.returncode})\n{out}")
+    for word in ("slipw", "dipw", "sipw", "sipdw", "biw", "usew",
+                 "dupdipw", "branch", "cdw"):
+        if not has_ok(out, word):
+            failures.append(f"quotation-contracts: {word} must "
+                            f"prove sealed\n{out}")
 
     # Static audit promoted to enforcement (task 3.4).
     rc, out = run_pin("sealed-static.ff")
