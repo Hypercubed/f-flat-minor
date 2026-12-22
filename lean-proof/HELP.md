@@ -213,7 +213,7 @@ Scope (prototype, deliberately small):
     `qu = qq` hypothesis does not cover. (Before 2026-12-22 the
     translation quantified over fresh input/output stacks,
     making the hypothesis unsatisfiable for every body; see
-    `openspec/changes/quotation-body-contracts/`.) Value-form
+    `openspec/changes/archive/2026-12-22-quotation-body-contracts/`.) Value-form
     slots (`[A -- C]`, `[..R A B -- ..R C]`) keep their
     frame-polymorphic hypothesis. `[B]` is a plain quotation
     variable; `[a B]`

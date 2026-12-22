@@ -18,10 +18,12 @@
 # enforced only when its audit is empty and its sealed run
 # passes; there is no declared-exception shortcut (design D8).
 #
-# Baselines recorded 2026-12-20 (stage 3): full-gate audit,
-# 153 proven theorems, 48 leaking / 105 clean, 114 sealed Prog
-# traversals, 14 non-direct applications, 4 model references,
-# 6 static forms. seq/atanh/atanh-core record debt 0 in audit
+# Baselines recorded 2026-12-20 (stage 3), lowered 2026-12-22
+# (quotation-body-contracts bound-rest translation): full-gate
+# audit, 153 proven theorems, 47 leaking / 106 clean, 103 sealed
+# Prog traversals, 13 non-direct applications, 4 model
+# references, 6 static forms, total debt 126 (was 138).
+# seq/atanh/atanh-core record debt 0 in audit
 # mode because they have no proven theorems (every effect is
 # assumed/by-shape) — vacuous, not enforced.
 
@@ -33,12 +35,12 @@ debt = 0
 [[file]]
 path = "ff/lib/core/core.ff"
 mode = "audit"
-debt = 33
+debt = 27
 
 [[file]]
 path = "ff/lib/math/num.ffp"
 mode = "audit"
-debt = 5
+debt = 3
 
 [[file]]
 path = "ff/lib/math/ack.ffp"
@@ -63,7 +65,7 @@ debt = 3
 [[file]]
 path = "ff/lib/math/atan-shared.ffp"
 mode = "audit"
-debt = 16
+debt = 14
 
 [[file]]
 path = "ff/lib/math/atan-core.ffp"
@@ -103,7 +105,7 @@ debt = 0
 [[file]]
 path = "ff/lib/math/exp.ffp"
 mode = "audit"
-debt = 45
+debt = 43
 
 [[file]]
 path = "ff/lib/math/log.ffp"
