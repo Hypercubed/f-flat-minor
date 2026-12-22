@@ -49,7 +49,7 @@
    Findings, candidate forms, debt estimates, and the
    implementation plan (including the induction-skeleton
    regression a patched emitter causes and its guard) are in
-   `openspec/changes/quotation-body-contracts/design.md`.
+   `openspec/changes/archive/2026-12-22-quotation-body-contracts/design.md`.
    Check with:
      cd lean-proof && lake env lean probes/quotation-probe.lean
 

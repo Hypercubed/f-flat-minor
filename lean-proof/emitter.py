@@ -3008,11 +3008,30 @@ class Effect:
         every output stack from the same input."""
         in_vals = [f"({translate_expr(v)})" for v in reversed(slot.in_vals)]
         in_stack = " :: ".join(in_vals + [slot.in_rest]) if in_vals else slot.in_rest
-        return (f"(hbody : ∀ (qq0 : Stack), Spec {slot.body} "
-                f"(fun st qu _ _ acts d => st = {in_stack} ∧ qu = qq0 ∧ "
-                f"acts = [] ∧ d = defs) "
-                f"(fun s' q' acts' d' => s' = {slot.out_rest} ∧ q' = qq0 ∧ "
-                f"acts' = [] ∧ d' = defs))")
+        # Generated binders must be fresh against the names the
+        # inserted rests/values reference: a rest named e.g. `s'`
+        # or `qq0` would otherwise be captured by the lambda/queue
+        # binder and silently drop the declared rest constraint
+        # (`s' = s'`).
+        referenced = {slot.in_rest, slot.out_rest, slot.body, "defs"}
+        for v in slot.in_vals:
+            referenced.update(re.findall(r"[A-Za-z_][A-Za-z0-9_']*", v))
+
+        def fresh(base):
+            name = base
+            while name in referenced:
+                name += "_"
+            referenced.add(name)
+            return name
+
+        qq0, st, qu, acts, d = (fresh(n) for n in
+                                ("qq0", "st", "qu", "acts", "d"))
+        s2, q2, acts2, d2 = (fresh(n) for n in ("s'", "q'", "acts'", "d'"))
+        return (f"(hbody : ∀ ({qq0} : Stack), Spec {slot.body} "
+                f"(fun {st} {qu} _ _ {acts} {d} => {st} = {in_stack} ∧ "
+                f"{qu} = {qq0} ∧ {acts} = [] ∧ {d} = defs) "
+                f"(fun {s2} {q2} {acts2} {d2} => {s2} = {slot.out_rest} ∧ "
+                f"{q2} = {qq0} ∧ {acts2} = [] ∧ {d2} = defs))")
 
     def _fun_slot_items(self):
         """Per-fun-slot `(binder, hbody, hlookup)` strings: the body

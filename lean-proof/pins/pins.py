@@ -597,6 +597,10 @@ def main():
             "acts' = [] ∧ d' = defs))",
             "(fun s' q' acts' d' => s' = T ∧ q' = qq0 ∧ "
             "acts' = [] ∧ d' = defs))",
+            # Rest named `s'`: generated binder must freshen so
+            # the output-rest constraint is not captured away.
+            "(fun s'_ q' acts' d' => s'_ = s' ∧ q' = qq0 ∧ "
+            "acts' = [] ∧ d' = defs))",
     ):
         if needle not in lean:
             failures.append(f"quotation-contracts: missing bound-"
@@ -606,18 +610,19 @@ def main():
                         "fresh-stack hbody form still emitted\n"
                         f"{lean}")
     rc, out = run_pin("quotation-contracts.ff")
-    if rc != 0 or "not ok" in out:
+    if rc != 0 or "not ok" in out or "# ASSUMED" in out:
         failures.append("quotation-contracts: ambient run must "
-                        f"fully prove (rc {rc})\n{out}")
+                        f"fully prove, nothing assumed (rc {rc})\n{out}")
     proc = subprocess.run(
         [*CHECK, str(HERE / "quotation-contracts.ff")],
         capture_output=True, text=True, cwd=ROOT, env=sealed_env)
     out = proc.stdout + proc.stderr
-    if proc.returncode != 0 or "not ok" in out:
+    if proc.returncode != 0 or "not ok" in out or "# ASSUMED" in out:
         failures.append("quotation-contracts: sealed run must "
-                        f"fully prove (rc {proc.returncode})\n{out}")
+                        f"fully prove, nothing assumed "
+                        f"(rc {proc.returncode})\n{out}")
     for word in ("slipw", "dipw", "sipw", "sipdw", "biw", "usew",
-                 "dupdipw", "branch", "cdw"):
+                 "dupdipw", "branch", "cdw", "collw"):
         if not has_ok(out, word):
             failures.append(f"quotation-contracts: {word} must "
                             f"prove sealed\n{out}")

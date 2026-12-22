@@ -46,3 +46,8 @@ branch: choose eval ; /* @effect branch: ..R F [..R -- ..S] [..R -- ..T] == ..S 
 decw: 1 - ; /* @effect decw: N == N-1 */
 
 cdw: dup [ decw cdw ] [ drop ] branch ; /* @effect cdw: N == requires 0 <= N @by-induction N - 1 */
+
+/* Binder-capture regression: a rest named `s'` must not be
+   captured by the generated output lambda binder, which would
+   emit `s' = s'` and drop the output-rest constraint. */
+collw: q< eval q> ; /* @effect collw: ..R [..R -- ..s'] B == ..s' B */
