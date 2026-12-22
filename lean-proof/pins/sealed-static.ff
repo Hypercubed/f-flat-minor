@@ -9,7 +9,14 @@
    inline `@by-proof` body (`leakmodel`; a model definition's
    interface is its helper lemmas, not its body — the exp
    proof macros unfolding `nexpM`/`nexpK` are the measured
-   real case). The control `ownw` unfolds its own `ownwProg`,
+   real case). `snapdup` has two effect cases sharing one
+   snapshot `@by-proof` clause unfolding `ilog2`: that static
+   finding is charged once, not once per case (CodeRabbit
+   review of PR #89). The standalone helper theorem
+   `pin_helper` after the `leakw_proof` macro also unfolds
+   `ilog2`, but it is not part of the macro body and must not
+   be attributed to `leakw_proof` (same review). The control
+   `ownw` unfolds its own `ownwProg`,
    which is the defining proof inspecting its own body
    (design D1) and must not be reported. Note an inline
    `@by-proof` body cannot name a callee `Prog` at all: the
@@ -24,6 +31,7 @@ macro "leakw_proof" : tactic => `(tactic| fbm_unscoped (
   unfold leakwProg buryProg
   fbm_verify
 ))
+theorem pin_helper : ilog2 0 = 1 := by unfold ilog2; rfl
 */
 
 bury: swap q< swap q> ; /* @effect bury: A B C == C A B */
@@ -33,3 +41,5 @@ leakw: bury swap ; /* @effect leakw: A B C == C B A @by-proof leakw_proof */
 leakmodel: 1 ; /* @effect leakmodel: == M ensures M = ilog2(0) @by-proof (unfold ilog2; fbm_verify) */
 
 ownw: swap ; /* @effect ownw: A B == B A @by-proof (unfold ownwProg; fbm_verify) */
+
+snapdup: swap /* @snapshot B A ensures ilog2(0) = 1 @by-proof (unfold ilog2; fbm_verify) */ ; /* @effect snapdup: A B == B A */ /* @effect snapdup: A B == C D ensures C = B ∧ D = A */

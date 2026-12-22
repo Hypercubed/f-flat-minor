@@ -2725,6 +2725,31 @@ def FbmVerify.inductionTargetTerm : TacticM (Option Term) := do
     return none
   catch _ => return none
 
+/-- Sealed-mode simp set, set by `FbmVerify.runInner` for the
+    duration of a sealed proof: the default ruleset plus the
+    allowance's simp lemmas. `none` is ambient mode: unrestricted
+    `simp_all`. Read by every sealed side-goal closer that would
+    otherwise fall back to ambient simplification
+    (`fbm_side_close`, `tryAutoCalleeConseq`, and the
+    `tryArithUnfold`/`tryNeGuard` suffixes via `sealedSimpTac`),
+    so no sealed proof closes a side goal through a global
+    `@[simp]` lemma the allowance does not list. -/
+initialize fbmSealedSimpRef : IO.Ref (Option (Array Name)) ←
+  IO.mkRef none
+
+/-- The simp tactic for a side goal: `simp_all only` over the
+    sealed simp set in sealed mode, ambient `simp_all`
+    otherwise. -/
+def FbmVerify.sealedSimpTac :
+    TacticM (TSyntax `Lean.Parser.Tactic.tacticSeq) := do
+  let tac ← match ← fbmSealedSimpRef.get with
+    | some simpNames => do
+      let simpLemmas ← simpNames.mapM fun n =>
+        `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident)
+      `(tactic| simp_all only [$[$simpLemmas],*])
+    | none => `(tactic| simp_all)
+  return ⟨tac.raw⟩
+
 def FbmVerify.tryArithUnfold (allow : Option (Array Name) := none) :
     TacticM Bool := do
   try
@@ -2732,16 +2757,17 @@ def FbmVerify.tryArithUnfold (allow : Option (Array Name) := none) :
     let thms := match allow with
       | some names => thms.filter names.contains
       | none => thms
+    let simpTac ← FbmVerify.sealedSimpTac
     for d in thms do
       let t : Term ← `(term| $(mkIdent d))
       let r : TSyntax `Lean.Parser.Tactic.rwRule ← `(Lean.Parser.Tactic.rwRule| $t:term)
-      let ok ← FbmVerify.tryApply (← `(tactic| rw [$r] <;> (first | rfl | assumption | contradiction | omega | simp_all | decide)))
+      let ok ← FbmVerify.tryApply (← `(tactic| rw [$r] <;> (first | rfl | assumption | contradiction | omega | $simpTac | decide)))
       if ok then return true
     for d in thms do
       let some nTerm ← FbmVerify.inductionTargetTerm | continue
       let t : Term ← `(term| $(mkIdent d) $nTerm)
       let r : TSyntax `Lean.Parser.Tactic.rwRule ← `(Lean.Parser.Tactic.rwRule| $t:term)
-      let ok ← FbmVerify.tryApply (← `(tactic| rw [$r] <;> (first | rfl | assumption | contradiction | omega | simp_all | decide)))
+      let ok ← FbmVerify.tryApply (← `(tactic| rw [$r] <;> (first | rfl | assumption | contradiction | omega | $simpTac | decide)))
       if ok then return true
     return false
   catch _ => return false
@@ -2795,9 +2821,10 @@ def FbmVerify.tryNeGuard (allow : Option (Array Name) := none) :
     let thms := match allow with
       | some names => thms.filter names.contains
       | none => thms
+    let simpTac ← FbmVerify.sealedSimpTac
     for d in thms do
       let t : Term ← `(term| $(mkIdent d))
-      let ok ← FbmVerify.tryApply (← `(tactic| apply $t <;> (first | rfl | assumption | contradiction | omega | simp_all | decide | ac_rfl)))
+      let ok ← FbmVerify.tryApply (← `(tactic| apply $t <;> (first | rfl | assumption | contradiction | omega | $simpTac | decide | ac_rfl)))
       if ok then return true
     return false
   catch _ => return false
@@ -3025,13 +3052,6 @@ elab_rules : command
               segment's direct calls, not from a ruleset"
         | _ => pure ()
     modifyEnv fun env => fbmRulesetExt.addEntry env (rsName, lemmaNames)
-
-/-- Sealed-mode simp set for `fbm_side_close`, set by
-    `FbmVerify.run` for the duration of a sealed proof (the
-    side-closer tactic takes no arguments). `none` is ambient
-    mode: today's `simpa`/`simp_all`. -/
-initialize fbmSealedSimpRef : IO.Ref (Option (Array Name)) ←
-  IO.mkRef none
 
 /-- Side-goal closer for `tryAutoCallee` (snapshot pilots, design
     D7): the simple closers cannot discharge two callee side-goal
@@ -3667,9 +3687,16 @@ def FbmVerify.sealedHeadCheck (own : Option Name)
   let mvar ← getMainGoal
   let ty ← FbmVerify.goalTy mvar
   let fn := ty.getAppFn
-  if !(fn.isConstOf `Spec || fn.isConstOf `SpecExact) then return
   let args := ty.getAppArgs
-  if args.size != 3 then return
+  -- `SpecErr` carries `(prog, pre)`; the other families carry
+  -- `(prog, pre, post)`. The boundary is the same for all: an
+  -- error/IO/exit effect must not peel a sealed callee either.
+  if fn.isConstOf `SpecErr then
+    if args.size != 2 then return
+  else if fn.isConstOf `Spec || fn.isConstOf `SpecExact ||
+      fn.isConstOf `SpecIO || fn.isConstOf `SpecExit then
+    if args.size != 3 then return
+  else return
   FbmVerify.sealedHeadCheckProg own allowUnfold args[0]! false
 
 /-- Apply an `ih` dep with backtracking: `apply ih` unifies the
@@ -3866,6 +3893,20 @@ def FbmVerify.runInner (_deps : Array Term)
       -- assumption/omega like the success guards).
       if ty.getAppFn.isConstOf `SpecErr then
         if ← FbmVerify.atomicAssumption then return true
+        if allowance.isSome then
+          -- Sealed error effects compose through the callee's
+          -- error contract first (allowance-restricted
+          -- candidates); only then may the primitive error
+          -- leaves fire, and only once the program boundary
+          -- check passes -- an alias to an uncontracted public
+          -- callee (`caller: badmod ;`, `badmod: % ;`) must fail
+          -- naming `badmodProg`, not peel through both aliases
+          -- into `SpecErr.mod_err`. A direct primitive body
+          -- (`directmod: % ;`) unfolds its own `Prog` to the
+          -- token list and passes the check.
+          if ← FbmVerify.tryAutoCallee autoCallees autoIndex
+              autoUnknown then return true
+          FbmVerify.sealedHeadCheck ownProg allowUnfold
         if ← FbmVerify.tryApply divErrTac then return true
         if ← FbmVerify.tryApply modErrTac then return true
         if ← FbmVerify.tryApply powErrTac then return true

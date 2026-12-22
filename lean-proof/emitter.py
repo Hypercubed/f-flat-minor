@@ -5928,6 +5928,63 @@ def _macro_bodies(lean_blocks, sidecar_entries, segments, prove_path):
     return bodies
 
 
+_TOP_LEVEL_DECL_RE = re.compile(
+    r"^[ \t]*(?:@\[[^\]]*\][ \t]*\n[ \t]*)?"
+    r"(?:private[ \t]+|protected[ \t]+|noncomputable[ \t]+|"
+    r"partial[ \t]+|unsafe[ \t]+)*"
+    r"(?:theorem|lemma|def|instance|structure|inductive|class|"
+    r"abbrev|opaque|axiom|example|macro|fbm_ruleset|namespace|"
+    r"section|end|open|variable|attribute|syntax|elab|"
+    r"declare_syntax_cat|infixl?|infixr?|prefix|postfix|"
+    r"notation)\b",
+    re.M)
+
+
+def _proof_macro_body_end(body, off):
+    """End offset (exclusive) of the proof-macro definition at
+    `off`: the close paren matching its `fbm_unscoped (`, so a
+    standalone declaration after the macro is not scanned as part
+    of the macro body. Comments/raw strings are masked first and
+    ordinary string/char literals are skipped, so parens inside
+    them do not unbalance the scan. Falls back to the next
+    top-level declaration (or end of block) when no matching
+    paren is found."""
+    masked = _mask_lean_noncode(body)
+    m = re.search(r"\bfbm_unscoped\s*\(", masked[off:])
+    if m is not None:
+        i = off + m.end() - 1
+        depth = 0
+        while i < len(masked):
+            ch = masked[i]
+            if ch == '"':
+                i += 1
+                while i < len(masked):
+                    if masked[i] == "\\":
+                        i += 2
+                    elif masked[i] == '"':
+                        i += 1
+                        break
+                    else:
+                        i += 1
+                continue
+            if ch == "'" and (i == 0 or not (
+                    masked[i - 1].isalnum()
+                    or masked[i - 1] in "_'")):
+                cm = _CHAR_LITERAL_RE.match(masked, i)
+                if cm is not None:
+                    i = cm.end()
+                    continue
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+            i += 1
+    decl = _TOP_LEVEL_DECL_RE.search(masked, off + 1)
+    return decl.start() if decl is not None else len(body)
+
+
 def _static_findings(ctxs, snap_by_word, macro_bodies, sealed):
     """Static unfolding findings as (owner, form, name, where):
     inline `@by-proof` bodies and snapshot `@by-proof` clauses of
@@ -5945,20 +6002,28 @@ def _static_findings(ctxs, snap_by_word, macro_bodies, sealed):
             if name != own_prog:
                 findings.append((owner, form, name, where))
 
+    scanned_snapshots = set()
     for ctx in ctxs:
         if ctx.by_proof and not ctx.by_proof_macro \
                 and not ctx.by_proof_generated:
             scan_inline(ctx.name, f"{ctx.ln}Prog", ctx.by_proof,
                         "@by-proof body")
         for snap in (snap_by_word or {}).get(ctx.name, []):
+            # One snapshot annotation is shared by every effect
+            # case of its word: scan it once, or a word with two
+            # cases is charged the same static finding twice.
+            # Identity, not text: distinct annotations with the
+            # same clause are distinct findings.
+            if id(snap) in scanned_snapshots:
+                continue
+            scanned_snapshots.add(id(snap))
             if snap.clause_kind == "by-proof" and snap.clause \
                     and not snap.clause_macro:
                 scan_inline(ctx.name, f"{ctx.ln}Prog", snap.clause,
                             "snapshot @by-proof clause")
     for body in macro_bodies:
-        defs_at = list(_proof_macro_defs(body))
-        for i, (macro_name, off) in enumerate(defs_at):
-            end = defs_at[i + 1][1] if i + 1 < len(defs_at) else len(body)
+        for macro_name, off in _proof_macro_defs(body):
+            end = _proof_macro_body_end(body, off)
             for owner, form, name in _audit_static_scan(
                     macro_name, body[off:end], sealed):
                 # Own-body unfolding is exempt (design D1): a

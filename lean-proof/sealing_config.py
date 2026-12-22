@@ -73,8 +73,24 @@ def load(path=None):
         raise SealingConfigError(f"sealing config {path}: {ex}")
     except tomllib.TOMLDecodeError as ex:
         raise SealingConfigError(f"sealing config {path}: {ex}")
+    # Top-level schema: only `[[file]]` entries. An unrecognized
+    # table (`[[files]]`, a stray key) is a config error, never a
+    # silent empty config selecting audit mode and dropping the
+    # configured enforcement/baselines. An explicitly empty
+    # config (no tables, or `file = []`) stays supported.
+    unknown = sorted(set(raw) - {"file"})
+    if unknown:
+        raise SealingConfigError(
+            f"sealing config {path}: unrecognized top-level "
+            f"table(s) {', '.join(repr(u) for u in unknown)} "
+            f"(expected [[file]] entries only)")
+    file_entries = raw.get("file", [])
+    if not isinstance(file_entries, list):
+        raise SealingConfigError(
+            f"sealing config {path}: `file` must be a list of "
+            f"[[file]] tables, got {type(file_entries).__name__}")
     entries = {}
-    for i, entry in enumerate(raw.get("file", [])):
+    for i, entry in enumerate(file_entries):
         where = f"sealing config {path} [[file]] #{i + 1}"
         if not isinstance(entry, dict):
             raise SealingConfigError(f"{where}: not a table")

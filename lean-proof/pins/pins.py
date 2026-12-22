@@ -90,20 +90,35 @@ snapshot.ff — snapshot segment obligations (snapshot task 4.3):
   sealed-enforcement.ff — stage 3 (task 4.3): a shuffle composed
       through its effect mid-chain proves sealed; a caller needing
       more than its callee's contract fails sealed naming the
-      sealed definition, mid-chain and alias-shaped alike.
-      Ambiently all prove. Expected sealed exit code 1.
+      sealed definition, mid-chain and alias-shaped alike. Error
+      effects likewise: an alias to an unannotated `%` word fails
+      sealed naming it, a direct primitive body and a caller
+      composing the callee's error contract prove. Ambiently all
+      prove. Expected sealed exit code 1.
+  sealed-simp.ff — the `tryArithUnfold`/`tryNeGuard` side-goal
+      suffixes use the sealed simp set: goals needing a global
+      `@[simp]` lemma outside the default ruleset fail sealed
+      without a `@ruleset` widening and prove with it; ambiently
+      all prove. Expected sealed exit code 1.
   sealed-body-change-{a,b}.ff — stage 3 (task 4.3): identical
       caller text, callee body changed preserving its `@effect`;
       the sealed caller proves untouched in both variants.
   sealed-static.ff — stage 3 (task 3.4): `@by-proof`/proof-macro
       static unfolding forms are measured debt ambiently and clean
       problems naming the definition under enforcement; own-body
-      unfolding is exempt.
+      unfolding is exempt, a snapshot clause shared by two effect
+      cases is charged once, and a standalone declaration after a
+      proof macro is not attributed to the macro.
   Sealing config pins: sealing.toml selects exactly the four
       audit-clean files enforced; a temp config (FBM_SEALING_CONFIG)
       marking a pin file enforced seals it without the env
       override, and a recorded baseline below the measured debt
       fails the run as a debt increase naming the leaking words.
+      An unrecognized top-level table (`[[files]]`) is a config
+      error, not a silent empty config (an explicitly empty
+      config stays supported), and the audit report matches
+      config entries by resolved path, so an ad-hoc `/tmp/pi.ffp`
+      does not inherit `ff/lib/math/pi.ffp`'s policy by basename.
       The task-4.3 trial-diagnostic pin is deferred with task 3.5
       (bounded trial diagnostics not implemented).
 
@@ -507,8 +522,9 @@ def main():
     out = proc.stdout + proc.stderr
     if proc.returncode == 0:
         failures.append("sealed-enforcement: sealed run must fail "
-                        f"on useinc/aliasinc\n{out}")
-    for word in ("bury", "midw", "incw", "helperw"):
+                        f"on useinc/aliasinc/errcaller\n{out}")
+    for word in ("bury", "midw", "incw", "helperw", "directmod",
+                 "goodmod", "usegood"):
         if not has_ok(out, word):
             failures.append(f"sealed-enforcement: {word} must "
                             f"prove sealed\n{out}")
@@ -517,13 +533,15 @@ def main():
                    "unfolded mid-chain",
                    "not ok 6 - aliasinc:",
                    "sealed definition incwProg may not be unfolded;",
+                   "not ok 7 - errcaller:",
+                   "sealed definition badmodProg may not be unfolded;",
                    "mode=enforced"):
         if needle not in out:
             failures.append(f"sealed-enforcement: missing "
                             f"{needle!r}\n{out}")
-    if out.count("not ok") != 2:
-        failures.append("sealed-enforcement: useinc/aliasinc must "
-                        f"be the only sealed failures\n{out}")
+    if out.count("not ok") != 3:
+        failures.append("sealed-enforcement: useinc/aliasinc/"
+                        f"errcaller must be the only sealed failures\n{out}")
 
     # Callee body change preserving its effect: identical caller,
     # sealed proof untouched in both variants.
@@ -554,9 +572,9 @@ def main():
     if rc != 0 or "not ok" in out:
         failures.append("sealed-static: ambient run must fully "
                         f"prove (rc {rc})\n{out}")
-    if "debt=3" not in out:
+    if "debt=6" not in out:
         failures.append("sealed-static: ambient debt must measure "
-                        f"the static forms (debt=3)\n{out}")
+                        f"the static forms (debt=6)\n{out}")
     proc = subprocess.run(
         [*CHECK, str(HERE / "sealed-static.ff")],
         capture_output=True, text=True, cwd=ROOT, env=sealed_env)
@@ -567,13 +585,46 @@ def main():
     for needle in ("leakw_proof: sealed definition buryProg "
                    "unfolded by `unfold` in proof macro body",
                    "leakmodel: sealed definition ilog2 unfolded "
-                   "by `unfold` in @by-proof body"):
+                   "by `unfold` in @by-proof body",
+                   "snapdup: sealed definition ilog2 unfolded "
+                   "by `unfold` in snapshot @by-proof clause"):
         if needle not in out:
             failures.append(f"sealed-static: missing {needle!r}\n"
                             f"{out}")
     if "ownwProg" in out:
         failures.append("sealed-static: own-body unfolding must "
                         f"be exempt\n{out}")
+    if out.count("snapdup: sealed definition ilog2") != 1:
+        failures.append("sealed-static: snapdup snapshot clause "
+                        "shared by two effect cases must be "
+                        f"reported once\n{out}")
+    if "leakw_proof: sealed definition ilog2" in out:
+        failures.append("sealed-static: standalone pin_helper "
+                        "after the leakw_proof macro must not be "
+                        f"attributed to the macro\n{out}")
+
+    # Sealed simp set in the arith/Ne helper suffixes.
+    rc, out = run_pin("sealed-simp.ff")
+    if rc != 0 or "not ok" in out:
+        failures.append("sealed-simp: ambient run must fully "
+                        f"prove (rc {rc})\n{out}")
+    proc = subprocess.run(
+        [*CHECK, str(HERE / "sealed-simp.ff")],
+        capture_output=True, text=True, cwd=ROOT, env=sealed_env)
+    out = proc.stdout + proc.stderr
+    if proc.returncode == 0:
+        failures.append("sealed-simp: sealed run must fail on "
+                        f"listlen/neguard\n{out}")
+    for word in ("listlen2", "neguard2"):
+        if not has_ok(out, word):
+            failures.append(f"sealed-simp: {word} with @ruleset "
+                            f"widening must prove sealed\n{out}")
+    for needle in ("not ok 1 - listlen:", "not ok 3 - neguard:"):
+        if needle not in out:
+            failures.append(f"sealed-simp: missing {needle!r}\n{out}")
+    if out.count("not ok") != 2:
+        failures.append("sealed-simp: listlen/neguard must be "
+                        f"the only sealed failures\n{out}")
 
     # Sealing config: exactly the audit-clean files enforced, and
     # selection/baseline behaviour via a temp config.
@@ -620,14 +671,62 @@ def main():
         if proc.returncode == 0:
             failures.append("sealing-config: debt above baseline "
                             f"must fail the run\n{out}")
-        for needle in ("debt=3 baseline=0",
+        for needle in ("debt=6 baseline=0",
                        "sealing debt increased for "
                        "lean-proof/pins/sealed-static.ff: "
-                       "debt 3 > baseline 0",
+                       "debt 6 > baseline 0",
                        "# leakw:", "# leakmodel:"):
             if needle not in out:
                 failures.append(f"sealing-config: missing "
                                 f"{needle!r}\n{out}")
+        # Unrecognized top-level table: a config error, never a
+        # silent empty config losing enforcement/baselines. An
+        # explicitly empty config stays supported.
+        cfg.write_text(
+            '[[files]]\npath = "lean-proof/pins/'
+            'sealed-enforcement.ff"\nmode = "enforced"\n'
+            'debt = 0\n')
+        try:
+            sealing_config.load(cfg)
+            failures.append("sealing-config: [[files]] table "
+                            "must be rejected, not read as an "
+                            "empty config")
+        except sealing_config.SealingConfigError as ex:
+            if "unrecognized top-level" not in str(ex) \
+                    or "'files'" not in str(ex):
+                failures.append("sealing-config: [[files]] "
+                                f"rejection must name the table: {ex}")
+        for empty in ("", "file = []\n"):
+            cfg.write_text(empty)
+            if sealing_config.load(cfg) != {}:
+                failures.append("sealing-config: explicitly "
+                                f"empty config {empty!r} must load "
+                                "as no entries")
+        # Audit report: config identity is the resolved path, so
+        # an ad-hoc /tmp/pi.ffp row carries no mode/baseline and
+        # does not merge with ff/lib/math/pi.ffp's row.
+        import json
+        audit = Path(tmp) / "audit.jsonl"
+        rec = {"theorem": "x_effect", "word": "x",
+               "kind": "proven", "sealed_prog": [],
+               "non_direct_callee": [], "model_refs": [],
+               "simp_lemmas": [], "static": []}
+        audit.write_text(
+            json.dumps({**rec, "file": "/tmp/pi.ffp"}) + "\n"
+            + json.dumps({**rec, "file": str(
+                ROOT.parent / "ff/lib/math/pi.ffp")}) + "\n")
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "sealing_audit_report.py"),
+             str(audit)], capture_output=True, text=True, cwd=ROOT)
+        out = proc.stdout + proc.stderr
+        rows = [line for line in out.splitlines()
+                if line.startswith("| pi.ffp |")]
+        if len(rows) != 2 \
+                or "| pi.ffp | ? | 0 | ? | 1 |" not in out \
+                or "| pi.ffp | enforced | 0 | 0 | 1 |" not in out:
+            failures.append("sealing-audit-report: /tmp/pi.ffp "
+                            "must be its own row with no "
+                            f"mode/baseline, got {rows!r}\n{out}")
 
     # Sidecar pins. Each case uses a temporary pair under ff/lib so
     # Lake compiles it on demand, protected by a lock so concurrent

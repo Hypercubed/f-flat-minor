@@ -14,8 +14,15 @@
    exception clause (design D8). `aliasinc` is the
    alias-shaped variant (its whole body is the callee call):
    sealed it must likewise fail naming `incwProg`, not slip
-   through by delta-unfolding its own alias. Expected sealed
-   exit code 1 — `useinc` and `aliasinc` intentionally fail. */
+   through by delta-unfolding its own alias. Error effects
+   (CodeRabbit review of PR #89): `errcaller` aliases the
+   unannotated `badmod` (`%`) and must FAIL sealed naming
+   `badmodProg` — the primitive `SpecErr.mod_err` leaf must not
+   peel through both aliases; `directmod` (direct primitive
+   body) and `usegood` (composing `goodmod`'s error contract
+   from its allowance) prove sealed. Expected sealed exit
+   code 1 — `useinc`, `aliasinc`, and `errcaller`
+   intentionally fail. */
 
 bury: swap q< swap q> ; /* @effect bury: A B C == C A B */
 
@@ -28,3 +35,13 @@ helperw: incw ; /* @effect helperw: N == M when N > 0 ensures M > N */
 useinc: helperw 0 + ; /* @effect useinc: N == M ensures M = N + 1 */
 
 aliasinc: incw ; /* @effect aliasinc: N == M ensures M = N + 1 */
+
+badmod: % ;
+
+errcaller: badmod ; /* @effect errcaller: A B == ERROR when B = 0 */
+
+directmod: % ; /* @effect directmod: A B == ERROR when B = 0 */
+
+goodmod: % ; /* @effect goodmod: A B == ERROR when B = 0 */
+
+usegood: goodmod ; /* @effect usegood: A B == ERROR when B = 0 */

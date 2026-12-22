@@ -39,10 +39,18 @@ def main():
                     or r.get("model_refs") or r.get("static"))
 
     leaking = [r for r in proven if leaks(r)]
+    # File identity is the resolved path, matching
+    # sealing_config.selection(): an ad-hoc /tmp/pi.ffp must not
+    # inherit ff/lib/math/pi.ffp's mode/baseline by basename, and
+    # same-basename files are separate rows. The basename is a
+    # display label only.
+    def file_key(r):
+        return Path(r["file"]).resolve()
+
     by_file = collections.defaultdict(list)
     for r in proven:
-        by_file[Path(r["file"]).name].append(r)
-    clean_files = [f for f, rs in sorted(by_file.items())
+        by_file[file_key(r)].append(r)
+    clean_files = [f.name for f, rs in sorted(by_file.items())
                    if not any(leaks(r) for r in rs)]
     top_prog = collections.Counter(
         p for r in proven for p in r.get("sealed_prog", []))
@@ -79,13 +87,13 @@ def main():
                "sealed Prog | non-direct | model refs | static |")
     out.append("|---|---|---|---|---|---|---|---|---|---|")
     try:
-        config = {Path(e["path"]).name: e
-                  for e in sealing_config.load().values()}
+        # load() keys are already resolved absolute paths.
+        config = sealing_config.load()
     except sealing_config.SealingConfigError:
         config = {}
     all_by_file = collections.defaultdict(list)
     for r in records:
-        all_by_file[Path(r["file"]).name].append(r)
+        all_by_file[file_key(r)].append(r)
     for f in sorted(set(by_file) | set(all_by_file)):
         rs = by_file.get(f, [])
         entry = config.get(f, {})
@@ -96,7 +104,7 @@ def main():
             + len(r.get("static", []))
             for r in all_by_file.get(f, []))
         out.append(
-            f"| {f} | {entry.get('mode', '?')} | {debt} | "
+            f"| {f.name} | {entry.get('mode', '?')} | {debt} | "
             f"{entry.get('debt', '?')} | {len(rs)} | "
             f"{sum(1 for r in rs if leaks(r))} | "
             f"{sum(len(r.get('sealed_prog', [])) for r in rs)} | "
