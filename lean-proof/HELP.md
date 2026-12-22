@@ -202,7 +202,21 @@ Scope (prototype, deliberately small):
     `where` form continues to work unchanged.
     Quotations (v24): a quotation slot is written in brackets.
     `[..R -- ..S]` is a pointer whose body has effect
-    `[..R -- ..S]`; `[B]` is a plain quotation variable; `[a B]`
+    `[..R -- ..S]`; a stack-form slot `[..R v1 .. vk -- ..S]`
+    (bare output rest) emits a bound-rest body hypothesis
+    `hbody : ∀ (qq0 : Stack), Spec B_body (st = vk :: ... ::
+    v1 :: R ∧ qu = qq0 ∧ acts = [] ∧ d = defs) (s' = S ∧
+    q' = qq0 ∧ acts' = [] ∧ d' = defs)` — the slot's named
+    rests are bound and only the queue is quantified, because a
+    combinator like `slip` runs the body with the preserved
+    element riding the queue (`qu = B :: qq`), which a
+    `qu = qq` hypothesis does not cover. (Before 2026-12-22 the
+    translation quantified over fresh input/output stacks,
+    making the hypothesis unsatisfiable for every body; see
+    `openspec/changes/archive/2026-12-22-quotation-body-contracts/`.) Value-form
+    slots (`[A -- C]`, `[..R A B -- ..R C]`) keep their
+    frame-polymorphic hypothesis. `[B]` is a plain quotation
+    variable; `[a B]`
     is cons's output (a quotation built from value `a` and
     quotation `B`). A functional slot `[X -- F X]` (v37) is a
     quotation whose body maps `X :: R` to `(F X) :: X :: R`:
@@ -906,14 +920,19 @@ Bounded trial diagnostics (design D5 — re-running a failing sealed
 proof admitting one candidate at a time to name the missing contract
 fact) are not implemented: a sealed failure names the definition it
 would have peeled, and the fix choice is the preference order above.
-Known blocker: quotation-combinator body contracts
-(`sip`/`bi`-shaped words in `core.ff`) cannot yet compose through
-`slip`'s effect, whose body hypothesis is not supplyable from a
-frame-preserving caller contract; that frame-polymorphic body-
-contract vocabulary gap (or eval-point snapshots) is the recorded
-blocker for core enforcement, with branch/loop/proof-macro shapes
-behind it. `dip` seals because its body contract matches `slip`'s
-shape exactly.
+Quotation-combinator body contracts compose sealed since the
+bound-rest translation above (`slip`/`dip`/`dipd`/`run`/`sip`/
+`sipd`/`bi`/`bi2`/`branch`); the remaining known blocker in that
+family is free-flag `branch` composition: `or_else`/`and_also`
+cannot yet compose sealed, because their flag is only known to be
+0 or 1 and sealed composition would need a case split composing
+each arm and reconciling the `ensures` post. One candidate
+behaviour to know: `branch_effect_1`/`branch_effect_2` are not
+auto-applied while an induction hypothesis (`ih`/`ih_call`) is in
+context — committing them inside an induction skeleton strands
+the recursive literal body (`!`/`__horner` timeout shape), so
+skeletons keep peeling; explicit deps and hand proofs can still
+apply the branch effects.
 
 `@ruleset NAME` clauses (trailing on `@effect`/`@snapshot`, after
 requires/ensures/decreases, before the proof clause, any number; a

@@ -3394,11 +3394,27 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
       (scored.filter (·.1 == 0)).map (·.2) ++
       (scored.filter (·.1 == 1)).map (·.2) ++
       (scored.filter (·.1 == 2)).map (·.2)
+    -- Induction guard (quotation-body-contracts): bound-rest
+    -- `branch_effect_1/2` are genuinely applyable for the first
+    -- time (their old stack-form `hbody` was unsatisfiable, so
+    -- they could never close). Committing them inside an
+    -- induction skeleton strands the recursive literal body and
+    -- times out `!`/`__horner`/`__square_loop2`, where peeling
+    -- `branch`/`choose`/`cond` with the skeleton-decided flag
+    -- proves. Skip branch auto-candidates while an induction
+    -- hypothesis is in context; explicit deps and hand proofs
+    -- can still apply the branch effects.
+    let mut hasIH := false
+    for ldecl in (← getLCtx) do
+      if ldecl.userName == `ih || ldecl.userName == `ih_call then
+        hasIH := true
     for d in cands do
       let s := d.toString
       if s.endsWith "branch_effect_1" then
+        if hasIH then continue
         if !(← FbmVerify.branchOk true) then continue
       else if s.endsWith "branch_effect_2" then
+        if hasIH then continue
         if !(← FbmVerify.branchOk false) then continue
       -- Same-shape only. Fresh lemma metas make this a one-sided
       -- match; the goal program has no metavariables, and failed
