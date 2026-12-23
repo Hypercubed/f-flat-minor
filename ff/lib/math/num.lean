@@ -24,3 +24,5 @@ theorem fact_ne_zero (M : Int) : fact M ≠ 0 := by
     | zero => decide
     | succ k ih => rw [factNat_succ]; exact Int.mul_ne_zero (by omega) ih
   exact hN M.toNat
+
+fbm_ruleset fact_ne_zero_rules [fact_ne_zero, mul_eq_zero]
