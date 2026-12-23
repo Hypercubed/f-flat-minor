@@ -99,7 +99,7 @@
   "line": 45,
   "word": "_atan__core_scaled",
   "clause": "by-axiom",
-  "effect": "_atan__core_scaled: N U V == \u230a10^N * atan_ratio(U, V)\u230b\u2080",
+  "effect": "_atan__core_scaled: N U V == \u230a10^N * atan_ratio(U, V)\u230b\u2080 requires 0 <= U \u2227 0 < V \u2227 5*U <= 2*V",
   "justification": "depends on __parts",
   "category": "prover-gap",
   "refs": [
@@ -256,7 +256,7 @@
   "line": 48,
   "word": "_atanh__core_scaled",
   "clause": "by-axiom",
-  "effect": "_atanh__core_scaled: N U V == \u230a10^N * atanh_ratio(U, V)\u230b\u2080",
+  "effect": "_atanh__core_scaled: N U V == \u230a10^N * atanh_ratio(U, V)\u230b\u2080 requires 0 <= U \u2227 0 < V \u2227 5*U <= 2*V",
   "justification": "depends on __parts",
   "category": "prover-gap",
   "refs": [
