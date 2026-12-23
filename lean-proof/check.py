@@ -206,15 +206,24 @@ def run_lean(lake_bin, lean_bin, lean_path):
             errors.append((pos.get("line", 0), pos.get("column", 0),
                            "sorry warning as error: " + str(obj.get("data", ""))))
         elif obj.get("severity") == "information":
-            m = AXIOMS_RE.match(str(obj.get("data", "")))
+            data = str(obj.get("data", ""))
+            m = re.search(r"' depends on axioms: \[(.*)\]\s*$", data,
+                          re.S)
             if m:
-                axioms_by_name[m.group(1)] = [
+                name = data[:m.start()]
+                if name.startswith("'"):
+                    name = name[1:]
+                axioms_by_name[name] = [
                     x.strip() for x in
-                    re.split(r"[,\n]", m.group(2)) if x.strip()]
+                    re.split(r"[,\n]", m.group(1)) if x.strip()]
             else:
-                m2 = AXIOMS_EMPTY_RE.match(str(obj.get("data", "")))
+                m2 = re.search(r"' does not depend on any axioms\s*$",
+                               data)
                 if m2:
-                    axioms_by_name[m2.group(1)] = []
+                    name = data[:m2.start()]
+                    if name.startswith("'"):
+                        name = name[1:]
+                    axioms_by_name[name] = []
     return errors, proc.stdout, proc.returncode, audit, axioms_by_name
 
 
@@ -367,6 +376,34 @@ def emit_tap(theorems, grouped, problem_lines, unmapped,
         for line in detail:
             print(f"# {line}")
     return n, failed
+
+
+def _mask_quotes(text):
+    """Blank out double-quoted spans (justifications, strings) so a
+    named assumption inside a quoted justification cannot read as a
+    declaration reference."""
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            for k in range(i, j):
+                out.append("\n" if text[k] == "\n" else " ")
+            i = j
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
 
 
 def _decl_blocks(lean_text):
@@ -627,10 +664,15 @@ def main():
                 if owner in failed or owner == failed_name:
                     continue
                 pat = re.compile(r"\b" + re.escape(failed_name) + r"\b")
+                block_scan = _mask_quotes(
+                    _emitter._lean_strip_comments(block))
+                if re.search(r"\b(?:have|let)\s+" + re.escape(failed_name)
+                             + r"\b", block_scan):
+                    continue
                 hit = False
-                for m in pat.finditer(block):
-                    pre = block[max(0, m.start() - 6):m.start()]
-                    post = block[m.end():m.end() + 4]
+                for m in pat.finditer(block_scan):
+                    pre = block_scan[max(0, m.start() - 6):m.start()]
+                    post = block_scan[m.end():m.end() + 4]
                     if re.search(r"have\s+$", pre):
                         continue  # local binder, not the declaration
                     if re.match(r"\s*[:=]", post):

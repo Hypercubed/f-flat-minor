@@ -29,9 +29,19 @@ import sealing_config
 
 
 def main():
-    records = [json.loads(l) for l in Path(sys.argv[1]).read_text().splitlines()
-               if l.strip()]
-    proven = [r for r in records if r["kind"] == "proven"]
+    raw = [json.loads(l) for l in Path(sys.argv[1]).read_text().splitlines()
+           if l.strip()]
+    # A retry appends records rather than replacing them; keep the
+    # last record per declaration so a rerun corrects the report.
+    last = {}
+    for r in raw:
+        key = (r.get("file"), r.get("theorem"), r.get("word"),
+               r.get("kind"))
+        last[key] = r
+    records = list(last.values())
+    rejected = [r for r in records if r.get("tap_verdict") == "failed"]
+    proven = [r for r in records
+              if r["kind"] == "proven" and r.get("tap_verdict") != "failed"]
     static_only = [r for r in records if r["kind"] == "static-only"]
 
     def leaks(r):
@@ -50,8 +60,10 @@ def main():
     by_file = collections.defaultdict(list)
     for r in proven:
         by_file[file_key(r)].append(r)
+    rejected_files = {file_key(r) for r in rejected}
     clean_files = [f.name for f, rs in sorted(by_file.items())
-                   if not any(leaks(r) for r in rs)]
+                   if not any(leaks(r) for r in rs)
+                   and f not in rejected_files]
     top_prog = collections.Counter(
         p for r in proven for p in r.get("sealed_prog", []))
     top_callee = collections.Counter(
@@ -66,6 +78,8 @@ def main():
     out.append("")
     out.append(f"- Theorems audited: {len(proven)} proven "
                f"across {len(by_file)} files")
+    out.append(f"- Closure-rejected (checker verdict failed, excluded "
+               f"from proven and clean-file counts): {len(rejected)}")
     out.append(f"- Leaking theorems: {len(leaking)} "
                f"({len(proven) - len(leaking)} clean)")
     out.append(f"- Clean files (enforceable with no exceptions): "
