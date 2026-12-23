@@ -369,6 +369,34 @@ def emit_tap(theorems, grouped, problem_lines, unmapped,
     return n, failed
 
 
+def _mask_quotes(text):
+    """Blank out double-quoted spans (justifications, strings) so a
+    named assumption inside a quoted justification cannot read as a
+    declaration reference."""
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            for k in range(i, j):
+                out.append("\n" if text[k] == "\n" else " ")
+            i = j
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def _decl_blocks(lean_text):
     """Map each emitted declaration name to its source block (from its
     declaration line to the next declaration line), for the
@@ -627,10 +655,12 @@ def main():
                 if owner in failed or owner == failed_name:
                     continue
                 pat = re.compile(r"\b" + re.escape(failed_name) + r"\b")
+                block_scan = _mask_quotes(
+                    _emitter._lean_strip_comments(block))
                 hit = False
-                for m in pat.finditer(block):
-                    pre = block[max(0, m.start() - 6):m.start()]
-                    post = block[m.end():m.end() + 4]
+                for m in pat.finditer(block_scan):
+                    pre = block_scan[max(0, m.start() - 6):m.start()]
+                    post = block_scan[m.end():m.end() + 4]
                     if re.search(r"have\s+$", pre):
                         continue  # local binder, not the declaration
                     if re.match(r"\s*[:=]", post):
