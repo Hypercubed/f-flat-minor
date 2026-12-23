@@ -1,0 +1,91 @@
+/* Short-circuit split-arm contract pins
+   (short-circuit-contracts): `or_else`/`and_also` state
+   conditional evaluation as decided-arm effects -- the decided
+   arm leaves the second quotation untyped (Q), so no body
+   contract is imposed on a quotation that never runs, and the
+   undecided arm carries the second quotation's contract.
+   Sibling-arm selection by `requires`/`lookup` discharge is
+   what lets both words' arms coexist: `or_else`'s arms match
+   `and_also`'s program shape (differing only in literal
+   bodies), so without selection `and_also`'s ambient proof
+   commits an `or_else` arm and strands its `lookup` goals.
+   `callw`/`callaw` compose sealed through the decided arm
+   with a crashing second quotation; `rewritew` (evaluate
+   both, combine with `or`) cannot prove the decided arm, and
+   `badcallw` shows the same caller through the rewrite
+   failing where `callw` proves; `undw` shows the undecided
+   arm still requiring the second contract (the crashing
+   second quotation runs), while `undokw` proves through it
+   with a benign one. `cdw` is the induction-skeleton branch
+   guard regression. Ambiently and sealed, every word proves
+   except `rewritew`, `badcallw`, and `undw`. */
+
+swapdw: q< swap q> ; /* @effect swapdw: A B C == B A C */
+
+dupdw: q< dup q> ; /* @effect dupdw: A B == A A B */
+
+overw: dupdw swap ; /* @effect overw: A B == A B A */
+
+digw: swapdw swap ; /* @effect digw: A B C == B C A */
+
+buryw: swap swapdw ; /* @effect buryw: A B C == C A B */
+
+rotw: buryw swap ; /* @effect rotw: A B C == C B A */
+
+slipw: q< eval q> ; /* @effect slipw: ..R [..R -- ..S] B == ..S B */
+
+dipw: swap slipw ; /* @effect dipw: ..R A [..R -- ..S] == ..S A */
+
+sipw: overw slipw ; /* @effect sipw: ..R A [..R A -- ..S] == ..S A */
+
+sipdw: [sipw] dipw ; /* @effect sipdw: ..R A [..R A -- ..S] C == ..S A C */
+
+biw: sipdw digw slipw swap ; /* @effect biw: ..R A [A -- C] [A -- D] == ..R C D */
+
+drop2w: drop drop ; /* @effect drop2w: A B == */
+
+choose: rotw [ swap ] ? drop ; /* @effect choose: F A B == X ensures X = if F != 0 then A else B */
+
+branch: choose eval ; /* @effect branch: ..R F [..R -- ..S] [..R -- ..T] == ..S requires F != 0 */ /* @effect branch: ..R F [..R -- ..S] [..R -- ..T] == ..T requires F == 0 */
+
+or_else: [ sipw swap ] dipw swap [ drop2w 1 ] [eval] branch ; /* @effect or_else: A [A -- B] Q == 1 requires B != 0 */ /* @effect or_else: A [A -- B] [A -- C] == C requires B == 0 */
+
+and_also: [ sipw swap ] dipw swap [eval] [ drop2w 0 ] branch ; /* @effect and_also: A [A -- B] Q == 0 requires B == 0 */ /* @effect and_also: A [A -- B] [A -- C] == C requires B != 0 */
+
+/* Generic decided/undecided callers: composition through one
+   arm with both arms in scope (ambiently and in the sealed
+   allowance), selected by requires discharge. */
+genw: or_else ; /* @effect genw: A [A -- B] Q == 1 requires B != 0 */
+
+genaw: and_also ; /* @effect genaw: A [A -- B] Q == 0 requires B == 0 */
+
+genuw: or_else ; /* @effect genuw: A [A -- B] [A -- C] == C requires B == 0 */
+
+/* Concrete callers with a crashing second quotation: the
+   decided arm admits it because it never runs. */
+callw: 7 [drop 1] [drop 1 0 /] or_else ; /* @effect callw: == 1 */
+
+callaw: 7 [drop 0] [drop 1 0 /] and_also ; /* @effect callaw: == 0 */
+
+/* Undecided: the second quotation runs, so its contract is
+   still required -- benign proves, crashing refuses. */
+undokw: 7 [drop 0] [drop 5] or_else ; /* @effect undokw: == 5 */
+
+undw: 7 [drop 0] [drop 1 0 /] or_else ; /* @effect undw: == 1 */
+
+/* Evaluate-both rewrite: cannot prove the decided arm, and
+   the crashing-second caller through it fails. */
+zerow: 0 = ; /* @effect zerow: N == N=0 */
+
+notw: zerow ; /* @effect notw: F == F=0 */
+
+orw: + zerow notw ; /* @effect orw: A B == A+B!=0 */
+
+rewritew: biw orw ; /* @effect rewritew: A [A -- B] Q == 1 requires B != 0 */
+
+badcallw: 7 [drop 1] [drop 1 0 /] rewritew ; /* @effect badcallw: == 1 */
+
+/* Induction-skeleton branch guard regression. */
+decw: 1 - ; /* @effect decw: N == N-1 */
+
+cdw: dup [ decw cdw ] [ drop ] branch ; /* @effect cdw: N == requires 0 <= N @by-induction N - 1 */

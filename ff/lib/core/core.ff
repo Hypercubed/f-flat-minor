@@ -71,13 +71,17 @@ between?: [sort2] dip swap dupd < bury < and ; .inline /* @effect between?: LO H
 /* binary operators */
 bxor: dup2 ~ & rot ~ & | ; /* @effect bxor: A B == A⊕B */
 
-/* short circuit */
-or_else: [ sip swap ] dip swap [ drop2 true ] [eval] branch ; .inline /* @effect or_else: A [A -- B] [A -- C] == F requires (B = 0 ∨ B = 1) ∧ (C = 0 ∨ C = 1) ensures F = if B != 0 then 1 else C */
-and_also: [ sip swap ] dip swap [eval] [ drop2 false ] branch ; .inline /* @effect and_also: A [A -- B] [A -- C] == F requires (B = 0 ∨ B = 1) ∧ (C = 0 ∨ C = 1) ensures F = if B != 0 then C else 0 */
-
 /* branching */
 choose: rot [ swap ] ? drop ; .inline  /* @effect choose: F A B == X ensures X = if F != 0 then A else B */
 branch: choose eval ; .inline /* @effect branch: ..R F [..R -- ..S] [..R -- ..T] == ..S requires F != 0 */ /* @effect branch: ..R F [..R -- ..S] [..R -- ..T] == ..T requires F == 0 */
+
+/* short circuit: split decided-arm effects. The decided arm
+   leaves the second quotation untyped (Q), so no body contract
+   is imposed on a quotation that never runs; the undecided arm
+   carries the second quotation's contract. Callers with an
+   undecided first flag case-split, as with branch. */
+or_else: [ sip swap ] dip swap [ drop2 true ] [eval] branch ; .inline /* @effect or_else: A [A -- B] Q == 1 requires B != 0 */ /* @effect or_else: A [A -- B] [A -- C] == C requires B == 0 */
+and_also: [ sip swap ] dip swap [eval] [ drop2 false ] branch ; .inline /* @effect and_also: A [A -- B] Q == 0 requires B == 0 */ /* @effect and_also: A [A -- B] [A -- C] == C requires B != 0 */
 
 /* stack */
 empty?: depth zero? ; /* @effect empty?: ..R == ..R #R=0 */

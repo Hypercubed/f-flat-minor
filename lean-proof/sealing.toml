@@ -38,6 +38,19 @@
 # seq/atanh/atanh-core record debt 0 in audit
 # mode because they have no proven theorems (every effect is
 # assumed/by-shape) — vacuous, not enforced.
+#
+# Lowered again 2026-12-23 (short-circuit split decided-arm
+# effects for or_else/and_also plus sibling-arm selection by
+# requires/lookup discharge): full-gate audit, 155 proven
+# theorems, 12 leaking / 143 clean, 33 sealed Prog traversals,
+# 4 non-direct applications, 4 model references, 0 static
+# forms, total debt 41 (was 45). Core emptied 4 -> 0 (the
+# free-flag branch case-split was its entire debt) but stays
+# audit, like atan/num: its sealed run still fails on
+# empty?/count (pre-existing, also failing on the pre-split
+# core; exact-post and snapshot-segment reconciliation), so
+# enforcing it would claim a boundary its proofs do not yet
+# respect. No other file's debt moved.
 
 [[file]]
 path = "ff/__tests__/primitives.test.ffp"
@@ -47,7 +60,7 @@ debt = 0
 [[file]]
 path = "ff/lib/core/core.ff"
 mode = "audit"
-debt = 4
+debt = 0
 
 [[file]]
 path = "ff/lib/math/num.ffp"
