@@ -95,10 +95,10 @@ SUMMARY_RE = re.compile(
     r"(\d+) theorem\(s\), (\d+) assumed, (\d+) problem\(s\)")
 # Lean sorry warnings: "declaration uses `sorry`" (explicit sorry/sorryAx
 # in a proof term) in either quoting style, or any warning naming sorryAx.
-_SORRY_WARN_RE = re.compile(r"declaration uses .?sorry|sorryAx", re.I)
+_SORRY_WARN_RE = re.compile(r"declaration uses .?sorry|\bsorryAx\b", re.I)
 # `#print axioms NAME` info messages, appended by check.py per emitted
 # declaration so a sorryAx-dependent theorem can never count as proven.
-AXIOMS_RE = re.compile(r"'([^']+)' depends on axioms: \[(.*)\]")
+AXIOMS_RE = re.compile(r"'([^']+)' depends on axioms: \[(.*)\]", re.S)
 AXIOMS_EMPTY_RE = re.compile(r"'([^']+)' does not depend on any axioms")
 # Generated files import sidecars (ff.lib.* modules) only when the target
 # or an imported/loaded file has a sidecar. Build only those modules (and
@@ -209,7 +209,8 @@ def run_lean(lake_bin, lean_bin, lean_path):
             m = AXIOMS_RE.match(str(obj.get("data", "")))
             if m:
                 axioms_by_name[m.group(1)] = [
-                    x.strip() for x in m.group(2).split(",") if x.strip()]
+                    x.strip() for x in
+                    re.split(r"[,\n]", m.group(2)) if x.strip()]
             else:
                 m2 = AXIOMS_EMPTY_RE.match(str(obj.get("data", "")))
                 if m2:
@@ -547,15 +548,21 @@ def main():
             f.write("\n")
         lean_path = Path(f.name)
 
-    errors, _raw, _lean_rc, audit_lines, axioms_by_name = run_lean(
+    errors, _raw, lean_rc, audit_lines, axioms_by_name = run_lean(
         lake_bin, lean_bin, lean_path)
+    if lean_rc is not None and (lean_rc < 0 or lean_rc > 1):
+        errors.append((0, 0,
+                        f"Lean exited abnormally (rc={lean_rc}); the check "
+                        f"is incomplete"))
 
     # Belt: a sorryAx token surviving into the generated declarations
     # (emitter regression) can never pass silently.
     marker_idx = lean_text.find(DECLARATIONS_MARKER)
     if marker_idx < 0:
         marker_idx = 0
-    if re.search(r"sorryAx|SorryAx", lean_text[marker_idx:]):
+    import emitter as _emitter
+    belt_text = _emitter._lean_strip_comments(lean_text[marker_idx:])
+    if re.search(r"\bsorryAx\b|\bSorryAx\b", belt_text):
         unmapped_early = (0, "generated declarations contain a sorryAx "
                              "token (emitter guard failed)")
     else:
@@ -589,13 +596,23 @@ def main():
         if name in grouped:
             continue
         bad = [a for a in axs
-               if "sorryAx" in a or "SorryAx" in a
+               if a in ("sorryAx", "SorryAx")
                or "native_decide" in a]
         if bad:
             grouped.setdefault(name, []).append(
                 "sorryAx in axiom closure: depends on unsound axiom(s) "
                 + ", ".join(bad)
                 + " (a sorryAx-dependent theorem never counts as proven)")
+    # Uncompleted closure: every emitted declaration must have
+    # produced its #print axioms result; a missing record means Lean
+    # terminated before the closure check finished, and silence must
+    # never read as clean.
+    test_names_set = set(test_names)
+    for name in test_names_set:
+        if name not in axioms_by_name:
+            grouped.setdefault(name, []).append(
+                "axiom-closure result missing (check incomplete; the "
+                "declaration cannot count as proven)")
     # Error-recovery taint: a declaration whose elaboration failed
     # is sorry-repaired by Lean; any later declaration whose proof
     # references it by name inherits the repair even when Lean
@@ -609,8 +626,18 @@ def main():
             for owner, block in decl_blocks.items():
                 if owner in failed or owner == failed_name:
                     continue
-                if re.search(r"\b" + re.escape(failed_name) + r"\b",
-                             block):
+                pat = re.compile(r"\b" + re.escape(failed_name) + r"\b")
+                hit = False
+                for m in pat.finditer(block):
+                    pre = block[max(0, m.start() - 6):m.start()]
+                    post = block[m.end():m.end() + 4]
+                    if re.search(r"have\s+$", pre):
+                        continue  # local binder, not the declaration
+                    if re.match(r"\s*[:=]", post):
+                        continue  # binder annotation/ascription
+                    hit = True
+                    break
+                if hit:
                     grouped.setdefault(owner, []).append(
                         "depends on failed declaration " + failed_name
                         + " (error-recovery sorry repair taints this proof)")
@@ -673,8 +700,12 @@ def main():
                                 "static": hits})
         out_path = os.environ.get("FBM_SEALING_AUDIT_OUT")
         if out_path:
+            failed_names = set(grouped.keys())
             with open(out_path, "a") as f:
                 for rec in records:
+                    rec = dict(rec)
+                    if rec.get("theorem") in failed_names:
+                        rec["tap_verdict"] = "failed"
                     f.write(json.dumps(rec) + "\n")
         elif os.environ.get("FBM_SEALING_AUDIT") == "1":
             leaking = sum(

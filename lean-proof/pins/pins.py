@@ -1127,7 +1127,7 @@ def main():
         if rc == 0 or "forbidden token 'sorryAx'" not in out:
             failures.append("sorryax-clause: sorryAx @by-proof clause not "
                             f"refused at the generator\n{out}")
-        if "ok 1" in out:
+        if has_line(out, "ok 1 - bad"):
             failures.append("sorryax-clause: theorem emitted despite "
                             f"forbidden token\n{out}")
         rc, out = run_pin("sorryax-lean-cheat.ff")
@@ -1153,7 +1153,7 @@ def main():
             failures.append("sorryax-snapshot-compose: composed effect or "
                             "segment not failed with closure attribution"
                             f"\n{out}")
-        if "ok 3 - lie: A B == A" not in out \
+        if not has_line(out, "ok 3 - lie: A B == A") \
                 or '# ASSUMED: segment 1: "trust midpoint"' not in out:
             failures.append("sorryax-snapshot-compose: clean admitted "
                             f"segment word must stay ok\n{out}")
@@ -1162,7 +1162,8 @@ def main():
             failures.append("sorryax-control: legitimate admissions must "
                             f"stay green\n{out}")
         if "# ASSUMED: \"induction parked\"" not in out \
-                or "ok 2 - swapw" not in out:
+                or not has_line(out, "ok 2 - swapw") \
+                or "# proven 1, assumed 1" not in out:
             failures.append("sorryax-control: ASSUMED reporting or true "
                             f"word broken\n{out}")
         # Sidecar channel: a sorryAx cheat theorem beside an .ffp must

@@ -792,6 +792,22 @@ _FORBIDDEN_LEAN_RE = re.compile(
     r"axiomOfChoice|skipKernelTC)\b")
 
 
+def _lean_raw_string_end(text, i):
+    """End index (exclusive) of the raw string starting at i ('r#"...'),
+    or -1 when unterminated. Handles the hash count."""
+    j = i + 1
+    while j < len(text) and text[j] == "#":
+        j += 1
+    if j >= len(text) or text[j] != '"':
+        return -1
+    hashes = j - i - 1
+    term = '"' + "#" * hashes
+    k = text.find(term, j + 1)
+    if k < 0:
+        return len(text)
+    return k + len(term)
+
+
 def _lean_strip_comments(text):
     """Blank out Lean comments (nesting block comments and line
     comments), preserving newlines and string/char literals, so a
@@ -801,6 +817,12 @@ def _lean_strip_comments(text):
     n = len(text)
     while i < n:
         c = text[i]
+        if c == "r" and i + 1 < n and text[i + 1] == "#":
+            end = _lean_raw_string_end(text, i)
+            if end > i:
+                out.append(text[i:end])
+                i = end
+                continue
         if c == '"':
             j = i + 1
             while j < n:
@@ -825,15 +847,18 @@ def _lean_strip_comments(text):
                     depth -= 1
                     j += 2
                 else:
-                    if text[j] == "\n":
-                        out.append("\n")
                     j += 1
-            i = j
+            end = j
+            for k in range(i, end):
+                out.append("\n" if text[k] == "\n" else " ")
+            i = end
             continue
         if text.startswith("--", i):
             j = i
             while j < n and text[j] != "\n":
                 j += 1
+            for k in range(i, j):
+                out.append(" ")
             i = j
             continue
         out.append(c)
