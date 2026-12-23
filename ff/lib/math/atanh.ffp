@@ -13,22 +13,22 @@
 
 __atanh_pos_scaled:
   _atanh__core_scaled
-; /* @effect __atanh_pos_scaled: N U V == ⌊10^N * atanh_ratio(U, V)⌋₀ @by-axiom "depends on _atanh__core_scaled" */ /* n u v (u,v > 0 and u < v) __atanh_pos_scaled == ⌊10ⁿ*atanh(u/v)⌋ */
+; /* @effect __atanh_pos_scaled: N U V == ⌊10^N * atanh_ratio(U, V)⌋₀ requires 0 < U ∧ U < V @by-axiom "depends on _atanh__core_scaled" */ /* n u v (u,v > 0 and u < v) __atanh_pos_scaled == ⌊10ⁿ*atanh(u/v)⌋ */
 
 __finite:
   atan_shared_sign_pair_product
   [ atan_shared_abs_pair __atanh_pos_scaled ] dip
   *
-; /* @effect __finite: N U V == M @by-axiom "sign handling unproven" */ /* signed scaled atanh(u/v) */
+; /* @effect __finite: N U V == M requires |U| < |V| @by-axiom "sign handling unproven" */ /* signed scaled atanh(u/v) */
 
 _atanh__scaled:
   over zero?
   [ atan_shared_num_zero ]
   [ __finite ]
   branch
-; /* @effect _atanh__scaled: N U V == ⌊10^N * atanh_ratio(U, V)⌋₀ @by-axiom "zero dispatch unproven" */ /* n u v _atanh__scaled == ⌊10ⁿ*atanh(u/v)⌋₀ for |u| < |v| */
+; /* @effect _atanh__scaled: N U V == ⌊10^N * atanh_ratio(U, V)⌋₀ requires |U| < |V| @by-axiom "zero dispatch unproven" */ /* n u v _atanh__scaled == ⌊10ⁿ*atanh(u/v)⌋₀ for |u| < |v| */
 
-iatanh: 0 swap 1 _atanh__scaled ; /* @effect iatanh: X == ⌊atanh(X)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */
-natanh: 1 _atanh__scaled ; /* @effect natanh: N X == ⌊10^N * atanh(X)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */
-qatanh: 0 bury _atanh__scaled ; /* @effect qatanh: U V == ⌊atanh_ratio(U, V)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */
-atanh-inv: 1 swap _atanh__scaled ; /* @effect atanh-inv: N X == ⌊10^N * atanh_ratio(1, X)⌋₀ @by-axiom "callee _atanh__scaled is unproven" */
+iatanh: 0 swap 1 _atanh__scaled ; /* @effect iatanh: X == ⌊atanh(X)⌋₀ requires |X| < 1 @by-axiom "callee _atanh__scaled is unproven" */
+natanh: 1 _atanh__scaled ; /* @effect natanh: N X == ⌊10^N * atanh(X)⌋₀ requires |X| < 1 @by-axiom "callee _atanh__scaled is unproven" */
+qatanh: 0 bury _atanh__scaled ; /* @effect qatanh: U V == ⌊atanh_ratio(U, V)⌋₀ requires V != 0 ∧ |U| < |V| @by-axiom "callee _atanh__scaled is unproven" */
+atanh-inv: 1 swap _atanh__scaled ; /* @effect atanh-inv: N X == ⌊10^N * atanh_ratio(1, X)⌋₀ requires 1 < |X| @by-axiom "callee _atanh__scaled is unproven" */
