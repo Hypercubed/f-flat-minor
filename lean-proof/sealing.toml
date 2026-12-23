@@ -64,7 +64,7 @@ debt = 0
 
 [[file]]
 path = "ff/lib/math/num.ffp"
-mode = "audit"
+mode = "enforced"
 debt = 0
 
 [[file]]
