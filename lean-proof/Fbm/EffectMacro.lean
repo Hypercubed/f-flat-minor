@@ -464,6 +464,37 @@ partial def FbmEff.freshSupply (b : String) (taken : List Name) : Name :=
   let n := b.toName
   if n ∉ taken then n else FbmEff.freshSupply (b ++ "_") taken
 
+/-- Manifestly unsatisfiable hypothesis classes, checked before
+    elaboration so a vacuous hypothesis can never make an effect
+    prove. Returns the reason when the hypothesis is unsat. -/
+def FbmEff.unsatReason (hyp : String) : Option String :=
+  let t := (hyp.replace " " "").replace "(" "" |>.replace ")" ""
+  if t == "False" then some "the hypothesis is False"
+  else if t.contains "∧" || t.contains "∨" then none
+  else
+    let litEq := t.splitOn "="
+    if litEq.length == 2 && litEq[0]!.all Char.isDigit
+        && litEq[1]!.all Char.isDigit
+        && litEq[0]! != litEq[1]! then
+      some "contradictory literal equality"
+    else
+      let selfNe := t.splitOn "!="
+      if selfNe.length == 2 && selfNe[0]! == selfNe[1]! then
+        some "self-disequality"
+      else
+        let selfNe2 := t.splitOn "≠"
+        if selfNe2.length == 2 && selfNe2[0]! == selfNe2[1]! then
+          some "self-disequality"
+        else
+          let selfLt := t.splitOn "<"
+          if selfLt.length == 2 && selfLt[0]! == selfLt[1]! then
+            some "strict self comparison"
+          else
+            let selfGt := t.splitOn ">"
+            if selfGt.length == 2 && selfGt[0]! == selfGt[1]! then
+              some "strict self comparison"
+            else none
+
 /-- Quotation declaration: the same statement either proved (`theorem ...
     := by fbm_verify`) or trusted (`axiom`, for per-file verification's
     imported words, which are proven in their own file's run). -/
@@ -504,6 +535,13 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
   let withBndrs : Array (TSyntax `Lean.Parser.Term.bracketedBinder) :=
     withNodes.toArray.map fun n => (⟨n⟩ : TSyntax `Lean.Parser.Term.bracketedBinder)
   let withNames := withNodes.flatMap FbmEff.withBoundNames
+  if let some reqT := req? then
+    if let some why := FbmEff.unsatReason (reqT.raw.reprint.getD "") then
+      throwError m!"fbm_effect: requires hypothesis is manifestly unsatisfiable ({why}); a vacuous hypothesis can never count as proven"
+  for n in withNodes do
+    if let some bt := FbmEff.binderType n then
+      if let some why := FbmEff.unsatReason (bt.reprint.getD "") then
+        throwError m!"fbm_effect: binder hypothesis is manifestly unsatisfiable ({why}); a vacuous hypothesis can never count as proven"
   -- Only `@by-axiom` / `@assume` may ride a quotation shape (as an
   -- axiom, proved in the word's own file); a tactic proof has nothing
   -- to splice into or guide here.
@@ -817,6 +855,13 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
   let withBndrs : Array (TSyntax `Lean.Parser.Term.bracketedBinder) :=
     withNodes.toArray.map fun n => (⟨n⟩ : TSyntax `Lean.Parser.Term.bracketedBinder)
   let withNames := withNodes.flatMap FbmEff.withBoundNames
+  if let some reqT := req? then
+    if let some why := FbmEff.unsatReason (reqT.raw.reprint.getD "") then
+      throwError m!"fbm_effect: requires hypothesis is manifestly unsatisfiable ({why}); a vacuous hypothesis can never count as proven"
+  for n in withNodes do
+    if let some bt := FbmEff.binderType n then
+      if let some why := FbmEff.unsatReason (bt.reprint.getD "") then
+        throwError m!"fbm_effect: binder hypothesis is manifestly unsatisfiable ({why}); a vacuous hypothesis can never count as proven"
   let inMany := stx.getArg 9
   let outMany := stx.getArg 11
   let inElems := if inMany.getNumArgs == 0 then #[] else (inMany.getArg 0).getArgs
@@ -1180,6 +1225,13 @@ def FbmEff.elabInduction (stx thmStx progStx patStx : Syntax) : CommandElabM Uni
   let withBndrs : Array (TSyntax `Lean.Parser.Term.bracketedBinder) :=
     withNodes.toArray.map fun n => (⟨n⟩ : TSyntax `Lean.Parser.Term.bracketedBinder)
   let withNames := withNodes.flatMap FbmEff.withBoundNames
+  if let some reqT := req? then
+    if let some why := FbmEff.unsatReason (reqT.raw.reprint.getD "") then
+      throwError m!"fbm_effect: requires hypothesis is manifestly unsatisfiable ({why}); a vacuous hypothesis can never count as proven"
+  for n in withNodes do
+    if let some bt := FbmEff.binderType n then
+      if let some why := FbmEff.unsatReason (bt.reprint.getD "") then
+        throwError m!"fbm_effect: binder hypothesis is manifestly unsatisfiable ({why}); a vacuous hypothesis can never count as proven"
   let inMany := stx.getArg 9
   let outMany := stx.getArg 11
   let inElems := if inMany.getNumArgs == 0 then #[] else (inMany.getArg 0).getArgs

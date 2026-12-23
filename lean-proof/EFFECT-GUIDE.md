@@ -73,6 +73,8 @@ n->S: 10 swap ^ ; /* @effect n->S: N == 10^N requires 0 <= N */
 
 (`ff/lib/math/arith.ffp`, `ff/lib/math/precision.ffp`.) `requires <cond> else ERROR` states both halves: the word succeeds as stated when `<cond>` holds and fails when it does not. It desugars to two theorems. `else` with anything but `ERROR` is unsupported, and proof clauses cannot be combined with `else ERROR`.
 
+A manifestly unsatisfiable `requires` — `False`-shaped, contradictory literal equalities (`1 = 2`), self-disequality (`A != A`, `A ≠ A`), or strict self comparisons (`A < A`) — is refused up front with a clean problem naming the hypothesis: a vacuous hypothesis can never count as proven, and the same check runs on hand-written `fbm_effect` `with` binders at the macro level.
+
 Write `requires` to exclude exactly the inputs where the claim is false or meaningless — no wider (a needlessly strong `requires` weakens every caller's contract) and no narrower (the proof will refuse, correctly).
 
 ### `ensures` — pinning outputs with equations

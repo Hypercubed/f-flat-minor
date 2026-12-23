@@ -18,6 +18,12 @@ Pins:
   with per-theorem attribution (`sorryAx in axiom closure`), the composed
   effect included; sorryax-control.ff keeps legitimate `@by-axiom`
   admissions green with `# ASSUMED:` reporting.
+  c2-vacuous-requires.ff / c2-vacuous-binder.ff — the vacuous-hypothesis
+  hole (C2): a false effect under `requires False` / `A != A` (emitter
+  path) or a hand-written `fbm_effect` with an unsat `with` binder
+  (macro path) must be refused naming the hypothesis and never count as
+  proven; c2-control.ff keeps legitimate domain requires green and does
+  not flag satisfiable-but-strong conditions.
   caught-false.ff — W3a: a FALSE contract (`mynip` claims swap-drop
       leaves A) must be REFUSED with the residual goal stating the
       falsehood (`GOAL: B = A`); the true control (`mynip2`) must
@@ -1184,6 +1190,46 @@ def main():
                 "contains forbidden token 'sorryAx'") not in outz:
             failures.append("sorryax-sidecar: sorryAx cheat sidecar not "
                             f"refused\n{outz}")
+
+        # Vacuous-hypothesis pins (deep-review C2): manifestly
+        # unsatisfiable requires/binders must be refused naming the
+        # hypothesis and never count as proven; legitimate domain
+        # requires and satisfiable-but-strong conditions stay green.
+        rc, out = run_pin("c2-vacuous-requires.ff")
+        if rc == 0:
+            failures.append("c2-vacuous-requires: unsat requires "
+                            f"accepted\n{out}")
+        if out.count("manifestly unsatisfiable") < 2 \
+                or "requires condition 'False'" not in out \
+                or "requires condition 'A != A'" not in out:
+            failures.append("c2-vacuous-requires: refusals missing or "
+                            f"unnamed\n{out}")
+        if has_line(out, "ok 1 - bad2") or has_line(out, "ok 1 - bad4"):
+            failures.append("c2-vacuous-requires: vacuous theorem "
+                            f"emitted\n{out}")
+        rc, out = run_pin("c2-vacuous-binder.ff")
+        if rc == 0:
+            failures.append("c2-vacuous-binder: unsat binder "
+                            f"accepted\n{out}")
+        if "binder hypothesis is manifestly unsatisfiable" not in out \
+                or "contradictory literal equality" not in out:
+            failures.append("c2-vacuous-binder: binder refusal missing "
+                            f"attribution\n{out}")
+        if not has_line(out, "ok 1 - okword"):
+            failures.append("c2-vacuous-binder: legitimate word beside "
+                            f"the refused decl must stay ok\n{out}")
+        rc, out = run_pin("c2-control.ff")
+        if rc != 0:
+            failures.append("c2-control: legitimate requires must stay "
+                            f"green\n{out}")
+        if "# proven 3, assumed 0" not in out \
+                or not has_line(out, "ok 1 - divw") \
+                or not has_line(out, "ok 3 - negw"):
+            failures.append("c2-control: control accounting or ok lines "
+                            f"broken\n{out}")
+        if "manifestly unsatisfiable" in out:
+            failures.append("c2-control: satisfiable strong condition "
+                            f"falsely flagged\n{out}")
     finally:
         clean_sidecar_dir()
         signal.signal(signal.SIGTERM, prev_sigterm)

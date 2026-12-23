@@ -616,6 +616,11 @@ gone (thin-generator 1.3; see `@by-induction` above):
     [@by-proof (<tac>) | @by-induction <pat> | @by-axiom "<just>" | @assume "<just>"]
     : <ins> == <outs>
 
+`requires` and `with` binders that are manifestly unsatisfiable
+(`False`-shaped, contradictory literal equalities, self-disequality,
+strict self comparisons) are refused before elaboration naming the
+hypothesis; a vacuous hypothesis can never count as proven.
+
 Inputs read bottom-to-top (`A B` means B on top); `..R` / `...`
 frame the rest, `∅` the empty stack, `[Q => ...]` quotation
 slots (code vars ride UPPERCASE). `requires` carries the

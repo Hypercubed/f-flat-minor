@@ -866,6 +866,34 @@ def _lean_strip_comments(text):
     return "".join(out)
 
 
+def _manifestly_unsat_source(text):
+    """Cheap manifestly-unsatisfiable requires classes on the effect
+    source text. Returns the reason, or None."""
+    t = text.strip()
+    if t in ("False", "false"):
+        return "the condition is False"
+    flat = t.replace(" ", "").replace("(", "").replace(")", "")
+    if "∧" in flat or "∨" in flat:
+        return None
+    lit_eq = flat.split("==")
+    if len(lit_eq) == 2 and lit_eq[0].isdigit() and lit_eq[1].isdigit() \
+            and lit_eq[0] != lit_eq[1]:
+        return "contradictory literal equality"
+    lit_eq2 = flat.split("=")
+    if len(lit_eq2) == 2 and lit_eq2[0].isdigit() and lit_eq2[1].isdigit() \
+            and lit_eq2[0] != lit_eq2[1]:
+        return "contradictory literal equality"
+    for sep in ("!=", "≠"):
+        parts = flat.split(sep)
+        if len(parts) == 2 and parts[0] == parts[1]:
+            return "self-disequality"
+    for sep in ("<", ">"):
+        parts = flat.split(sep)
+        if len(parts) == 2 and parts[0] == parts[1]:
+            return "strict self comparison"
+    return None
+
+
 def _check_lean_safe(body, where):
     m = _FORBIDDEN_LEAN_RE.search(_lean_strip_comments(body))
     if m:
@@ -2886,6 +2914,12 @@ class Effect:
                         f"where cannot constrain {lhs!r}, which is an input")
         # `when` / `requires` condition.
         if self.cond is not None:
+            unsat = _manifestly_unsat_source(self.cond)
+            if unsat:
+                return self.problem(
+                    f"requires condition {self.cond!r} is manifestly "
+                    f"unsatisfiable ({unsat}); a vacuous hypothesis can "
+                    f"never count as proven")
             try:
                 self.cond_lean = translate_expr(self.cond)
             except ExprError as ex:
