@@ -858,7 +858,7 @@
   "line": 12,
   "word": "reduce!",
   "clause": "by-axiom",
-  "effect": "reduce!: ..E [A B -- C] == reduce([A B -- C], ..E)",
+  "effect": "reduce!: ..E [A B -- C] == reduce([A B -- C], ..E) requires 1 <= #E",
   "justification": "fold induction over the quotation body is not automated",
   "category": "prover-gap",
   "refs": []
@@ -882,7 +882,7 @@
   "line": 17,
   "word": "__reduce_r",
   "clause": "by-axiom",
-  "effect": "__reduce_r: ..E [A B -- C] == reduce([A B -- C], ..E)",
+  "effect": "__reduce_r: ..E [A B -- C] == reduce([A B -- C], ..E) requires 2 <= #E",
   "justification": "__reduce_r self recursion is unproven",
   "category": "self-recursion",
   "refs": []
@@ -893,7 +893,7 @@
   "line": 18,
   "word": "reduce_r!",
   "clause": "by-axiom",
-  "effect": "reduce_r!: ..E [A B -- C] == reduce([A B -- C], ..E)",
+  "effect": "reduce_r!: ..E [A B -- C] == reduce([A B -- C], ..E) requires 2 <= #E",
   "justification": "__reduce_r callee is unproven",
   "category": "callee-unproven",
   "refs": [
@@ -919,7 +919,7 @@
   "line": 21,
   "word": "__reduce_l",
   "clause": "by-axiom",
-  "effect": "__reduce_l: ..E [A B -- C] == reduceL([A B -- C], ..E)",
+  "effect": "__reduce_l: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E",
   "justification": "__reduce_l self recursion is unproven",
   "category": "self-recursion",
   "refs": []
@@ -930,7 +930,7 @@
   "line": 22,
   "word": "reduce_l!",
   "clause": "by-axiom",
-  "effect": "reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E)",
+  "effect": "reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E",
   "justification": "__reduce_l callee is unproven",
   "category": "callee-unproven",
   "refs": [
@@ -1048,7 +1048,7 @@
   "line": 43,
   "word": "sum!",
   "clause": "by-axiom",
-  "effect": "sum!: ..E == sum(..E)",
+  "effect": "sum!: ..E == sum(..E) requires 1 <= #E",
   "justification": "reduce! callee is unproven",
   "category": "callee-unproven",
   "refs": [
