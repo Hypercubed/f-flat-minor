@@ -406,10 +406,13 @@
   "line": 18,
   "word": "iln",
   "clause": "by-axiom",
-  "effect": "iln: X == \u230alog2(X)\u230b\u2080*\u230a10^20 * ln(2)\u230b\u2080/10^20 requires 0 <= X",
-  "justification": "ilb-based approximation (floor-log2 * floor-ln2 / 10^20), not the true floor of ln",
-  "category": "value-approximation",
-  "refs": []
+  "effect": "iln: X == \u230aln(X)\u230b\u2080 requires 0 < X",
+  "justification": "range-reduced atanh series (b*ln2 + 2*atanh((X-2^b)/(X+2^b))); callees _atanh__scaled/nln2 admitted unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "_atanh__scaled",
+   "nln2"
+  ]
  },
  {
   "id": "ADM-035",

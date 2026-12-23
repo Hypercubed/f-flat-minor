@@ -15,4 +15,4 @@ nln2:
 
 ilb: dup 1 > [ 1 >> ilb ++ ] [ drop 0 ] branch ; /* @effect ilb: N == ⌊log2(N)⌋₀ requires 0 <= N @by-induction N >> 1 */
 ilog: dup 10 >= [ 10 / ilog ++ ] [ drop 0 ] branch ; /* @effect ilog: N == ⌊log10(N)⌋₀ requires 0 <= N @by-induction N / 10 */
-iln: ilb __ln2 * __s / ; /* @effect iln: X == ⌊log2(X)⌋₀*⌊10^20 * ln(2)⌋₀/10^20 requires 0 <= X @by-axiom "ilb-based approximation (floor-log2 * floor-ln2 / 10^20), not the true floor of ln" */
+iln: dup ilb dup 2 swap ^ swap [ dup2 - rot + ] dip bury 40 bury _atanh__scaled 2 * 40 nln2 dig swap * + 40 n->S / ; /* @effect iln: X == ⌊ln(X)⌋₀ requires 0 < X @by-axiom "range-reduced atanh series (b*ln2 + 2*atanh((X-2^b)/(X+2^b))); callees _atanh__scaled/nln2 admitted unproven" */ /* x iln == ⌊ln x⌋ via range-reduced atanh, K = 40 guard digits */

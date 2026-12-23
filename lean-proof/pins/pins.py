@@ -966,12 +966,13 @@ def main():
     if enforced != ["ff/__tests__/primitives.test.ffp",
                     "ff/lib/math/atan-core.ffp",
                     "ff/lib/math/gcd.ffp",
+                    "ff/lib/math/num.ffp",
                     "ff/lib/math/pi.ffp",
                     "ff/lib/math/pred.ffp",
                     "ff/lib/math/primes.ffp",
                     "ff/lib/math/print.ffp"]:
         failures.append("sealing-config: enforced set must be the "
-                        f"seven audit-clean files, got {enforced!r}")
+                        f"eight audit-clean files, got {enforced!r}")
     for entry in entries.values():
         if not (ROOT.parent / entry["path"]).is_file():
             failures.append("sealing-config: entry path does not "
