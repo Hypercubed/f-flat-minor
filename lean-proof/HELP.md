@@ -432,7 +432,8 @@ generator changes — the `@lean`-theorem hook fits the
 existing `tryArithUnfold` pattern instead.
 
 Proof clauses (v37, at the tail of an `@effect`, at most one of
-the three; `sorry`/`admit`/`axiom` rejected up front):
+the three; `sorry`/`admit`/`axiom`/`sorryAx`/`native_decide` and kin
+rejected up front, comments masked):
 `@by-proof <tactic>` replaces the `fbm_verify [...]` proof
 with the given tactic body — an arithmetic bridge (`have` +
 `fbm_verify`), an explicit normalisation (`simp_all`) before
@@ -678,7 +679,9 @@ prepare cannot be deleted before that shared state is decoupled
 prepare-computed fields, not the flags).
 
 `@lean` blocks (v37): `/* @lean ... */` is emitted verbatim
-in file order (same `sorry`/`admit`/`axiom` rejection).
+in file order (same forbidden-token rejection, now including
+`sorryAx`/`SorryAx`/`native_decide`/`ofReduceBool`/`axiomOfChoice`/
+`skipKernelTC`, comments masked).
 
 ## Sidecar Lean files (ff/lib)
 
@@ -720,7 +723,8 @@ file, as pasted `@lean` blocks did; share a module or use unique
 names. Namespaces are a future change.
 - **Safety and diagnostics:** sidecar text — including transitively
 imported `ff.lib.*` Lean-only dependencies — gets the forbidden-token
-check before import (`sorry` / `admit` / `axiom` rejected naming
+check before import (`sorry` / `admit` / `axiom` / `sorryAx` /
+`native_decide` and kin rejected naming
 the offending sidecar file, blocking import of the parent sidecar).
 Proof-macro discovery reads sidecar text with
 the same recognition rule as `@lean`; a macro defined in both
@@ -1034,9 +1038,10 @@ silent pass); defining the same proof macro twice in one
 file is an emitter error naming the macro and both
 definition lines, and no theorem is emitted from the
 ambiguous name; a proof macro no effect references is
-reported as an unused-macro problem; `sorry`/`admit`/`axiom`
+reported as an unused-macro problem; `sorry`/`admit`/`axiom`/
+`sorryAx`/`native_decide` and kin
 in a body are refused upfront by the existing `@lean`
-check. Shadowing is accepted: a proof macro named
+check (comments masked). Shadowing is accepted: a proof macro named
 `fbm_verify` captures `@by-proof fbm_verify` references in
 its file — do not name one after a tactic. The old
 `/* @proof NAME ... */` blocks are removed: a surviving one

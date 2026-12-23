@@ -39,5 +39,5 @@ macro "fake_proof" : tactic => `(tactic| fbm_unscoped ( fbm_verify ))
 */
 inc: 1 + ; /* @effect inc: X == Y ensures Y = X + 1 */
 inc2: inc inc ; /* @effect inc2: X == Y ensures Y = X + 2 @by-proof inc2_proof */
-badinc: 1 + ; /* @effect badinc: X == Y ensures Y = X + 1 @by-proof badname_proof */
+badinc: 2 + ; /* @effect badinc: X == Y ensures Y = X + 2 @by-proof badname_proof */
 inc3: 1 + ; /* @effect inc3: X == Y ensures Y = X + 1 @by-proof helperProg */

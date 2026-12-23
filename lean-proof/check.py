@@ -93,6 +93,13 @@ ASSUMED_RE = re.compile(r"^-- ASSUMED:\s*(.*)$")
 FBM_ASSUME_RE = re.compile(r"@(?:by-axiom|assume)\s+\"((?:[^\"\\\\]|\\\\.)*)\"")
 SUMMARY_RE = re.compile(
     r"(\d+) theorem\(s\), (\d+) assumed, (\d+) problem\(s\)")
+# Lean sorry warnings: "declaration uses `sorry`" (explicit sorry/sorryAx
+# in a proof term) in either quoting style, or any warning naming sorryAx.
+_SORRY_WARN_RE = re.compile(r"declaration uses .?sorry|sorryAx", re.I)
+# `#print axioms NAME` info messages, appended by check.py per emitted
+# declaration so a sorryAx-dependent theorem can never count as proven.
+AXIOMS_RE = re.compile(r"'([^']+)' depends on axioms: \[(.*)\]")
+AXIOMS_EMPTY_RE = re.compile(r"'([^']+)' does not depend on any axioms")
 # Generated files import sidecars (ff.lib.* modules) only when the target
 # or an imported/loaded file has a sidecar. Build only those modules (and
 # their Lean dependencies via Lake) so unrelated fixtures in ff/lib cannot
@@ -163,9 +170,10 @@ def run_generator_stdin(flat_text, generator=GENERATOR, prove_file=None):
 
 
 def run_lean(lake_bin, lean_bin, lean_path):
-    """Run `lake env lean --json` on lean_path from lean-proof/. Returns (errors, raw_stdout, returncode).
+    """Run `lake env lean --json` on lean_path from lean-proof/. Returns (errors, raw_stdout, returncode, audit, axioms_by_name).
 
-    errors is a list of (line, column, message) for severity == "error".
+    errors is a list of (line, column, message) for severity == "error",
+    plus sorry warnings promoted to errors (unsoundness, not style).
     A line that is not JSON is kept as a raw message (defensive: Lean
     should only emit one JSON object per line with --json)."""
     proc = subprocess.run(
@@ -173,6 +181,7 @@ def run_lean(lake_bin, lean_bin, lean_path):
         capture_output=True, text=True, cwd=str(HERE))
     errors = []
     audit = []
+    axioms_by_name = {}
     for line in proc.stdout.splitlines():
         line = line.strip()
         if not line:
@@ -188,7 +197,24 @@ def run_lean(lake_bin, lean_bin, lean_path):
                            obj.get("data", "")))
         elif str(obj.get("data", "")).startswith("FBM_AUDIT\t"):
             audit.append(obj["data"])
-    return errors, proc.stdout, proc.returncode, audit
+        elif obj.get("severity") == "warning" and _SORRY_WARN_RE.search(
+                str(obj.get("data", ""))):
+            # A sorry warning is unsoundness, not style: treat it as
+            # an error so it reaches TAP diagnostics and fails the
+            # test it belongs to instead of being dropped.
+            pos = obj.get("pos") or {}
+            errors.append((pos.get("line", 0), pos.get("column", 0),
+                           "sorry warning as error: " + str(obj.get("data", ""))))
+        elif obj.get("severity") == "information":
+            m = AXIOMS_RE.match(str(obj.get("data", "")))
+            if m:
+                axioms_by_name[m.group(1)] = [
+                    x.strip() for x in m.group(2).split(",") if x.strip()]
+            else:
+                m2 = AXIOMS_EMPTY_RE.match(str(obj.get("data", "")))
+                if m2:
+                    axioms_by_name[m2.group(1)] = []
+    return errors, proc.stdout, proc.returncode, audit, axioms_by_name
 
 
 def parse_theorems(lean_text):
@@ -342,6 +368,44 @@ def emit_tap(theorems, grouped, problem_lines, unmapped,
     return n, failed
 
 
+def _decl_blocks(lean_text):
+    """Map each emitted declaration name to its source block (from its
+    declaration line to the next declaration line), for the
+    error-recovery taint scan."""
+    blocks = {}
+    lean_text = lean_text.split("\n-- @ff-axiom-closure")[0]
+    lines = lean_text.splitlines()
+    matches = []
+    for idx, line in enumerate(lines):
+        m = THEOREM_RE.match(line)
+        if m:
+            matches.append((idx, m.group(1)))
+    boundaries = []
+    for idx, line in enumerate(lines):
+        if THEOREM_RE.match(line):
+            continue
+        if (line.startswith("fbm_audit_thm")
+                or line.startswith("#print axioms")
+                or line.startswith("/-")
+                or line.startswith("--")):
+            boundaries.append(idx)
+    bound_set = set(boundaries)
+    for k, (idx, name) in enumerate(matches):
+        end = matches[k + 1][0] if k + 1 < len(matches) else len(lines)
+        for b in boundaries:
+            if idx < b < end:
+                end = b
+                break
+        block_lines = lines[idx:end]
+        cut = len(block_lines)
+        for j, bl in enumerate(block_lines):
+            if j > 0 and bl.lstrip().startswith(":"):
+                cut = j + 1
+                break
+        blocks[name] = "\n".join(block_lines[:cut])
+    return blocks
+
+
 def debt_of(records):
     """Measured contract debt and leaking-theorem detail from
     audit records: sealed Prog traversals + non-direct callee
@@ -461,14 +525,41 @@ def main():
             sys.stderr.write(build.stderr or "")
             return 1
 
+    theorems = parse_theorems(lean_text)
+    # Axiom-closure scan: append one `#print axioms` per emitted
+    # declaration so a sorryAx-dependent theorem (including one
+    # repaired by Lean error recovery) can never count as proven.
+    # check.py matches the info messages by declaration name, so a
+    # sorryAx in the closure fails exactly that declaration's test.
+    seen = set()
+    print_lines = []
+    for t in theorems:
+        name = t[1]
+        if name and name not in seen:
+            seen.add(name)
+            print_lines.append(f"#print axioms {name}")
     with tempfile.NamedTemporaryFile(prefix="lean-check-", suffix=".lean",
                                      mode="w", delete=False) as f:
         f.write(lean_text)
+        if print_lines:
+            f.write("\n-- @ff-axiom-closure\n")
+            f.write("\n".join(print_lines))
+            f.write("\n")
         lean_path = Path(f.name)
 
-    errors, _raw, _lean_rc, audit_lines = run_lean(
+    errors, _raw, _lean_rc, audit_lines, axioms_by_name = run_lean(
         lake_bin, lean_bin, lean_path)
-    theorems = parse_theorems(lean_text)
+
+    # Belt: a sorryAx token surviving into the generated declarations
+    # (emitter regression) can never pass silently.
+    marker_idx = lean_text.find(DECLARATIONS_MARKER)
+    if marker_idx < 0:
+        marker_idx = 0
+    if re.search(r"sorryAx|SorryAx", lean_text[marker_idx:]):
+        unmapped_early = (0, "generated declarations contain a sorryAx "
+                             "token (emitter guard failed)")
+    else:
+        unmapped_early = None
 
     # Group errors by theorem (several Lean errors can come from
     # one theorem, e.g. bxor's two type mismatches plus the
@@ -483,6 +574,48 @@ def main():
         _gen, theorem = hit[0], hit[1]
         grouped.setdefault(theorem, []).append(message)
 
+    if unmapped_early is not None:
+        unmapped.append(unmapped_early)
+
+    # Axiom-closure failures: a declaration whose axiom closure
+    # contains sorryAx (or a native_decide-generated axiom) is
+    # unsound however it got there -- explicit sorryAx, an @lean or
+    # sidecar cheat theorem, or Lean error recovery repairing a
+    # failed segment lemma. Fail exactly that declaration's test.
+    test_names = [t[1] for t in theorems]
+    for name, axs in axioms_by_name.items():
+        if name not in test_names:
+            continue
+        if name in grouped:
+            continue
+        bad = [a for a in axs
+               if "sorryAx" in a or "SorryAx" in a
+               or "native_decide" in a]
+        if bad:
+            grouped.setdefault(name, []).append(
+                "sorryAx in axiom closure: depends on unsound axiom(s) "
+                + ", ".join(bad)
+                + " (a sorryAx-dependent theorem never counts as proven)")
+    # Error-recovery taint: a declaration whose elaboration failed
+    # is sorry-repaired by Lean; any later declaration whose proof
+    # references it by name inherits the repair even when Lean
+    # reports no error on it. Fail the referencing declaration too.
+    failed = set(grouped.keys())
+    if failed:
+        decl_blocks = _decl_blocks(lean_text)
+        queue = list(failed)
+        while queue:
+            failed_name = queue.pop()
+            for owner, block in decl_blocks.items():
+                if owner in failed or owner == failed_name:
+                    continue
+                if re.search(r"\b" + re.escape(failed_name) + r"\b",
+                             block):
+                    grouped.setdefault(owner, []).append(
+                        "depends on failed declaration " + failed_name
+                        + " (error-recovery sorry repair taints this proof)")
+                    failed.add(owner)
+                    queue.append(owner)
 
     # Sealing audit + contract debt (design D6, task 4.2):
     # collect fbm_audit_thm info lines and emitter static-scan

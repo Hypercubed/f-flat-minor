@@ -1,0 +1,4 @@
+/* Pin (sorryax hole C1): a false effect whose @by-proof clause
+   proves by sorryAx must be refused at the generator with the
+   forbidden-token problem naming the clause; no theorem emitted. */
+bad: swap drop ; /* @effect bad: A B == C ensures C = A @by-proof exact sorryAx _ false */

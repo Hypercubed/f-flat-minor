@@ -787,15 +787,66 @@ def parse_where_clauses(text):
     return out
 
 
-_FORBIDDEN_LEAN_RE = re.compile(r"\b(sorry|admit|axiom)\b")
+_FORBIDDEN_LEAN_RE = re.compile(
+    r"\b(sorry|admit|axiom|sorryAx|SorryAx|native_decide|ofReduceBool|"
+    r"axiomOfChoice|skipKernelTC)\b")
+
+
+def _lean_strip_comments(text):
+    """Blank out Lean comments (nesting block comments and line
+    comments), preserving newlines and string/char literals, so a
+    forbidden-token scan sees code only. Doc comments are comments."""
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            out.append(text[i:j])
+            i = j
+            continue
+        if text.startswith("/-", i):
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if text.startswith("/-", j):
+                    depth += 1
+                    j += 2
+                elif text.startswith("-/", j):
+                    depth -= 1
+                    j += 2
+                else:
+                    if text[j] == "\n":
+                        out.append("\n")
+                    j += 1
+            i = j
+            continue
+        if text.startswith("--", i):
+            j = i
+            while j < n and text[j] != "\n":
+                j += 1
+            i = j
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
 
 
 def _check_lean_safe(body, where):
-    m = _FORBIDDEN_LEAN_RE.search(body)
+    m = _FORBIDDEN_LEAN_RE.search(_lean_strip_comments(body))
     if m:
         raise ValueError(
             f"{where} contains forbidden token {m.group(1)!r} "
-            f"(no sorry / admit / axiom in verbatim Lean)")
+            f"(no sorry / admit / axiom / sorryAx / native_decide in verbatim Lean)")
 
 
 def _split_proof_clauses(body):

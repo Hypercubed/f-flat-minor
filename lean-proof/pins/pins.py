@@ -9,6 +9,15 @@ Pins:
       explicit ensures spelling of the same contract must both
       prove (the emitter elaborates both to the identical
       statement `N == (if (N = 0) then 1 else 0)`).
+  sorryax-clause.ff / sorryax-lean-cheat.ff / sorryax-lean-recover.ff /
+  sorryax-snapshot-compose.ff — the sorryAx hole: a false effect proved by
+  `@by-proof exact sorryAx _ false` (clause token), a cheat theorem inside
+  `@lean` (token) or sorry-repaired by Lean error recovery (no token),
+  and a false snapshot-composed effect whose failed segment lemma Lean
+  error-recovery repairs. Each must be refused at the generator or failed
+  with per-theorem attribution (`sorryAx in axiom closure`), the composed
+  effect included; sorryax-control.ff keeps legitimate `@by-axiom`
+  admissions green with `# ASSUMED:` reporting.
   caught-false.ff — W3a: a FALSE contract (`mynip` claims swap-drop
       leaves A) must be REFUSED with the residual goal stating the
       falsehood (`GOAL: B = A`); the true control (`mynip2`) must
@@ -364,7 +373,7 @@ def main():
         failures.append("snapshot: expected exit 1 (wrong segment "
                         f"must fail), got 0\n{out}")
     for needle in (
-            "# proven 9, assumed 2",
+            "# proven 8, assumed 2",
             "ok 1 - rot: @snapshot 1 (line 11)",
             "ok 3 - rot: A B C == C B A",
             "not ok 4 - wrong: @snapshot 1 (line 13)",
@@ -396,7 +405,13 @@ def main():
     unexpected = [line for line in out.splitlines()
                   if line.startswith("not ok")
                   and not line.startswith(
-                      "not ok 4 - wrong: @snapshot 1 (line 13)")]
+                      "not ok 4 - wrong: @snapshot 1 (line 13)")
+                  and not line.startswith(
+                      "not ok 6 - wrong: A B == A")]
+    if "sorryAx in axiom closure" not in out:
+        failures.append("snapshot: wrong composed effect must fail with "
+                        "axiom-closure attribution (sorry-repaired "
+                        f"segment taints it)\n{out}")
     if unexpected:
         failures.append("snapshot: unexpected failure lines "
                         f"{unexpected!r}\n{out}")
@@ -1103,6 +1118,71 @@ def main():
         if "import ff.lib.pin_sidecar_tmp.trans_root" in proc.stdout:
             failures.append("sidecar-transitive-unsafe: parent sidecar was "
                             f"imported despite unsafe dep\n{out}")
+
+        # sorryAx guard pins (lean sorryAx hole, C1/C2/C3): each
+        # exploit path must be refused or failed with attribution;
+        # the positive control (legitimate @by-axiom admission and a
+        # true default-proved word) stays green.
+        rc, out = run_pin("sorryax-clause.ff")
+        if rc == 0 or "forbidden token 'sorryAx'" not in out:
+            failures.append("sorryax-clause: sorryAx @by-proof clause not "
+                            f"refused at the generator\n{out}")
+        if "ok 1" in out:
+            failures.append("sorryax-clause: theorem emitted despite "
+                            f"forbidden token\n{out}")
+        rc, out = run_pin("sorryax-lean-cheat.ff")
+        if rc == 0 or "forbidden token 'sorryAx'" not in out \
+                or "@lean block" not in out:
+            failures.append("sorryax-lean-cheat: sorryAx cheat theorem in "
+                            f"@lean not refused naming the block\n{out}")
+        rc, out = run_pin("sorryax-lean-recover.ff")
+        if rc == 0:
+            failures.append("sorryax-lean-recover: error-recovered cheat "
+                            f"accepted\n{out}")
+        if "not ok 1 - bad8" not in out \
+                or "sorryAx in axiom closure" not in out:
+            failures.append("sorryax-lean-recover: composed false effect "
+                            "not failed with axiom-closure attribution"
+                            f"\n{out}")
+        rc, out = run_pin("sorryax-snapshot-compose.ff")
+        if rc == 0:
+            failures.append("sorryax-snapshot-compose: false composed "
+                            f"effect accepted\n{out}")
+        if "not ok 6 - lie2: A B == A ensures False" not in out \
+                or "lie2_effect: sorryAx in axiom closure" not in out:
+            failures.append("sorryax-snapshot-compose: composed effect or "
+                            "segment not failed with closure attribution"
+                            f"\n{out}")
+        if "ok 3 - lie: A B == A" not in out \
+                or '# ASSUMED: segment 1: "trust midpoint"' not in out:
+            failures.append("sorryax-snapshot-compose: clean admitted "
+                            f"segment word must stay ok\n{out}")
+        rc, out = run_pin("sorryax-control.ff")
+        if rc != 0:
+            failures.append("sorryax-control: legitimate admissions must "
+                            f"stay green\n{out}")
+        if "# ASSUMED: \"induction parked\"" not in out \
+                or "ok 2 - swapw" not in out:
+            failures.append("sorryax-control: ASSUMED reporting or true "
+                            f"word broken\n{out}")
+        # Sidecar channel: a sorryAx cheat theorem beside an .ffp must
+        # be refused naming the sidecar file (transitive deps too).
+        write_sidecar_case({
+            "zzcheat.lean": SIDECAR_HEADER
+                            + "theorem zzcheat {\u03b1 : Prop} : \u03b1 "
+                              ":= sorryAx _ false\n",
+            "zzroot.lean": SIDECAR_HEADER
+                          + "import ff.lib.pin_sidecar_tmp.zzcheat\n",
+            "zzroot.ffp": "badz: swap drop ; /* @effect badz: A B == C "
+                          "ensures C = A @by-proof exact zzcheat */\n",
+        })
+        proc = subprocess.run([*CHECK, str(SIDECAR_DIR / "zzroot.ffp")],
+                              capture_output=True, text=True, cwd=ROOT)
+        outz = proc.stdout + proc.stderr
+        if ("sidecar file ff/lib/pin_sidecar_tmp/zzcheat.lean "
+                "contains forbidden token 'sorryAx'") not in outz:
+            failures.append("sorryax-sidecar: sorryAx cheat sidecar not "
+                            f"refused\n{outz}")
     finally:
         clean_sidecar_dir()
         signal.signal(signal.SIGTERM, prev_sigterm)
@@ -1125,7 +1205,9 @@ def main():
           "snapshot rot/strong/arm/admitted/final-clause ok, "
           "wrong segment refused, clean problems reported; "
           "sidecar import/rename/edit/unsafe/broken/outside/"
-          "dup-macro/unused-macro/load/transitive-unsafe pins ok")
+          "dup-macro/unused-macro/load/transitive-unsafe pins ok; "
+          "sorryax-clause/lean-cheat/lean-recover/snapshot-compose "
+          "refused or failed with attribution, control green")
     return 0
 
 
