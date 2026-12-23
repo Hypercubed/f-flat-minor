@@ -35,7 +35,8 @@ def main():
     # last record per declaration so a rerun corrects the report.
     last = {}
     for r in raw:
-        key = (r.get("file"), r.get("theorem"), r.get("kind"))
+        key = (r.get("file"), r.get("theorem"), r.get("word"),
+               r.get("kind"))
         last[key] = r
     records = list(last.values())
     rejected = [r for r in records if r.get("tap_verdict") == "failed"]

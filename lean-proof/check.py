@@ -206,15 +206,24 @@ def run_lean(lake_bin, lean_bin, lean_path):
             errors.append((pos.get("line", 0), pos.get("column", 0),
                            "sorry warning as error: " + str(obj.get("data", ""))))
         elif obj.get("severity") == "information":
-            m = AXIOMS_RE.match(str(obj.get("data", "")))
+            data = str(obj.get("data", ""))
+            m = re.search(r"' depends on axioms: \[(.*)\]\s*$", data,
+                          re.S)
             if m:
-                axioms_by_name[m.group(1)] = [
+                name = data[:m.start()]
+                if name.startswith("'"):
+                    name = name[1:]
+                axioms_by_name[name] = [
                     x.strip() for x in
-                    re.split(r"[,\n]", m.group(2)) if x.strip()]
+                    re.split(r"[,\n]", m.group(1)) if x.strip()]
             else:
-                m2 = AXIOMS_EMPTY_RE.match(str(obj.get("data", "")))
+                m2 = re.search(r"' does not depend on any axioms\s*$",
+                               data)
                 if m2:
-                    axioms_by_name[m2.group(1)] = []
+                    name = data[:m2.start()]
+                    if name.startswith("'"):
+                        name = name[1:]
+                    axioms_by_name[name] = []
     return errors, proc.stdout, proc.returncode, audit, axioms_by_name
 
 
@@ -657,6 +666,9 @@ def main():
                 pat = re.compile(r"\b" + re.escape(failed_name) + r"\b")
                 block_scan = _mask_quotes(
                     _emitter._lean_strip_comments(block))
+                if re.search(r"\b(?:have|let)\s+" + re.escape(failed_name)
+                             + r"\b", block_scan):
+                    continue
                 hit = False
                 for m in pat.finditer(block_scan):
                     pre = block_scan[max(0, m.start() - 6):m.start()]

@@ -464,36 +464,48 @@ partial def FbmEff.freshSupply (b : String) (taken : List Name) : Name :=
   let n := b.toName
   if n ∉ taken then n else FbmEff.freshSupply (b ++ "_") taken
 
+/-- Strip one layer of outer parentheses. -/
+def FbmEff.stripOuter (s : String) : String :=
+  if s.startsWith "(" && s.endsWith ")" && s.length >= 2 then
+    ((s.drop 1).take (s.length - 2)).toString
+  else s
+
 /-- Manifestly unsatisfiable hypothesis classes, checked before
     elaboration so a vacuous hypothesis can never make an effect
-    prove. Returns the reason when the hypothesis is unsat. -/
+    prove. Internal parentheses are preserved so grouped operands
+    compare as written. Returns the reason when unsat. -/
 def FbmEff.unsatReason (hyp : String) : Option String :=
-  let t := (hyp.replace " " "").replace "(" "" |>.replace ")" ""
-  if t == "False" then some "the hypothesis is False"
+  let t := hyp.replace " " ""
+  if FbmEff.stripOuter t == "False" then some "the hypothesis is False"
   else if t.contains "∧" || t.contains "∨" then none
   else
     let litEq := t.splitOn "="
-    if litEq.length == 2 && litEq[0]!.all Char.isDigit
-        && litEq[1]!.all Char.isDigit
-        && litEq[0]! != litEq[1]! then
-      some "contradictory literal equality"
+    let litRes : Option String :=
+      if litEq.length == 2 then
+        let l0 := FbmEff.stripOuter litEq[0]!
+        let l1 := FbmEff.stripOuter litEq[1]!
+        if l0.all Char.isDigit && l1.all Char.isDigit && l0 != l1 then
+          some "contradictory literal equality"
+        else none
+      else none
+    if litRes.isSome then litRes
     else
-      let selfNe := t.splitOn "!="
-      if selfNe.length == 2 && selfNe[0]! == selfNe[1]! then
+    let selfNe := t.splitOn "!="
+    if selfNe.length == 2 && selfNe[0]! == selfNe[1]! then
+      some "self-disequality"
+    else
+      let selfNe2 := t.splitOn "≠"
+      if selfNe2.length == 2 && selfNe2[0]! == selfNe2[1]! then
         some "self-disequality"
       else
-        let selfNe2 := t.splitOn "≠"
-        if selfNe2.length == 2 && selfNe2[0]! == selfNe2[1]! then
-          some "self-disequality"
+        let selfLt := t.splitOn "<"
+        if selfLt.length == 2 && selfLt[0]! == selfLt[1]! then
+          some "strict self comparison"
         else
-          let selfLt := t.splitOn "<"
-          if selfLt.length == 2 && selfLt[0]! == selfLt[1]! then
+          let selfGt := t.splitOn ">"
+          if selfGt.length == 2 && selfGt[0]! == selfGt[1]! then
             some "strict self comparison"
-          else
-            let selfGt := t.splitOn ">"
-            if selfGt.length == 2 && selfGt[0]! == selfGt[1]! then
-              some "strict self comparison"
-            else none
+          else none
 
 /-- Quotation declaration: the same statement either proved (`theorem ...
     := by fbm_verify`) or trusted (`axiom`, for per-file verification's

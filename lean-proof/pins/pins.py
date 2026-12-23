@@ -1133,14 +1133,23 @@ def main():
         if rc == 0 or "forbidden token 'sorryAx'" not in out:
             failures.append("sorryax-clause: sorryAx @by-proof clause not "
                             f"refused at the generator\n{out}")
-        if has_line(out, "ok 1 - bad"):
-            failures.append("sorryax-clause: theorem emitted despite "
-                            f"forbidden token\n{out}")
+        proc = subprocess.run([sys.executable, str(ROOT / "emitter.py"),
+                               str(HERE / "sorryax-clause.ff"), "-"],
+                              capture_output=True, text=True, cwd=ROOT)
+        if "bad_effect" in proc.stdout:
+            failures.append("sorryax-clause: theorem still emitted despite "
+                            f"forbidden token\n{proc.stdout}")
         rc, out = run_pin("sorryax-lean-cheat.ff")
         if rc == 0 or "forbidden token 'sorryAx'" not in out \
                 or "@lean block" not in out:
             failures.append("sorryax-lean-cheat: sorryAx cheat theorem in "
                             f"@lean not refused naming the block\n{out}")
+        proc = subprocess.run([sys.executable, str(ROOT / "emitter.py"),
+                               str(HERE / "sorryax-lean-cheat.ff"), "-"],
+                              capture_output=True, text=True, cwd=ROOT)
+        if "theorem cheat" in proc.stdout:
+            failures.append("sorryax-lean-cheat: rejected cheat theorem "
+                            f"still pasted\n{proc.stdout}")
         rc, out = run_pin("sorryax-lean-recover.ff")
         if rc == 0:
             failures.append("sorryax-lean-recover: error-recovered cheat "
@@ -1204,9 +1213,12 @@ def main():
                 or "requires condition 'A != A'" not in out:
             failures.append("c2-vacuous-requires: refusals missing or "
                             f"unnamed\n{out}")
-        if has_line(out, "ok 1 - bad2") or has_line(out, "ok 1 - bad4"):
-            failures.append("c2-vacuous-requires: vacuous theorem "
-                            f"emitted\n{out}")
+        proc = subprocess.run([sys.executable, str(ROOT / "emitter.py"),
+                               str(HERE / "c2-vacuous-requires.ff"), "-"],
+                              capture_output=True, text=True, cwd=ROOT)
+        if "bad2_effect" in proc.stdout or "bad4_effect" in proc.stdout:
+            failures.append("c2-vacuous-requires: vacuous theorem still "
+                            f"emitted\n{proc.stdout}")
         rc, out = run_pin("c2-vacuous-binder.ff")
         if rc == 0:
             failures.append("c2-vacuous-binder: unsat binder "
