@@ -19,7 +19,7 @@ __finite:
   atan_shared_sign_pair_product
   [ atan_shared_abs_pair __atanh_pos_scaled ] dip
   *
-; /* @effect __finite: N U V == M @by-axiom "no atanh spec; sign handling unproven" */ /* signed scaled atanh(u/v) */
+; /* @effect __finite: N U V == M @by-axiom "sign handling unproven" */ /* signed scaled atanh(u/v) */
 
 _atanh__scaled:
   over zero?

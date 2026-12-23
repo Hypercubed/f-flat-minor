@@ -1,0 +1,1118 @@
+[
+ {
+  "id": "ADM-001",
+  "file": "ff/lib/math/ack.ffp",
+  "line": 8,
+  "word": "__F_4",
+  "clause": "by-shape",
+  "effect": "__F_4: N == M",
+  "justification": "tetration 2^^N; hyperoperation spec inexpressible",
+  "category": "spec-missing",
+  "refs": [
+   "hyperoperation"
+  ]
+ },
+ {
+  "id": "ADM-002",
+  "file": "ff/lib/math/ack.ffp",
+  "line": 9,
+  "word": "__F_5",
+  "clause": "by-shape",
+  "effect": "__F_5: N == M",
+  "justification": "pentation 2^^^N; hyperoperation spec inexpressible",
+  "category": "spec-missing",
+  "refs": [
+   "hyperoperation"
+  ]
+ },
+ {
+  "id": "ADM-003",
+  "file": "ff/lib/math/ack.ffp",
+  "line": 17,
+  "word": "__F",
+  "clause": "by-shape",
+  "effect": "__F: M N == F",
+  "justification": "nested branch-of-literals on computed flags; no generator path for internal multi-way dispatch",
+  "category": "shape-notation",
+  "refs": []
+ },
+ {
+  "id": "ADM-004",
+  "file": "ff/lib/math/ack.ffp",
+  "line": 22,
+  "word": "__ackn",
+  "clause": "by-axiom",
+  "effect": "__ackn: M N == F",
+  "justification": "Ackermann recursion is unproven; no Lean spec",
+  "category": "self-recursion",
+  "refs": []
+ },
+ {
+  "id": "ADM-005",
+  "file": "ff/lib/math/ack.ffp",
+  "line": 25,
+  "word": "ack",
+  "clause": "by-axiom",
+  "effect": "ack: M N == F",
+  "justification": "Ackermann recursion is unproven; no Lean spec",
+  "category": "callee-unproven",
+  "refs": [
+   "__ackn"
+  ]
+ },
+ {
+  "id": "ADM-006",
+  "file": "ff/lib/math/atan-core.ffp",
+  "line": 13,
+  "word": "__u2_newp",
+  "clause": "by-axiom",
+  "effect": "__u2_newp: U2 P Q O V2 == U2 P2 V2",
+  "justification": "nested dip/dig quot: checker makes no progress (fbm_verify stuck); traced P2 = Q*V2-P*O*U2 matches tailP",
+  "category": "prover-gap",
+  "refs": []
+ },
+ {
+  "id": "ADM-007",
+  "file": "ff/lib/math/atan-core.ffp",
+  "line": 31,
+  "word": "__tail_loop",
+  "clause": "by-axiom",
+  "effect": "__tail_loop: U V U2 P Q ODD V2 == U V P Q",
+  "justification": "recursive-arm composer doom-loop (see tasks 2.1); tailP/tailQ models now live in atan-core.lean for resume",
+  "category": "tail-loop",
+  "refs": []
+ },
+ {
+  "id": "ADM-008",
+  "file": "ff/lib/math/atan-core.ffp",
+  "line": 38,
+  "word": "__parts",
+  "clause": "by-axiom",
+  "effect": "__parts: N U V == P Q",
+  "justification": "Taylor-series value unproven",
+  "category": "math-unproven",
+  "refs": []
+ },
+ {
+  "id": "ADM-009",
+  "file": "ff/lib/math/atan-core.ffp",
+  "line": 45,
+  "word": "_atan__core_scaled",
+  "clause": "by-axiom",
+  "effect": "_atan__core_scaled: N U V == \u230a10^N * atan_ratio(U, V)\u230b\u2080",
+  "justification": "depends on __parts",
+  "category": "prover-gap",
+  "refs": [
+   "__parts"
+  ]
+ },
+ {
+  "id": "ADM-010",
+  "file": "ff/lib/math/atan.ffp",
+  "line": 20,
+  "word": "__den_zero",
+  "clause": "by-axiom",
+  "effect": "__den_zero: N U V == (if 0<U then 1 else if U<0 then -1 else 0)*(\u230a10^N*pi\u230b\u2080/2)",
+  "justification": "sign of U times half of \u230a10^N\u00b7\u03c0\u230b via Fbm.pi by integer tdiv matching word body; sign and npi callees unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "npi"
+  ]
+ },
+ {
+  "id": "ADM-011",
+  "file": "ff/lib/math/atan.ffp",
+  "line": 22,
+  "word": "__quarter_pi",
+  "clause": "by-axiom",
+  "effect": "__quarter_pi: N == \u230a10^N*pi\u230b\u2080/4",
+  "justification": "quarter of \u230a10^N\u00b7\u03c0\u230b via Fbm.pi by integer tdiv matching word body half_pi then halve; half_pi callee unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "half_pi"
+  ]
+ },
+ {
+  "id": "ADM-012",
+  "file": "ff/lib/math/atan.ffp",
+  "line": 48,
+  "word": "__atan_pos_scaled",
+  "clause": "by-axiom",
+  "effect": "__atan_pos_scaled: N U V == \u230a10^N * atan_ratio(U, V)\u230b\u2080",
+  "justification": "range-reduction identities unproven",
+  "category": "math-unproven",
+  "refs": []
+ },
+ {
+  "id": "ADM-013",
+  "file": "ff/lib/math/atan.ffp",
+  "line": 54,
+  "word": "__finite",
+  "clause": "by-axiom",
+  "effect": "__finite: N U V == M",
+  "justification": "sign handling unproven",
+  "category": "math-unproven",
+  "refs": []
+ },
+ {
+  "id": "ADM-014",
+  "file": "ff/lib/math/atan.ffp",
+  "line": 66,
+  "word": "_atan__scaled",
+  "clause": "by-axiom",
+  "effect": "_atan__scaled: N U V == \u230a10^N * atan_ratio(U, V)\u230b\u2080",
+  "justification": "zero/denominator dispatch unproven",
+  "category": "math-unproven",
+  "refs": []
+ },
+ {
+  "id": "ADM-015",
+  "file": "ff/lib/math/atan.ffp",
+  "line": 68,
+  "word": "iatan",
+  "clause": "by-axiom",
+  "effect": "iatan: X == \u230aatan(X)\u230b\u2080",
+  "justification": "callee _atan__scaled is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "_atan__scaled"
+  ]
+ },
+ {
+  "id": "ADM-016",
+  "file": "ff/lib/math/atan.ffp",
+  "line": 69,
+  "word": "natan",
+  "clause": "by-axiom",
+  "effect": "natan: N X == \u230a10^N * atan(X)\u230b\u2080",
+  "justification": "callee _atan__scaled is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "_atan__scaled"
+  ]
+ },
+ {
+  "id": "ADM-017",
+  "file": "ff/lib/math/atan.ffp",
+  "line": 70,
+  "word": "qatan",
+  "clause": "by-axiom",
+  "effect": "qatan: U V == \u230aatan_ratio(U, V)\u230b\u2080",
+  "justification": "callee _atan__scaled is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "_atan__scaled"
+  ]
+ },
+ {
+  "id": "ADM-018",
+  "file": "ff/lib/math/atan.ffp",
+  "line": 71,
+  "word": "atan-inv",
+  "clause": "by-axiom",
+  "effect": "atan-inv: N X == \u230a10^N * atan_ratio(1, X)\u230b\u2080",
+  "justification": "callee _atan__scaled is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "_atan__scaled"
+  ]
+ },
+ {
+  "id": "ADM-019",
+  "file": "ff/lib/math/atanh-core.ffp",
+  "line": 16,
+  "word": "__u2_newp",
+  "clause": "by-axiom",
+  "effect": "__u2_newp: U2 P Q O V2 == U2 P2 V2",
+  "justification": "nested dip/dig quot: checker times out at whnf; traced P2 = Q*V2+P*O*U2 matches tailP",
+  "category": "prover-gap",
+  "refs": []
+ },
+ {
+  "id": "ADM-020",
+  "file": "ff/lib/math/atanh-core.ffp",
+  "line": 34,
+  "word": "__tail_loop",
+  "clause": "by-axiom",
+  "effect": "__tail_loop: U V U2 P Q ODD V2 == U V P Q",
+  "justification": "recursive countdown by 2 on ODD; atanh-series proof unproven",
+  "category": "tail-loop",
+  "refs": []
+ },
+ {
+  "id": "ADM-021",
+  "file": "ff/lib/math/atanh-core.ffp",
+  "line": 41,
+  "word": "__parts",
+  "clause": "by-axiom",
+  "effect": "__parts: N U V == P Q",
+  "justification": "Taylor-series value unproven",
+  "category": "math-unproven",
+  "refs": []
+ },
+ {
+  "id": "ADM-022",
+  "file": "ff/lib/math/atanh-core.ffp",
+  "line": 48,
+  "word": "_atanh__core_scaled",
+  "clause": "by-axiom",
+  "effect": "_atanh__core_scaled: N U V == \u230a10^N * atanh_ratio(U, V)\u230b\u2080",
+  "justification": "depends on __parts",
+  "category": "prover-gap",
+  "refs": [
+   "__parts"
+  ]
+ },
+ {
+  "id": "ADM-023",
+  "file": "ff/lib/math/atanh.ffp",
+  "line": 16,
+  "word": "__atanh_pos_scaled",
+  "clause": "by-axiom",
+  "effect": "__atanh_pos_scaled: N U V == \u230a10^N * atanh_ratio(U, V)\u230b\u2080",
+  "justification": "depends on _atanh__core_scaled",
+  "category": "callee-unproven",
+  "refs": [
+   "_atanh__core_scaled"
+  ]
+ },
+ {
+  "id": "ADM-024",
+  "file": "ff/lib/math/atanh.ffp",
+  "line": 22,
+  "word": "__finite",
+  "clause": "by-axiom",
+  "effect": "__finite: N U V == M",
+  "justification": "sign handling unproven",
+  "category": "math-unproven",
+  "refs": []
+ },
+ {
+  "id": "ADM-025",
+  "file": "ff/lib/math/atanh.ffp",
+  "line": 29,
+  "word": "_atanh__scaled",
+  "clause": "by-axiom",
+  "effect": "_atanh__scaled: N U V == \u230a10^N * atanh_ratio(U, V)\u230b\u2080",
+  "justification": "zero dispatch unproven",
+  "category": "math-unproven",
+  "refs": []
+ },
+ {
+  "id": "ADM-026",
+  "file": "ff/lib/math/atanh.ffp",
+  "line": 31,
+  "word": "iatanh",
+  "clause": "by-axiom",
+  "effect": "iatanh: X == \u230aatanh(X)\u230b\u2080",
+  "justification": "callee _atanh__scaled is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "_atanh__scaled"
+  ]
+ },
+ {
+  "id": "ADM-027",
+  "file": "ff/lib/math/atanh.ffp",
+  "line": 32,
+  "word": "natanh",
+  "clause": "by-axiom",
+  "effect": "natanh: N X == \u230a10^N * atanh(X)\u230b\u2080",
+  "justification": "callee _atanh__scaled is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "_atanh__scaled"
+  ]
+ },
+ {
+  "id": "ADM-028",
+  "file": "ff/lib/math/atanh.ffp",
+  "line": 33,
+  "word": "qatanh",
+  "clause": "by-axiom",
+  "effect": "qatanh: U V == \u230aatanh_ratio(U, V)\u230b\u2080",
+  "justification": "callee _atanh__scaled is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "_atanh__scaled"
+  ]
+ },
+ {
+  "id": "ADM-029",
+  "file": "ff/lib/math/atanh.ffp",
+  "line": 34,
+  "word": "atanh-inv",
+  "clause": "by-axiom",
+  "effect": "atanh-inv: N X == \u230a10^N * atanh_ratio(1, X)\u230b\u2080",
+  "justification": "callee _atanh__scaled is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "_atanh__scaled"
+  ]
+ },
+ {
+  "id": "ADM-030",
+  "file": "ff/lib/math/gcd.ffp",
+  "line": 3,
+  "word": "__t",
+  "clause": "assume",
+  "effect": "__t: A B == gcd(A,B) 0",
+  "justification": "remainder-decrease needs well-founded induction beyond N-1/R.length patterns (same as gcd)",
+  "category": "induction-pattern",
+  "refs": [
+   "gcd"
+  ]
+ },
+ {
+  "id": "ADM-031",
+  "file": "ff/lib/math/gcd.ffp",
+  "line": 5,
+  "word": "gcd",
+  "clause": "assume",
+  "effect": "gcd: A B == gcd(A,B)",
+  "justification": "remainder-decrease needs well-founded induction beyond N-1/R.length patterns",
+  "category": "callee-unproven",
+  "refs": [
+   "__t"
+  ]
+ },
+ {
+  "id": "ADM-032",
+  "file": "ff/lib/math/log.ffp",
+  "line": 7,
+  "word": "__ln2",
+  "clause": "by-axiom",
+  "effect": "__ln2: == \u230a10^20 * ln(2)\u230b\u2080",
+  "justification": "literal equals real floor unproven",
+  "category": "literal-floor",
+  "refs": []
+ },
+ {
+  "id": "ADM-033",
+  "file": "ff/lib/math/log.ffp",
+  "line": 14,
+  "word": "nln2",
+  "clause": "by-axiom",
+  "effect": "nln2: N == \u230a10^N * ln(2)\u230b\u2080",
+  "justification": "atanh-series value unproven (callee atanh-inv also unproven)",
+  "category": "callee-unproven",
+  "refs": [
+   "atanh-inv"
+  ]
+ },
+ {
+  "id": "ADM-034",
+  "file": "ff/lib/math/log.ffp",
+  "line": 18,
+  "word": "iln",
+  "clause": "by-axiom",
+  "effect": "iln: X == \u230alog2(X)\u230b\u2080*\u230a10^20 * ln(2)\u230b\u2080/10^20 requires 0 <= X",
+  "justification": "ilb-based approximation (floor-log2 * floor-ln2 / 10^20), not the true floor of ln",
+  "category": "value-approximation",
+  "refs": []
+ },
+ {
+  "id": "ADM-035",
+  "file": "ff/lib/math/num.ffp",
+  "line": 10,
+  "word": "^^",
+  "clause": "by-shape",
+  "effect": "^^: A B == T",
+  "justification": "hyperoperation spec inexpressible; nested-times beyond composer",
+  "category": "spec-missing",
+  "refs": [
+   "hyperoperation"
+  ]
+ },
+ {
+  "id": "ADM-036",
+  "file": "ff/lib/math/num.ffp",
+  "line": 11,
+  "word": "^^^",
+  "clause": "by-shape",
+  "effect": "^^^: A B == P",
+  "justification": "hyperoperation spec inexpressible; nested-times beyond composer",
+  "category": "spec-missing",
+  "refs": [
+   "hyperoperation"
+  ]
+ },
+ {
+  "id": "ADM-037",
+  "file": "ff/lib/math/pi.ffp",
+  "line": 12,
+  "word": "npi",
+  "clause": "by-axiom",
+  "effect": "npi: N == \u230a10^N*pi\u230b\u2080",
+  "justification": "value \u230a10^N\u00b7\u03c0\u230b via Fbm.pi; Machin computation via _atan__core_scaled unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "_atan__core_scaled"
+  ]
+ },
+ {
+  "id": "ADM-038",
+  "file": "ff/lib/math/pi.ffp",
+  "line": 16,
+  "word": "tau",
+  "clause": "by-axiom",
+  "effect": "tau: N == \u230a10^N*(2*pi)\u230b\u2080",
+  "justification": "value \u230a10^N\u00b72\u00b7\u03c0\u230b via Fbm.pi; npi callee unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "npi"
+  ]
+ },
+ {
+  "id": "ADM-039",
+  "file": "ff/lib/math/pi.ffp",
+  "line": 20,
+  "word": "half_pi",
+  "clause": "by-axiom",
+  "effect": "half_pi: N == \u230a10^N*pi\u230b\u2080/2",
+  "justification": "half of \u230a10^N\u00b7\u03c0\u230b via Fbm.pi by integer tdiv matching word body npi then halve; npi callee unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "npi"
+  ]
+ },
+ {
+  "id": "ADM-040",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 15,
+  "word": "__factor_by_2",
+  "clause": "by-axiom",
+  "effect": "__factor_by_2: N == D S",
+  "justification": "recursive factor-out loop; __(factor_by_2) is a parenthesized internal word with no effect",
+  "category": "callee-unannotated",
+  "refs": [
+   "__(factor_by_2)"
+  ]
+ },
+ {
+  "id": "ADM-041",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 17,
+  "word": "__nrand",
+  "clause": "by-shape",
+  "effect": "__nrand: LO HI == R",
+  "justification": "inlines rand oracle primitive; IO word inside a defined word",
+  "category": "io-oracle",
+  "refs": []
+ },
+ {
+  "id": "ADM-042",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 27,
+  "word": "__(powmod_loop)",
+  "clause": "by-axiom",
+  "effect": "__(powmod_loop): ACC A D == ACC2",
+  "justification": "modular exponentiation loop step; n lives on the queue (unmodeled); result not provable",
+  "category": "queue-unmodeled",
+  "refs": []
+ },
+ {
+  "id": "ADM-043",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 31,
+  "word": "__powmod",
+  "clause": "by-axiom",
+  "effect": "__powmod: N D A == N R",
+  "justification": "modular exponentiation loop; callee __(powmod_loop) admitted (loop step unproven)",
+  "category": "callee-unproven",
+  "refs": [
+   "__(powmod_loop)"
+  ]
+ },
+ {
+  "id": "ADM-044",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 50,
+  "word": "__inner_witness",
+  "clause": "by-axiom",
+  "effect": "__inner_witness: S N X == B",
+  "justification": "recursive witness loop; __(inner_witness_loop) is a parenthesized internal word with no effect",
+  "category": "callee-unannotated",
+  "refs": [
+   "__(inner_witness_loop)"
+  ]
+ },
+ {
+  "id": "ADM-045",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 58,
+  "word": "__witness_seed",
+  "clause": "by-shape",
+  "effect": "__witness_seed: N == S N R",
+  "justification": "inlines rand oracle via __nrand; IO word inside a defined word",
+  "category": "io-oracle",
+  "refs": [
+   "__nrand"
+  ]
+ },
+ {
+  "id": "ADM-046",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 62,
+  "word": "__witness_trivial?",
+  "clause": "by-shape",
+  "effect": "__witness_trivial?: S N X == S N X B",
+  "justification": "or_else form restored from main; dup/or rewrite dropped X and broke prime?; fbm_verify stalls on split goals",
+  "category": "shape-notation",
+  "refs": [
+   "or",
+   "or_else",
+   "and",
+   "prime?",
+   "X"
+  ]
+ },
+ {
+  "id": "ADM-047",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 66,
+  "word": "__witness_composite",
+  "clause": "by-axiom",
+  "effect": "__witness_composite: S N X == B",
+  "justification": "__(inner_witness_loop) is a parenthesized internal word; composite flag not provable",
+  "category": "callee-unannotated",
+  "refs": [
+   "__(inner_witness_loop)"
+  ]
+ },
+ {
+  "id": "ADM-048",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 77,
+  "word": "__witness_loop",
+  "clause": "by-axiom",
+  "effect": "__witness_loop: N == B",
+  "justification": "__witness_seed/__witness_composite callees are unproven; probabilistic Miller-Rabin round",
+  "category": "callee-unproven",
+  "refs": [
+   "__witness_composite",
+   "__witness_seed"
+  ]
+ },
+ {
+  "id": "ADM-049",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 79,
+  "word": "__witness_loop2",
+  "clause": "by-axiom",
+  "effect": "__witness_loop2: N == B",
+  "justification": "probabilistic second Miller-Rabin round; __witness_loop callee is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "__witness_loop"
+  ]
+ },
+ {
+  "id": "ADM-050",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 85,
+  "word": "__trial",
+  "clause": "by-axiom",
+  "effect": "__trial: N == B",
+  "justification": "trial division loop; __(trial) is a parenthesized internal word with no effect",
+  "category": "callee-unannotated",
+  "refs": [
+   "__(trial)"
+  ]
+ },
+ {
+  "id": "ADM-051",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 87,
+  "word": "__(next)",
+  "clause": "by-axiom",
+  "effect": "__(next): N == M",
+  "justification": "recursive next-prime search; prime? callee is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "prime?"
+  ]
+ },
+ {
+  "id": "ADM-052",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 88,
+  "word": "__next",
+  "clause": "by-axiom",
+  "effect": "__next: N == M",
+  "justification": "recursive next-prime search; callee __(next) admitted",
+  "category": "callee-unproven",
+  "refs": [
+   "__(next)"
+  ]
+ },
+ {
+  "id": "ADM-053",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 95,
+  "word": "maybe_prime?",
+  "clause": "by-axiom",
+  "effect": "maybe_prime?: N == B",
+  "justification": "probabilistic Miller-Rabin screen; primality predicate unproven",
+  "category": "spec-missing",
+  "refs": [
+   "primality"
+  ]
+ },
+ {
+  "id": "ADM-054",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 103,
+  "word": "prime?",
+  "clause": "by-axiom",
+  "effect": "prime?: N == B",
+  "justification": "exact primality via probabilistic screen plus trial division; primality predicate unproven",
+  "category": "spec-missing",
+  "refs": [
+   "primality"
+  ]
+ },
+ {
+  "id": "ADM-055",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 108,
+  "word": "next-prime",
+  "clause": "by-axiom",
+  "effect": "next-prime: N == M",
+  "justification": "next prime; __next callee is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "__next"
+  ]
+ },
+ {
+  "id": "ADM-056",
+  "file": "ff/lib/math/primes.ffp",
+  "line": 110,
+  "word": "th-prime",
+  "clause": "by-axiom",
+  "effect": "th-prime: N == M",
+  "justification": "Nth prime; next-prime callee is unproven; primality predicate unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "next-prime"
+  ]
+ },
+ {
+  "id": "ADM-057",
+  "file": "ff/lib/math/print.ffp",
+  "line": 6,
+  "word": "__dot",
+  "clause": "by-axiom",
+  "effect": "__dot: ==",
+  "justification": "prints only; IO not modeled",
+  "category": "io-oracle",
+  "refs": []
+ },
+ {
+  "id": "ADM-058",
+  "file": "ff/lib/math/print.ffp",
+  "line": 7,
+  "word": "__zero",
+  "clause": "by-axiom",
+  "effect": "__zero: ==",
+  "justification": "prints only; IO not modeled",
+  "category": "io-oracle",
+  "refs": []
+ },
+ {
+  "id": "ADM-059",
+  "file": "ff/lib/math/print.ffp",
+  "line": 9,
+  "word": "__putn0",
+  "clause": "by-axiom",
+  "effect": "__putn0: X N ==",
+  "justification": "prints only; IO not modeled",
+  "category": "io-oracle",
+  "refs": []
+ },
+ {
+  "id": "ADM-060",
+  "file": "ff/lib/math/print.ffp",
+  "line": 10,
+  "word": "nputn",
+  "clause": "by-axiom",
+  "effect": "nputn: X N ==",
+  "justification": "prints only; IO not modeled",
+  "category": "io-oracle",
+  "refs": []
+ },
+ {
+  "id": "ADM-061",
+  "file": "ff/lib/math/print.ffp",
+  "line": 12,
+  "word": "__slash",
+  "clause": "by-axiom",
+  "effect": "__slash: ==",
+  "justification": "prints only; IO not modeled",
+  "category": "io-oracle",
+  "refs": []
+ },
+ {
+  "id": "ADM-062",
+  "file": "ff/lib/math/print.ffp",
+  "line": 13,
+  "word": "qputn",
+  "clause": "by-axiom",
+  "effect": "qputn: ... U V == ... { prints U V }",
+  "justification": "prints only; IO not modeled",
+  "category": "io-oracle",
+  "refs": []
+ },
+ {
+  "id": "ADM-063",
+  "file": "ff/lib/math/sqrt.ffp",
+  "line": 5,
+  "word": "__base",
+  "clause": "assume",
+  "effect": "__base: N == 2*\u230asqrt(N>>2)\u230b\u2080 requires 0 <= N",
+  "justification": "same n/4 strong induction as __next (mutual cluster: neither member proves without it)",
+  "category": "induction-pattern",
+  "refs": [
+   "__next"
+  ]
+ },
+ {
+  "id": "ADM-064",
+  "file": "ff/lib/math/sqrt.ffp",
+  "line": 21,
+  "word": "__next",
+  "clause": "assume",
+  "effect": "__next: N == \u230asqrt(N)\u230b\u2080 requires 0 <= N",
+  "justification": "strong induction on n with n/4 step beyond N-1/R.length patterns",
+  "category": "induction-pattern",
+  "refs": [
+   "n/4"
+  ]
+ },
+ {
+  "id": "ADM-065",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 3,
+  "word": "unit",
+  "clause": "by-shape",
+  "effect": "unit: A == [ A ]",
+  "justification": "output is a newly-created quotation; the macro rejects the cons_out form",
+  "category": "shape-notation",
+  "refs": []
+ },
+ {
+  "id": "ADM-066",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 4,
+  "word": "stack",
+  "clause": "by-shape",
+  "effect": "stack: ..R == [..R]",
+  "justification": "output is a newly-created quotation built by repeated cons",
+  "category": "shape-notation",
+  "refs": []
+ },
+ {
+  "id": "ADM-067",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 5,
+  "word": "in",
+  "clause": "by-shape",
+  "effect": "in: [..F -- ..F ..O] == [..X -- ..X ..O]",
+  "justification": "output is a newly-created quotation (collected sequence)",
+  "category": "shape-notation",
+  "refs": []
+ },
+ {
+  "id": "ADM-068",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 6,
+  "word": "pair",
+  "clause": "by-shape",
+  "effect": "pair: A B == [A B]",
+  "justification": "output is a nested cons; the emitter cons_out form does not nest",
+  "category": "shape-notation",
+  "refs": [
+   "not"
+  ]
+ },
+ {
+  "id": "ADM-069",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 7,
+  "word": "compose",
+  "clause": "by-shape",
+  "effect": "compose: [..F -- ..S] [..S -- ..T] == [..F -- ..T]",
+  "justification": "output is a nested cons; the emitter cons_out form does not nest",
+  "category": "shape-notation",
+  "refs": [
+   "not"
+  ]
+ },
+ {
+  "id": "ADM-070",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 12,
+  "word": "reduce!",
+  "clause": "by-axiom",
+  "effect": "reduce!: ..E [A B -- C] == reduce([A B -- C], ..E)",
+  "justification": "fold induction over the quotation body is not automated",
+  "category": "prover-gap",
+  "refs": []
+ },
+ {
+  "id": "ADM-071",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 15,
+  "word": "last!",
+  "clause": "by-axiom",
+  "effect": "last!: ..E L == L",
+  "justification": "frame-clearing composition is not automated",
+  "category": "prover-gap",
+  "refs": [
+   "not"
+  ]
+ },
+ {
+  "id": "ADM-072",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 17,
+  "word": "__reduce_r",
+  "clause": "by-axiom",
+  "effect": "__reduce_r: ..E [A B -- C] == reduce([A B -- C], ..E)",
+  "justification": "__reduce_r self recursion is unproven",
+  "category": "self-recursion",
+  "refs": []
+ },
+ {
+  "id": "ADM-073",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 18,
+  "word": "reduce_r!",
+  "clause": "by-axiom",
+  "effect": "reduce_r!: ..E [A B -- C] == reduce([A B -- C], ..E)",
+  "justification": "__reduce_r callee is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "__reduce_r"
+  ]
+ },
+ {
+  "id": "ADM-074",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 19,
+  "word": "foldr!",
+  "clause": "by-axiom",
+  "effect": "foldr!: ..E [A B -- C] Z == foldr([A B -- C], ..E, Z)",
+  "justification": "reduce_r! callee is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "reduce_r!"
+  ]
+ },
+ {
+  "id": "ADM-075",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 21,
+  "word": "__reduce_l",
+  "clause": "by-axiom",
+  "effect": "__reduce_l: ..E [A B -- C] == reduceL([A B -- C], ..E)",
+  "justification": "__reduce_l self recursion is unproven",
+  "category": "self-recursion",
+  "refs": []
+ },
+ {
+  "id": "ADM-076",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 22,
+  "word": "reduce_l!",
+  "clause": "by-axiom",
+  "effect": "reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E)",
+  "justification": "__reduce_l callee is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "__reduce_l"
+  ]
+ },
+ {
+  "id": "ADM-077",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 23,
+  "word": "foldl!",
+  "clause": "by-axiom",
+  "effect": "foldl!: ..E [A B -- C] Z == foldl([A B -- C], ..E, Z)",
+  "justification": "reduce_l! callee is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "reduce_l!"
+  ]
+ },
+ {
+  "id": "ADM-078",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 34,
+  "word": "map",
+  "clause": "by-shape",
+  "effect": "map: [..A] [A -- B] == [..B]",
+  "justification": "output is a newly-created quotation (mapped sequence)",
+  "category": "shape-notation",
+  "refs": []
+ },
+ {
+  "id": "ADM-079",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 35,
+  "word": "first",
+  "clause": "by-shape",
+  "effect": "first: [H ..T] == H",
+  "justification": "output projects a value from the input quotation; no value-projection shape is automated",
+  "category": "shape-notation",
+  "refs": []
+ },
+ {
+  "id": "ADM-080",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 36,
+  "word": "tail",
+  "clause": "by-shape",
+  "effect": "tail: [H ..T] == [..T]",
+  "justification": "output is a newly-created quotation (tail sequence)",
+  "category": "shape-notation",
+  "refs": []
+ },
+ {
+  "id": "ADM-081",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 37,
+  "word": "last",
+  "clause": "by-shape",
+  "effect": "last: [..H T] == T",
+  "justification": "output projects a value from the input quotation; no value-projection shape is automated",
+  "category": "shape-notation",
+  "refs": []
+ },
+ {
+  "id": "ADM-082",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 38,
+  "word": "foldr",
+  "clause": "by-axiom",
+  "effect": "foldr: [..A] Z [A B -- C] == foldr([A B -- C], ..A, Z)",
+  "justification": "foldr! callee is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "foldr!"
+  ]
+ },
+ {
+  "id": "ADM-083",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 39,
+  "word": "foldl",
+  "clause": "by-axiom",
+  "effect": "foldl: [..A] Z [A B -- C] == foldl([A B -- C], ..A, Z)",
+  "justification": "foldl! callee is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "foldl!"
+  ]
+ },
+ {
+  "id": "ADM-084",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 40,
+  "word": "reverse",
+  "clause": "by-shape",
+  "effect": "reverse: [..E] == [..V]",
+  "justification": "output is a newly-created quotation (reversed sequence)",
+  "category": "shape-notation",
+  "refs": []
+ },
+ {
+  "id": "ADM-085",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 41,
+  "word": "filter",
+  "clause": "by-shape",
+  "effect": "filter: [..A] [A -- B] == [..B]",
+  "justification": "output is a newly-created quotation (filtered sequence)",
+  "category": "shape-notation",
+  "refs": []
+ },
+ {
+  "id": "ADM-086",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 43,
+  "word": "sum!",
+  "clause": "by-axiom",
+  "effect": "sum!: ..E == sum(..E)",
+  "justification": "reduce! callee is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "reduce!"
+  ]
+ },
+ {
+  "id": "ADM-087",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 44,
+  "word": "product!",
+  "clause": "by-axiom",
+  "effect": "product!: ..E == product(..E)",
+  "justification": "foldr! callee is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "foldr!"
+  ]
+ },
+ {
+  "id": "ADM-088",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 46,
+  "word": "sum",
+  "clause": "by-axiom",
+  "effect": "sum: [..A] == sum(..A)",
+  "justification": "foldr callee is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "foldr"
+  ]
+ },
+ {
+  "id": "ADM-089",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 47,
+  "word": "product",
+  "clause": "by-axiom",
+  "effect": "product: [..A] == product(..A)",
+  "justification": "foldr callee is unproven",
+  "category": "callee-unproven",
+  "refs": [
+   "foldr"
+  ]
+ },
+ {
+  "id": "ADM-090",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 48,
+  "word": "length",
+  "clause": "by-axiom",
+  "effect": "length: [..A] == #A",
+  "justification": "in/compose allocate at runtime; element count not provable",
+  "category": "value-notation",
+  "refs": []
+ },
+ {
+  "id": "ADM-091",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 49,
+  "word": "emptyq?",
+  "clause": "by-axiom",
+  "effect": "emptyq?: [..A] == #A=0",
+  "justification": "length callee is unproven; emptiness flag not provable",
+  "category": "callee-unproven",
+  "refs": [
+   "length"
+  ]
+ }
+]

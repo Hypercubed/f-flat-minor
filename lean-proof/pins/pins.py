@@ -201,6 +201,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+GATE_TAPS = {}
 CHECK = [sys.executable, str(ROOT / "check.py"),
          "--generator", "emitter.py"]
 PROVE = str(ROOT.parent / "shell" / "ff-prove.sh")
@@ -354,6 +355,7 @@ def check_gate_counts(failures):
                             "../shell/ff-prove.sh --quiet " + tok +
                             " 2>/dev/null"],
                            capture_output=True, text=True, timeout=900)
+        GATE_TAPS[tok[3:] if tok.startswith("../") else tok] = p.stdout + p.stderr
         m = re.search(r"# proven (\d+), assumed (\d+)",
                       p.stdout + p.stderr)
         if p.returncode != 0:
@@ -375,6 +377,8 @@ def main():
 
     check_gate_completeness(failures)
     check_gate_counts(failures)
+    check_admission_ledger(failures)
+    check_admission_gate(failures, GATE_TAPS)
     # W3b: both spellings prove.
     rc, out = run_pin("sugar-explicit.ff")
     if rc != 0:
@@ -1455,5 +1459,336 @@ def main():
     return 0
 
 
+
+
+
+
+# ---------------------------------------------------------------------------
+# Admission ledger (backlog item 1): cap admitted effects (@by-axiom /
+# @assume / @by-shape) in lean-proof/admissions.json with machine-checkable
+# justifications. Every admission in ff/ must have exactly one ledger entry
+# (word + clause + justification + effect text), every ledger entry must be
+# live, and each entry's category carries a machine check where one exists.
+# A new admission without a ledger entry fails loudly here.
+
+IO_PRIMS = {"putc", "putn", ".", "exit", "rand", "clock", "getc"}
+FBM_SPECS = {"gcd", "sqrt", "exp", "cosh", "sinh", "atan", "atan_ratio",
+             "atanh", "atanh_ratio", "ln", "log10", "log2", "cbrt", "pi"}
+
+
+def _ff_files():
+    repo = ROOT.parent
+    out = []
+    for dp, _dn, fn in os.walk(repo / "ff"):
+        if "node_modules" in dp:
+            continue
+        for f in fn:
+            if f.endswith((".ff", ".ffp")):
+                out.append(Path(dp) / f)
+    return sorted(out)
+
+
+def scan_admissions():
+    """Every admission clause in ff/ as (file, line, word, clause,
+    justification, effect-core). Mirrors emitter._split_proof_clauses."""
+    recs = []
+    for p in _ff_files():
+        t = p.read_text(errors="ignore")
+        rel = str(p.relative_to(ROOT.parent))
+        for m in re.finditer(r"/\*\s*@effect(.*?)\*/", t, re.S):
+            body = m.group(1)
+            cm = re.search(r"\s@(by-axiom|assume|by-shape)\b", body)
+            if not cm:
+                continue
+            clause = cm.group(1)
+            after = body[cm.end():].strip()
+            q = re.match(r'^"(.*)"\s*$', after, re.S)
+            just = q.group(1) if q else after
+            just = re.sub(r"\s*\n\s*", " ", just).strip()
+            core = re.sub(r"\s+", " ", body[:cm.start()].strip())
+            wm = (re.match(r"^([^^\s][^:]*?)\s*:", core)
+                  or re.match(r"^(\S+?)\s*:", core))
+            word = wm.group(1) if wm else core[:15]
+            recs.append(dict(file=rel,
+                             line=t[:m.start()].count("\n") + 1,
+                             clause=clause, just=just, core=core,
+                             word=word))
+    return recs
+
+
+def _scan_all_effects():
+    recs = []
+    for p in _ff_files():
+        t = p.read_text(errors="ignore")
+        rel = str(p.relative_to(ROOT.parent))
+        for m in re.finditer(r"/\*\s*@effect(.*?)\*/", t, re.S):
+            body = m.group(1)
+            cm = re.search(r"\s@(by-proof|by-induction|assume|by-axiom"
+                           r"|by-shape)\b", body)
+            core = re.sub(r"\s+", " ",
+                          (body[:cm.start()] if cm else body).strip())
+            wm = (re.match(r"^([^^\s][^:]*?)\s*:", core)
+                  or re.match(r"^(\S+?)\s*:", core))
+            word = wm.group(1) if wm else core[:15]
+            recs.append(dict(file=rel, word=word, core=core))
+    return recs
+
+
+def _word_defs_bodies():
+    defs = {}
+    for p in _ff_files():
+        t = p.read_text(errors="ignore")
+        for m in re.finditer(
+                r"^([A-Za-z_][\w!?*.-]*|[\^]+|__\([\w]+\))\s*:(.*?);",
+                t, re.S | re.M):
+            defs.setdefault(m.group(1), []).append(m.group(2))
+    return defs
+
+
+def _admitted_words():
+    adm = {}
+    for r in scan_admissions():
+        adm.setdefault(r["word"], []).append(r)
+    return adm
+
+
+def _recursive(word, defs):
+    """word reaches itself through callee tokens (mutual clusters count)."""
+    seen = set()
+    stack = [word]
+    while stack:
+        w = stack.pop()
+        if w in seen:
+            continue
+        seen.add(w)
+        for b in defs.get(w, []):
+            for tok in re.findall(r"[A-Za-z_][\w!?*.-]*|__\([\w]+\)", b):
+                if tok in defs and tok not in seen:
+                    stack.append(tok)
+    return word in seen
+
+
+def check_admission_ledger(failures):
+    ledger_path = ROOT / "admissions.json"
+    if not ledger_path.exists():
+        failures.append("admissions: ledger lean-proof/admissions.json "
+                        "missing")
+        return
+    ledger = json.loads(ledger_path.read_text())
+    recs = scan_admissions()
+    adm = _admitted_words()
+    defs = _word_defs_bodies()
+    arith = (ROOT / "Fbm" / "Arith.lean").read_text()
+    arith_defs = set(re.findall(r"^(?:noncomputable\s+)?def\s+(\w+)",
+                               arith, re.M))
+    # 1. every source admission has exactly one ledger entry
+    by_key = {}
+    for e in ledger:
+        by_key.setdefault((e["file"], e["word"], e["clause"],
+                           e["justification"], e["effect"]), []).append(e)
+    for r in recs:
+        k = (r["file"], r["word"], r["clause"], r["just"], r["core"])
+        if k not in by_key:
+            failures.append(
+                f"admissions: admission without ledger entry "
+                f"{r['file']}:{r['line']} {r['word']} [{r['clause']}] "
+                f"{r['just'][:60]!r} -- new admissions must be entered in "
+                f"lean-proof/admissions.json with a machine-checkable "
+                f"justification")
+        elif len(by_key[k]) > 1:
+            failures.append(f"admissions: duplicate ledger entries {k[:3]}")
+    # 2. every ledger entry is live in source
+    src_keys = {(r["file"], r["word"], r["clause"], r["just"], r["core"])
+                for r in recs}
+    for e in ledger:
+        k = (e["file"], e["word"], e["clause"], e["justification"],
+             e["effect"])
+        if k not in src_keys:
+            failures.append(f"admissions: stale ledger entry {e['id']} "
+                            f"{e['file']} {e['word']} -- no matching "
+                            f"admission in source (remove or reword)")
+    # 3. category machine checks
+    for e in ledger:
+        w = e["word"]
+        cat = e["category"]
+        refs = e.get("refs", [])
+        just = e["justification"]
+        tag = f"admissions: {e['id']} {e['file']} {w} [{cat}]"
+        if cat == "callee-unproven":
+            for r_ in refs:
+                if r_ not in adm:
+                    failures.append(f"{tag} ref {r_} is not admitted")
+        elif cat == "callee-unannotated":
+            for r_ in refs:
+                if r_ in adm:
+                    failures.append(f"{tag} ref {r_} has an admission "
+                                    f"clause -- reword the justification")
+                if r_ not in defs:
+                    failures.append(f"{tag} ref {r_} is not a word")
+        elif cat == "self-recursion":
+            if w not in "".join(defs.get(w, [])) and not _recursive(w, defs):
+                failures.append(f"{tag} word not recursive")
+        elif cat == "io-oracle":
+            body = "".join(defs.get(w, []))
+            toks = set(re.findall(r"[A-Za-z_.!?<>+*-]+", body))
+            ok = bool(toks & IO_PRIMS)
+            if not ok:
+                for r_ in refs:
+                    sub = [x for x in ledger
+                           if x["word"] == r_ and x["category"] ==
+                           "io-oracle"]
+                    if sub:
+                        ok = True
+            if not ok:
+                failures.append(f"{tag} no IO/oracle primitive reachable "
+                                f"in body or refs")
+        elif cat == "spec-missing":
+            for r_ in refs:
+                if r_ in FBM_SPECS or r_ in arith_defs:
+                    failures.append(f"{tag} ref {r_} spec EXISTS -- "
+                                    f"false claim, reword")
+        elif cat == "induction-pattern":
+            if not re.search(r"induction|well-founded|n/4|by 2|countdown"
+                             r"|N-1|R\.length", just):
+                failures.append(f"{tag} measure/pattern not named")
+        elif cat == "literal-floor":
+            pass  # numeric check below where the literal is compared
+    # false spec-absence claims: "no X spec in Lean" where X exists
+    for e in ledger:
+        for m in re.finditer(r"no ([A-Za-z_]+) spec", e["justification"]):
+            nm = m.group(1)
+            if nm in FBM_SPECS or nm in arith_defs or \
+                    f"def {nm}" in arith:
+                failures.append(
+                    f"admissions: {e['id']} {e['word']} claims no {nm} "
+                    f"spec but it exists -- reword the justification")
+    # numeric literal-floor check: __ln2-style ⌊10^K*ln(2)⌋₀ literals
+    try:
+        from decimal import Decimal, getcontext
+        getcontext().prec = 80
+        ln2 = Decimal(2).ln()
+        for e in ledger:
+            if e["category"] != "literal-floor":
+                continue
+            m = re.search(r"⌊10\^(\d+) \* ln\(2\)⌋₀", e["effect"])
+            if not m:
+                continue
+            k = int(m.group(1))
+            want = int((Decimal(10) ** k) * ln2)
+            src = [r for r in recs if r["word"] == e["word"]
+                   and r["file"] == e["file"]][0]
+            # the word's body literal: first big integer literal in body
+            body = "".join(defs.get(e["word"], []))
+            lit = re.search(r"\b(\d{10,})\b", body)
+            if not lit or int(lit.group(1)) != want:
+                failures.append(
+                    f"{tag} literal-floor mismatch: body "
+                    f"{lit.group(1) if lit else None} != floor "
+                    f"{want}")
+    except Exception as exc:
+        failures.append(f"admissions: literal-floor check error {exc}")
+
+
+
+
+def check_admission_gate(failures, taps):
+    """Gate aggregate across streams: every admitted effect in a gate
+    file's own run must match a live ledger entry, every ledger entry
+    must appear as an own-word admission in its file's run, and every
+    annotated non-admitted effect must prove (ok, no ASSUMED) in its
+    owner file's run."""
+    ledger = json.loads((ROOT / "admissions.json").read_text())
+    recs = scan_admissions()
+    allrecs = _scan_all_effects()
+    owner_file = {}
+    for r in recs:
+        owner_file.setdefault(r["word"], set()).add(r["file"])
+    # owner run per annotated effect
+    owner = {}
+    for r in allrecs:
+        owner.setdefault(r["file"], []).append(r)
+    for rel, tap in taps.items():
+        lines = tap.splitlines()
+        i = 0
+        tests = []
+        while i < len(lines):
+            m = re.match(r"^ok \d+ - (.*)$", lines[i])
+            if m:
+                name = m.group(1).strip()
+                assumed = None
+                j = i + 1
+                while j < len(lines) and not lines[j].strip():
+                    j += 1
+                if j < len(lines) and lines[j].startswith("# ASSUMED:"):
+                    assumed = lines[j][len("# ASSUMED:"):].strip()
+                tests.append((name, assumed))
+                i = j
+            else:
+                i += 1
+        for name, assumed in tests:
+            if not assumed:
+                continue
+            word = name.split(":", 1)[0] if ":" in name else name
+            if rel not in owner_file.get(word, set()):
+                continue  # imported word, proven in its own file's run
+            if "@snapshot" in name or (assumed or "").startswith(
+                    "segment") or assumed.startswith("imported from"):
+                continue
+            word = name.split(":", 1)[0] if ":" in name else name
+            norm = re.sub(r"\s+", " ", name)
+            just = assumed.strip().strip('"')
+            match = [e for e in ledger
+                     if re.sub(r"\s+", " ", e["effect"]) == norm
+                     and e["word"] == word and e["file"] == rel]
+            if not match:
+                failures.append(
+                    f"admissions-gate: {rel} own-word admission without "
+                    f"ledger entry: {name} ({just[:60]!r})")
+            else:
+                e = match[0]
+                if re.sub(r"\s+", " ", e["justification"]) != re.sub(
+                        r"\s+", " ", just):
+                    failures.append(
+                        f"admissions-gate: {rel} {word} justification "
+                        f"drifted from ledger: {just[:60]!r} vs "
+                        f"{e['justification'][:60]!r}")
+    # every ledger entry live in its owner run
+    for e in ledger:
+        f = e["file"]
+        if f not in taps:
+            failures.append(f"admissions-gate: ledger {e['id']} file "
+                            f"{f} not a gate run")
+            continue
+        tap = taps[f]
+        norm = re.sub(r"\s+", " ", e["effect"])
+        just = re.sub(r"\s+", " ", e["justification"])
+        found = False
+        for line in tap.splitlines():
+            m = re.match(r"^ok \d+ - (.*)$", line)
+            if m and re.sub(r"\s+", " ", m.group(1).strip()) == norm:
+                found = True
+        if not found:
+            failures.append(f"admissions-gate: ledger {e['id']} {e['word']} "
+                            f"not emitted as a test in {f} (stale)")
+    # non-admitted words proven across streams: owner run ok without
+    # ASSUMED for every annotated effect not in the ledger
+    led_keys = {(re.sub(r"\s+", " ", e["effect"])) for e in ledger}
+    for f, rs in owner.items():
+        if f not in taps:
+            continue
+        tap = taps[f]
+        for r in rs:
+            norm = re.sub(r"\s+", " ", r["core"])
+            if norm in led_keys:
+                continue
+            lines = tap.splitlines()
+            hit = None
+            for line in lines:
+                m = re.match(r"^ok \d+ - (.*)$", line)
+                if m and re.sub(r"\s+", " ", m.group(1).strip()) == norm:
+                    hit = m.group(1)
+            if hit is None and ("@snapshot" not in norm):
+                failures.append(f"admissions-gate: {f} non-admitted "
+                                f"effect not ok in owner run: {norm[:60]}")
 if __name__ == "__main__":
     sys.exit(main())

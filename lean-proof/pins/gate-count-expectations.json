@@ -1,86 +1,86 @@
 {
  "ff/__tests__/primitives.test.ffp": {
-  "assumed": 52,
-  "proven": 34
+  "proven": 34,
+  "assumed": 54
  },
  "ff/lib/core/core.ff": {
-  "assumed": 0,
-  "proven": 52
+  "proven": 54,
+  "assumed": 0
  },
  "ff/lib/math/ack.ffp": {
-  "assumed": 61,
-  "proven": 4
+  "proven": 4,
+  "assumed": 63
  },
  "ff/lib/math/arith.ffp": {
-  "assumed": 57,
-  "proven": 7
+  "proven": 7,
+  "assumed": 59
  },
  "ff/lib/math/atan-core.ffp": {
-  "assumed": 85,
-  "proven": 1
+  "proven": 1,
+  "assumed": 87
  },
  "ff/lib/math/atan-shared.ffp": {
-  "assumed": 69,
-  "proven": 12
+  "proven": 12,
+  "assumed": 71
  },
  "ff/lib/math/atan.ffp": {
-  "assumed": 99,
-  "proven": 1
+  "proven": 1,
+  "assumed": 101
  },
  "ff/lib/math/atanh-core.ffp": {
-  "assumed": 85,
-  "proven": 0
+  "proven": 0,
+  "assumed": 87
  },
  "ff/lib/math/atanh.ffp": {
-  "assumed": 92,
-  "proven": 0
+  "proven": 0,
+  "assumed": 94
  },
  "ff/lib/math/cbrt.ffp": {
-  "assumed": 64,
-  "proven": 4
+  "proven": 4,
+  "assumed": 66
  },
  "ff/lib/math/exp.ffp": {
-  "assumed": 72,
-  "proven": 14
+  "proven": 14,
+  "assumed": 74
  },
  "ff/lib/math/gcd.ffp": {
-  "assumed": 54,
-  "proven": 1
+  "proven": 1,
+  "assumed": 56
  },
  "ff/lib/math/log.ffp": {
-  "assumed": 95,
-  "proven": 3
+  "proven": 3,
+  "assumed": 97
  },
  "ff/lib/math/num.ffp": {
-  "assumed": 54,
-  "proven": 2
+  "proven": 2,
+  "assumed": 56
  },
  "ff/lib/math/pi.ffp": {
-  "assumed": 89,
-  "proven": 1
+  "proven": 1,
+  "assumed": 91
  },
  "ff/lib/math/precision.ffp": {
-  "assumed": 64,
-  "proven": 5
+  "proven": 5,
+  "assumed": 66
  },
  "ff/lib/math/pred.ffp": {
-  "assumed": 52,
-  "proven": 5
+  "proven": 5,
+  "assumed": 54
  },
  "ff/lib/math/primes.ffp": {
-  "assumed": 74,
-  "proven": 2
+  "proven": 2,
+  "assumed": 76
  },
  "ff/lib/math/print.ffp": {
-  "assumed": 78,
-  "proven": 1
+  "proven": 1,
+  "assumed": 80
  },
  "ff/lib/math/sqrt.ffp": {
-  "assumed": 71,
-  "proven": 4
+  "proven": 4,
+  "assumed": 73
  },
  "ff/lib/seq/seq.ffp": {
-  "assumed": 79,
-  "proven": 0
+  "proven": 0,
+  "assumed": 81
  }
 }
