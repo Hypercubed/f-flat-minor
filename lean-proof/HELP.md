@@ -234,6 +234,26 @@ Scope (prototype, deliberately small):
     `?` takes ONE quotation plus a flag (the runtime's `IF`):
     `..R F [..R -- ..S] == ..S requires F != 0` runs it,
     `..R F [..R -- ..S] == ..R requires F == 0` discards it.
+    Short-circuit combinators state conditional evaluation
+    the same split way, with no conditional-slot syntax: the
+    decided arm leaves the unevaluated quotation untyped, so
+    no body hypothesis is generated for a body that never
+    runs, and the undecided arm carries the second
+    quotation's contract. `or_else`/`and_also` in core.ff:
+    `or_else: A [A -- B] Q == 1 requires B != 0` and
+    `or_else: A [A -- B] [A -- C] == C requires B == 0`
+    (resp. `and_also: A [A -- B] Q == 0 requires B == 0` and
+    `and_also: A [A -- B] [A -- C] == C requires B != 0`).
+    The decided arm admits a crashing second body exactly
+    when it never runs, and an evaluate-both rewrite cannot
+    prove it; a single effect typing both slots would force
+    every caller to prove the second body total and would
+    let the rewrite satisfy the same statement. Callers with
+    an undecided first flag case-split and compose the
+    matching arm, as with `branch`; the prover selects among
+    sibling arms by grounding the flag binder from the body
+    contract and discharging the arm's `requires`/`lookup`
+    side goals, rolling a wrong arm back.
     Quotation composition (v29, Phase 6; literals v30; `?` v31; direct-simp v32; nested literal v33; general composer v34): a defined word
     whose inlined program contains `eval` gets a runQ theorem
     (execQ with a queue variable `qq`), proved by
@@ -966,11 +986,14 @@ fact) are not implemented: a sealed failure names the definition it
 would have peeled, and the fix choice is the preference order above.
 Quotation-combinator body contracts compose sealed since the
 bound-rest translation above (`slip`/`dip`/`dipd`/`run`/`sip`/
-`sipd`/`bi`/`bi2`/`branch`); the remaining known blocker in that
-family is free-flag `branch` composition: `or_else`/`and_also`
-cannot yet compose sealed, because their flag is only known to be
-0 or 1 and sealed composition would need a case split composing
-each arm and reconciling the `ensures` post. One candidate
+`sipd`/`bi`/`bi2`/`branch`), and the short-circuit combinators
+compose sealed through their split decided-arm effects
+(`or_else`/`and_also`, above), with sibling arms selected by
+`requires`/`lookup` discharge after grounding the flag binder
+from the body contract. The remaining limit in that family is
+a genuinely undecided flag: neither arm's `requires`
+discharges, so the caller case-splits on the flag and composes
+the matching arm in each branch. One candidate
 behaviour to know: while an induction hypothesis (`ih`/`ih_call`)
 is in context, `branch_effect_1`/`branch_effect_2` commit only
 through the quotation-body (okBody) path, leaving the arm goals

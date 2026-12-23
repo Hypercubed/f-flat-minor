@@ -3446,6 +3446,176 @@ partial def FbmVerify.isTokListProg (prog : Expr) : Bool :=
     FbmVerify.isTokListProg args[args.size - 1]!
   else false
 
+/-- Discharge one determined pure side goal (`requires` fact or
+    `lookup` hypothesis left by applying a sibling-arm callee)
+    from the local context, closing it. Cheap closers first;
+    `fbm_side_close` (shape-guarded `simp_all`, sealed-ruleset
+    aware) last, and it refuses `lookup`/`Spec`/`Prog` goals, so
+    a wrong arm's contradictory `lookup` goal is never
+    simp-hunted. Atomic per closer: failure leaves the goal
+    untouched for the caller's rollback. -/
+def FbmVerify.dischargePureGoal (g : MVarId) : TacticM Bool := do
+  g.withContext do
+    setGoals [g]
+    if ← FbmVerify.atomicAssumption then return true
+    let closers : Array (TSyntax `tactic) := #[
+      ← `(tactic| rfl),
+      ← `(tactic| omega),
+      ← `(tactic| decide),
+      ← `(tactic| contradiction),
+      ← `(tactic| ac_rfl),
+      ← `(tactic| fbm_side_close)]
+    for c in closers do
+      -- Not `tryClose`: a closer that transforms the goal
+      -- without closing it (`simp_all` simplifying a wrong
+      -- arm's `B = 0` against `hw : B ≠ 0` to a stranded
+      -- `False` subgoal) assigns the original metavariable,
+      -- so assigned-ness alone would report a discharge that
+      -- never happened and the `False` goal would be dropped
+      -- by the caller's goal restoration. Discharge means no
+      -- subgoal remains.
+      let closed ← FbmVerify.atomic do
+        try
+          setGoals [g]
+          evalTactic c
+          let gs ← getGoals
+          for g' in gs do
+            if !(← g'.isAssigned) then return false
+          return true
+        catch _ => return false
+      if closed then return true
+    return false
+
+/-- Ground one body side goal by assumption against the
+    context contract of the same name. Name guidance matters:
+    an undecided arm's two body goals (`hbodyB`, `hbodyC`)
+    have the same picture shape differing only in the output
+    value, so an unguided `assumption` matches the first
+    contract it tries and grounds the flag binder to the
+    wrong output (`B := C`), stranding the arm's `requires`.
+    The apply goal's tag is the candidate binder name, and
+    the caller's contract for that quotation carries the same
+    name by emitter convention. With no same-named contract
+    (a concrete quotation body, or a differently named
+    hypothesis) fall back to unguided assumption. -/
+def FbmVerify.groundBodyGoal (g : MVarId) : TacticM Bool := do
+  g.withContext do
+    setGoals [g]
+    let tag ← g.getTag
+    let mut named : Option LocalDecl := none
+    for ldecl in (← getLCtx) do
+      if !ldecl.isImplementationDetail &&
+          ldecl.userName == tag then
+        named := some ldecl
+    match named with
+    | some ldecl =>
+      FbmVerify.atomic do
+        try
+          let hty ← instantiateMVars (← inferType ldecl.toExpr)
+          let gty ← instantiateMVars (← g.getType)
+          if ← isDefEq hty gty then
+            g.assign ldecl.toExpr
+            return true
+          else return false
+        catch _ => return false
+    | none => FbmVerify.atomicAssumption
+
+/-- Sibling-arm selection check over the side goals an apply
+    left: every `False` goal (a closer simplifying a wrong
+    arm's contradictory `requires` to `False` succeeds as a
+    tactic, so the strict attempt would otherwise commit it)
+    and, when `needsDischarge`, every determined pure goal
+    (the arm's `requires`, its `lookup` hypotheses) must
+    discharge from context. Goals still containing
+    metavariables are deferred -- a later body goal may assign
+    them, and the main loop closes them then. Restores the
+    surviving goals in apply order; the caller rolls back on
+    `false`. -/
+def FbmVerify.dischargeSideGoals (gs : List MVarId)
+    (needsDischarge : Bool) : TacticM Bool := do
+  -- Ground the arm's binders first: a decided arm's flag
+  -- binder (`B` in `or_else: A [A -- B] Q == 1 requires
+  -- B != 0`) is determined neither by the goal pre nor post,
+  -- only by the first quotation's body contract, so the
+  -- `requires` goal still contains a metavariable at apply
+  -- time and would be deferred below -- committing whichever
+  -- arm is tried first. Grounding closes the body goals
+  -- against the context contracts (generic caller) or, after
+  -- the `lookup` goals assign the concrete body, by nested
+  -- verify (concrete caller), making `requires` determined
+  -- and dischargeable or refutable. A body goal that grounds
+  -- neither way (a recursive literal body under `ih`, where
+  -- nested verify has no `ih` dep) stays for the main loop;
+  -- `branchOk` has already selected that arm by its flag.
+  let isBodyGoal (ty : Expr) : TacticM Bool := do
+    let isForallSpec ← forallTelescope ty fun _ body =>
+      pure (body.getAppFn.isConstOf `Spec ||
+        body.getAppFn.isConstOf `SpecExact)
+    return (isForallSpec && ty.isForall) ||
+      ty.getAppFn.isConstOf `Spec ||
+      ty.getAppFn.isConstOf `SpecExact
+  -- Every determined pure goal (and every `False` goal) must
+  -- discharge; metavariable goals are deferred to a later
+  -- phase or the main loop.
+  let dischargePure : TacticM Bool := do
+    for g in gs do
+      if ← g.isAssigned then continue
+      let ty ← FbmVerify.goalTy g
+      if ty.isConstOf `False then
+        if !(← FbmVerify.dischargePureGoal g) then
+          return false
+      else if needsDischarge && !ty.hasMVar && !ty.isForall then
+        let fn := ty.getAppFn
+        let pureHead := fn.isConstOf `Eq ||
+          fn.isConstOf `LE.le || fn.isConstOf `LT.lt ||
+          fn.isConstOf `Ne || fn.isConstOf `And ||
+          fn.isConstOf `Or || fn.isConstOf `Not ||
+          fn.isConstOf `Iff
+        if pureHead && !(← FbmVerify.dischargePureGoal g) then
+          return false
+    return true
+  let mut allOk := true
+  if needsDischarge then
+    -- Phase 1: ground body goals by assumption against the
+    -- context contracts.
+    for g in gs do
+      if ← g.isAssigned then continue
+      if ← isBodyGoal (← FbmVerify.goalTy g) then
+        let _ ← FbmVerify.groundBodyGoal g
+    -- Phase 2: discharge determined pure goals; the `lookup`
+    -- goals assign concrete bodies by assumption unification.
+    allOk ← dischargePure
+    -- Phase 3: ground remaining body goals by nested verify
+    -- (concrete quotation bodies), except under an induction
+    -- hypothesis, where the nested verify has no `ih` dep
+    -- and strands the recursive arm body.
+    if allOk && !(← FbmVerify.hasIH) then
+      for g in gs do
+        if ← g.isAssigned then continue
+        let ty ← FbmVerify.goalTy g
+        if ← isBodyGoal ty then
+          let _ ← FbmVerify.atomic do
+            try
+              g.withContext do
+                setGoals [g]
+                evalTactic (← `(tactic| fbm_side_close))
+                let gs' ← getGoals
+                for g' in gs' do
+                  if !(← g'.isAssigned) then return false
+                return true
+            catch _ => return false
+      -- Phase 4: pure goals the grounding determined (the
+      -- arm's `requires` above all) must discharge now.
+      allOk ← dischargePure
+  else
+    allOk ← dischargePure
+  let mut remaining : List MVarId := []
+  for g in gs do
+    if !(← g.isAssigned) then
+      remaining := remaining ++ [g]
+  setGoals remaining
+  return allOk
+
 /-- Auto-apply a callee `Spec` lemma (no-dep compositional).
     The candidate list is computed once per proof (caller passes the
     cached `localSpecThms`) since a full-environment fold per step is
@@ -3460,7 +3630,26 @@ partial def FbmVerify.isTokListProg (prog : Expr) : Bool :=
     program but strands contradictory side goals, so only a
     fully-closing instantiation commits). `branch_effect_1`/
     `branch_effect_2` respect `branchOk` (only the decided arm
-    applies). -/
+    applies). Sibling-arm selection (short-circuit contracts):
+    both commit paths below (strict and quotation-body
+    `okBody`) can commit an arm without closing every side
+    goal -- the strict closers can even simplify a wrong arm's
+    contradictory `requires` to a stranded `False` goal and
+    still succeed as tactics -- so for a candidate with a
+    sibling arm (another candidate for the same `Prog`: the
+    two `branch`/`or_else`/`and_also`
+    arms) or a same-shape candidate for a different word
+    (`or_else`'s arms matching `and_also`'s program shape,
+    differing only in literal bodies), every determined pure
+    side goal the apply leaves -- the arm's `requires`, its
+    `lookup` hypotheses -- must discharge from context before
+    the commit. A wrong arm strands a contradictory `requires`
+    (`B ≠ 0` against `hw : B = 0`) or `lookup` goal and rolls
+    back, so the matching arm (or peeling, ambiently) gets its
+    turn; an undecided flag discharges neither arm and does
+    not compose, exactly as the split contract states. Single-
+    arm direct callees keep the unguarded commit: their side
+    goals are the main loop's to close, as before. -/
 def FbmVerify.tryAutoCallee (auto : Array Name)
     (index : Array ((Option Name × Option Name) × Array Name))
     (unknown : Array Name) : TacticM Bool := do
@@ -3503,30 +3692,31 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
       match prog.consumeMData.getAppFn with
       | .const n _ => some n
       | _ => none
-    let mut scored : Array (Nat × Name) := #[]
+    let mut scored : Array (Nat × Name × Option Name) := #[]
     for d in cands do
-      let score ← try
+      let (score, candProgName) ← try
         match ← FbmVerify.lemmaProg d with
-        | none => pure 2
+        | none => pure (2, none)
         | some lp =>
           match lp.consumeMData.getAppFn with
           | .const n _ =>
-            if some n == goalProgName then pure 0
+            if some n == goalProgName then pure (0, some n)
             else
               match (← getEnv).find? n with
               | some (.defnInfo di) =>
                 match di.value.consumeMData.getAppFn with
                 | .const m _ =>
-                  pure (if m.toString.endsWith "Prog" then 2 else 1)
-                | _ => pure 1
-              | _ => pure 1
-          | _ => pure 1
-      catch _ => pure 2
-      scored := scored.push (score, d)
+                  pure ((if m.toString.endsWith "Prog" then 2 else 1),
+                    some n)
+                | _ => pure (1, some n)
+              | _ => pure (1, some n)
+          | _ => pure (1, none)
+      catch _ => pure (2, none)
+      scored := scored.push (score, d, candProgName)
     let cands :=
-      (scored.filter (·.1 == 0)).map (·.2) ++
-      (scored.filter (·.1 == 1)).map (·.2) ++
-      (scored.filter (·.1 == 2)).map (·.2)
+      (scored.filter (·.1 == 0)).map (fun x => (x.2.1, x.2.2)) ++
+      (scored.filter (·.1 == 1)).map (fun x => (x.2.1, x.2.2)) ++
+      (scored.filter (·.1 == 2)).map (fun x => (x.2.1, x.2.2))
     -- Induction guard (quotation-body-contracts): bound-rest
     -- `branch_effect_1/2` are genuinely applyable for the first
     -- time (their old stack-form `hbody` was unsatisfiable, so
@@ -3544,7 +3734,16 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
     for ldecl in (← getLCtx) do
       if ldecl.userName == `ih || ldecl.userName == `ih_call then
         hasIH := true
-    for d in cands do
+    for (d, candProgName) in cands do
+      -- Sibling-arm / cross-word same-shape candidate: both
+      -- commit paths must discharge determined pure side
+      -- goals first (see the doc comment above).
+      let hasSibling := candProgName.isSome &&
+        cands.any fun (d2, p2) => d2 != d && p2 == candProgName
+      let crossWord := match candProgName, goalProgName with
+        | some a, some b => a != b
+        | _, _ => false
+      let needsDischarge := hasSibling || crossWord
       let s := d.toString
       let mut branchUnderIH := false
       if s.endsWith "branch_effect_1" then
@@ -3587,7 +3786,14 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
         let ok ← FbmVerify.atomic do
           try
             evalTactic (← `(tactic| apply $t <;> (first | rfl | assumption | contradiction | omega | fbm_side_close | decide)))
-            return true
+            -- The closers can succeed as tactics while leaving
+            -- a wrong arm's contradictory `requires` simplified
+            -- to `False`, or a determined pure side goal no
+            -- closer discharged: that is not a closing
+            -- instantiation, so roll back and let the matching
+            -- arm (or peeling) get its turn.
+            FbmVerify.dischargeSideGoals (← getGoals)
+              needsDischarge
           catch _ => return false
         if ok then return true
       -- If-then post reconciliation (sealed-definitions stage
@@ -3640,6 +3846,16 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
                 fn.isConstOf `And || fn.isConstOf `Or ||
                 fn.isConstOf `Not || fn.isConstOf `Iff
               if !okShape then allOk := false
+          -- Sibling-arm selection (see `dischargeSideGoals`):
+          -- a sibling/cross-word candidate commits only when
+          -- every determined pure side goal it leaves
+          -- discharges from context now; a determined goal
+          -- that does not is the wrong arm (contradictory flag
+          -- `requires`, or a `lookup` naming another word's
+          -- literal body), so roll the whole attempt back.
+          if hasBody && allOk then
+            allOk ← FbmVerify.dischargeSideGoals gs
+              needsDischarge
           return hasBody && allOk
         catch _ => return false
       if okBody then return true

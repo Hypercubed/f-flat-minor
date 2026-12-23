@@ -141,6 +141,24 @@ snapshot.ff — snapshot segment obligations (snapshot task 4.3):
       under `ih` (ambient debt 1, only `collw`'s non-direct
       `slipw` application; `cdw` is audit-clean). Ambiently and
       sealed, every word proves.
+  short-circuit-contracts.ff — split decided-arm effects:
+      `or_else`/`and_also` decided arms leave the second
+      quotation untyped (no `hbodyC` emitted), so generic and
+      concrete callers with a crashing second quotation
+      (`genw`, `genaw`, `callw`, `callaw`) prove ambiently and
+      sealed through the decided arm, selected among sibling
+      arms by `requires`/`lookup` discharge after grounding
+      the flag binder from the body contract (both words'
+      arms coexist ambiently, though `or_else`'s arms match
+      `and_also`'s program shape); the undecided arm still
+      requires the second contract (`undokw` proves, `undw`
+      with a crashing second quotation refuses); the
+      evaluate-both rewrite (`rewritew`, `biw` + `orw`) cannot
+      prove the decided arm and its crashing-second caller
+      (`badcallw`) fails where `callw` proves; `cdw` keeps
+      the induction-skeleton branch guard. Expected exit
+      code 1 ambiently and sealed — `undw`, `rewritew`, and
+      `badcallw` are the only failures.
   sealed-static.ff — stage 3 (task 3.4): `@by-proof`/proof-macro
       static unfolding forms are measured debt ambiently and clean
       problems naming the definition under enforcement; own-body
@@ -821,6 +839,59 @@ def main():
         if not has_ok(out, word):
             failures.append(f"quotation-contracts: {word} must "
                             f"prove sealed\n{out}")
+
+    # Short-circuit split-arm contracts: decided arm carries
+    # no second-body contract, sibling-arm selection by
+    # requires/lookup discharge, evaluate-both rewrite refused.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "short-circuit-contracts.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    lean_lines = proc.stdout.splitlines()
+    decided = [line for line in lean_lines
+               if line.startswith("fbm_effect or__else_effect_1 ")]
+    undecided = [line for line in lean_lines
+                 if line.startswith("fbm_effect or__else_effect_2 ")]
+    if len(decided) != 1 or "A QB Q == 1" not in decided[0] \
+            or "hbodyC" in decided[0] or "hlookupQC" in decided[0]:
+        failures.append("short-circuit-contracts: decided arm "
+                        "must leave the second quotation untyped "
+                        f"(no hbodyC/hlookupQC)\n{decided!r}")
+    if len(undecided) != 1 or "hbodyC" not in undecided[0]:
+        failures.append("short-circuit-contracts: undecided arm "
+                        "must carry the second body contract "
+                        f"(hbodyC)\n{undecided!r}")
+    for label, env in (("ambient", None), ("sealed", sealed_env)):
+        if env is None:
+            rc, out = run_pin("short-circuit-contracts.ff")
+        else:
+            proc = subprocess.run(
+                [*CHECK, str(HERE / "short-circuit-contracts.ff")],
+                capture_output=True, text=True, cwd=ROOT, env=env)
+            rc, out = proc.returncode, proc.stdout + proc.stderr
+        if rc == 0:
+            failures.append(f"short-circuit-contracts: {label} run "
+                            f"must fail on undw/rewritew/badcallw\n"
+                            f"{out}")
+        for word in ("or_else", "and_also", "genw", "genaw",
+                     "genuw", "callw", "callaw", "undokw", "cdw"):
+            if not has_ok(out, word):
+                failures.append(f"short-circuit-contracts: {word} "
+                                f"must prove {label}ly\n{out}")
+        for needle in ("not ok 26 - undw:",
+                       "not ok 30 - rewritew:",
+                       "not ok 31 - badcallw:"):
+            if needle not in out:
+                failures.append(f"short-circuit-contracts: {label} "
+                                f"missing {needle!r}\n{out}")
+        if out.count("not ok") != 3:
+            failures.append("short-circuit-contracts: undw/"
+                            "rewritew/badcallw must be the only "
+                            f"{label} failures\n{out}")
+        if "# ASSUMED" in out:
+            failures.append("short-circuit-contracts: positive "
+                            "controls must prove, nothing assumed "
+                            f"({label})\n{out}")
 
     # Static audit promoted to enforcement (task 3.4).
     rc, out = run_pin("sealed-static.ff")

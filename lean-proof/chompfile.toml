@@ -162,6 +162,7 @@ deps = [
   './pins/sealed-static.ff',
   './pins/sealed-simp.ff',
   './pins/quotation-contracts.ff',
+  './pins/short-circuit-contracts.ff',
   './pins/sorryax-clause.ff',
   './pins/sorryax-lean-cheat.ff',
   './pins/sorryax-lean-recover.ff',
