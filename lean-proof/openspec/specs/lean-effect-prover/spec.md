@@ -454,7 +454,7 @@ The system SHALL provide a real (non-opaque) definition in Lean for each transce
 - **THEN** the generated Lean names the real definition, and the countdown helpers (`ilbNat`/`ilog2`) remain as the proof engine behind the bridge lemma
 
 ### Requirement: Integer-log effects state the real floor
-The system SHALL state the `ilb` and `iln` effects against the real floor spelling (`ilb: N == ⌊log2(N)⌋₀ requires 0 <= N`; `iln: X == ⌊log2(X)⌋₀*69314718055994530941/100000000000000000000 requires 0 <= X`), keeping the word bodies unchanged.
+The system SHALL state the `ilb` and `iln` effects against the real floor spelling (`ilb: N == ⌊log2(N)⌋₀ requires 0 <= N`; `iln: X == ⌊ln(X)⌋₀ requires 0 <= X`, with `0 iln == 0`).
 
 #### Scenario: ilb names the real floor
 - **WHEN** `ilb` is emitted with the rewritten effect
@@ -462,7 +462,7 @@ The system SHALL state the `ilb` and `iln` effects against the real floor spelli
 
 #### Scenario: iln names the real floor
 - **WHEN** `iln` is emitted with the rewritten effect
-- **THEN** the statement names `⌊log2(X)⌋₀` scaled by the `__ln2` literal over `10^20`, with the scaling assumption recorded in its `@by-axiom` justification
+- **THEN** the statement names `⌊ln(X)⌋₀`, with the adaptive-precision range-reduced atanh composition and its admitted callees recorded in its `@by-axiom` justification
 
 ### Requirement: Constant literal pins the real floor value
 The system SHALL state the `__ln2` effect as `__ln2 == ⌊10^20 * ln(2)⌋₀` while keeping the literal body `69314718055994530941`, with the literal-equals-floor claim recorded as an assumption and the runtime pin `20 nln2` equals the literal.

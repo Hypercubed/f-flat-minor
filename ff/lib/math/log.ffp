@@ -15,4 +15,12 @@ nln2:
 
 ilb: dup 1 > [ 1 >> ilb ++ ] [ drop 0 ] branch ; /* @effect ilb: N == ⌊log2(N)⌋₀ requires 0 <= N @by-induction N >> 1 */
 ilog: dup 10 >= [ 10 / ilog ++ ] [ drop 0 ] branch ; /* @effect ilog: N == ⌊log10(N)⌋₀ requires 0 <= N @by-induction N / 10 */
-iln: dup ilb dup 2 swap ^ swap [ dup2 - rot + ] dip bury 40 bury _atanh__scaled 2 * 40 nln2 dig swap * + 40 n->S / ; /* @effect iln: X == ⌊ln(X)⌋₀ requires 0 < X @by-axiom "range-reduced atanh series (b*ln2 + 2*atanh((X-2^b)/(X+2^b))); callees _atanh__scaled/nln2 admitted unproven" */ /* x iln == ⌊ln x⌋ via range-reduced atanh, K = 40 guard digits */
+/* __iln_core: x k == num, num = 2*floor(10^k*atanh((x-2^b)/(x+2^b))) + b*floor(10^k*ln2), b = ilb x.
+   num <= 10^k*ln(x) < num + b + 2, so the floor is decided unless num mod 10^k is within b+2 of 10^k. */
+__iln_core: dup nln2 bury swap dup ilb dup 2 swap ^ swap [ dup2 - rot + ] dip [ _atanh__scaled ] dip dig swap * swap 2 * + ;
+/* __iln_num: x k == num 10^k */
+__iln_num: dup n->S bury __iln_core swap ;
+/* __iln_try: x k == floor(ln x), retrying at doubled k while the remainder is within k+2 of the
+   scale (initial k = 40 + ilb x, so k+2 > b+2 error bound at every retry). */
+__iln_try: dup2 __iln_num dup2 % dup2 - bury drop drop swapd dupd swap - 2 - dup 0 > [ drop n->S / nip ] [ drop bury drop swap 2 * __iln_try ] branch ;
+iln: dup 0 = [ drop 0 ] [ dup ilb 40 + __iln_try ] branch ; /* @effect iln: X == ⌊ln(X)⌋₀ requires 0 <= X @by-axiom "adaptive-precision range-reduced atanh series; callees _atanh__scaled/nln2 admitted unproven" */ /* x iln == ⌊ln x⌋, 0 iln == 0, guard digits retry until floor decided */
