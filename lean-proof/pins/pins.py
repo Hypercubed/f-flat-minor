@@ -172,6 +172,7 @@ sidecar is reported with both locations; an unused sidecar proof
 macro is reported with the sidecar path and line.
 """
 import fcntl
+import json
 import os
 import re
 import shutil
@@ -246,6 +247,18 @@ def has_ok(out, word, number=None):
                      re.M) is not None
 
 
+def effect_statements(stdout):
+    """Map emitted word -> statement text after the colon, whitespace
+    normalized, from raw generator output."""
+    stmts = {}
+    for ln in stdout.splitlines():
+        m = re.search(r"fbm_effect\s+(\w+?)_effect\s+\S+\s*:\s*(.+)$",
+                      ln.strip())
+        if m:
+            stmts[m.group(1)] = " ".join(m.group(2).split())
+    return stmts
+
+
 def has_line(out, needle):
     """True iff some line starts with `needle`. Anchored at line
     start so an `ok ...` needle never substring-matches the tail
@@ -254,9 +267,96 @@ def has_line(out, needle):
                      re.M) is not None
 
 
+def gate_run_files():
+    """The annotated source files the test:lean gate actually runs."""
+    text = (ROOT / "chompfile.toml").read_text()
+    m = re.search("name = 'test:lean'.*?run = " + chr(39)*3 + "(.*?)" + chr(39)*3, text,
+                  re.S)
+    if not m:
+        return None
+    return re.findall(r"\.\./ff[\w/.-]+", m.group(1))
+
+
+def annotated_files():
+    """Every .ff/.ffp under ff/ whose text mentions @effect."""
+    repo = ROOT.parent
+    hits = []
+    for dp, _dn, fn in os.walk(repo / "ff"):
+        if "node_modules" in dp:
+            continue
+        for f in fn:
+            if f.endswith((".ff", ".ffp")):
+                p = Path(dp) / f
+                try:
+                    t = p.read_text(errors="ignore")
+                except OSError:
+                    continue
+                if "@effect" in t:
+                    hits.append(str(p.relative_to(repo)))
+    return sorted(hits)
+
+
+def check_gate_completeness(failures):
+    ran = gate_run_files()
+    if ran is None:
+        failures.append("gate-completeness: could not read test:lean "
+                        "run block")
+        return
+    have = annotated_files()
+    ran_rel = sorted(x[3:] if x.startswith("../") else x for x in ran)
+    missing = sorted(set(have) - set(ran_rel))
+    extra = sorted(set(ran_rel) - set(have))
+    if missing:
+        failures.append("gate-completeness: annotated files not run by "
+                        f"test:lean: {missing}")
+    if extra:
+        failures.append("gate-completeness: gate runs unannotated "
+                        f"files: {extra}")
+
+
+COUNT_EXPECTATIONS = HERE / "gate-count-expectations.json"
+
+
+def check_gate_counts(failures):
+    """Every gate file's proven/assumed counts must match the
+    checked-in expectation, so a silent shift in either direction
+    fails loudly."""
+    exp = json.loads(COUNT_EXPECTATIONS.read_text())
+    ran = gate_run_files()
+    if ran is None:
+        failures.append("gate-counts: could not read test:lean run "
+                        "block")
+        return
+    for tok in ran:
+        rel = tok[3:] if tok.startswith("../") else tok
+        if rel not in exp:
+            continue
+        p = subprocess.run(["bash", "-c",
+                            "cd " + str(ROOT) + " && FF_SHELL_TRACE=0 "
+                            "../shell/ff-prove.sh --quiet " + tok +
+                            " 2>/dev/null"],
+                           capture_output=True, text=True, timeout=900)
+        m = re.search(r"# proven (\d+), assumed (\d+)",
+                      p.stdout + p.stderr)
+        if p.returncode != 0:
+            failures.append(f"gate-counts: {rel} run failed rc="
+                            f"{p.returncode}")
+            continue
+        if not m:
+            failures.append(f"gate-counts: {rel} count line missing")
+            continue
+        got = (int(m.group(1)), int(m.group(2)))
+        want = (exp[rel]["proven"], exp[rel]["assumed"])
+        if got != want:
+            failures.append(f"gate-counts: {rel} counts shifted "
+                            f"proven/assumed got {got} want {want}")
+
+
 def main():
     failures = []
 
+    check_gate_completeness(failures)
+    check_gate_counts(failures)
     # W3b: both spellings prove.
     rc, out = run_pin("sugar-explicit.ff")
     if rc != 0:
@@ -267,6 +367,20 @@ def main():
             failures.append(f"sugar-explicit: no ok line for {word}\n{out}")
     if "not ok" in out:
         failures.append(f"sugar-explicit: unexpected failure\n{out}")
+    # W3b statement identity: the sugar and explicit spellings must
+    # elaborate to the same emitted statement, not merely both prove.
+    proc = subprocess.run([sys.executable, str(ROOT / "emitter.py"),
+                           str(HERE / "sugar-explicit.ff"), "-"],
+                          capture_output=True, text=True, cwd=ROOT)
+    stmts = effect_statements(proc.stdout)
+    sugar = stmts.get("myzero__sugar")
+    expl = stmts.get("myzero__explicit")
+    if sugar is None or expl is None:
+        failures.append("sugar-explicit: could not read emitted statements"
+                        f"\n{proc.stdout[-400:]}")
+    elif sugar.replace(" ", "") != expl.replace(" ", ""):
+        failures.append("sugar-explicit: sugar and explicit spellings "
+                        f"emit different statements\n{sugar}\n{expl}")
 
     # W3a: false contract refused with the falsehood as residual goal;
     # true control proves.
