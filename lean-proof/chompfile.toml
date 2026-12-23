@@ -184,6 +184,29 @@ run = '''
   python3 pins/pins.py
 '''
 
+# Interpreter suites: the Lean gate proves effects but never executes
+# the library, so a rewrite can prove against its own broken body
+# (primes __witness_trivial?, Dec 2026). :test:interp executes every
+# ff/lib/**/__tests__/*.test.ffp suite via the node runner and fails on
+# nonzero exit, timeout, missing TAP plan, or a non-TODO `not ok`
+# (the interpreter exits 0 on TAP assertion failures). :test:lean
+# depends on it, so the gate covers execution as well as proof.
+[[task]]
+name = 'test:interp'
+deps = [
+  './interp_tests.py',
+  '../ff/lib/**/*.ff',
+  '../ff/lib/**/*.ffp',
+  '../node/bin/ff-preprocess.ts',
+  '../node/bin/ff-run.ts',
+  '../node/src/**/*.ts',
+]
+invalidation = 'always'
+validation = 'ok-only'
+run = '''
+  python3 interp_tests.py
+'''
+
 # Per-file verification: the source file is the unit of verification.
 # :test:lean runs `prove --exec ../shell/ff-prove.sh` over one annotated
 # source file per arg, in dependency order (core before everything that
@@ -208,6 +231,7 @@ name = 'test:lean'
 deps = [
   ':build',
   ':pins',
+  ':test:interp',
   './check.py',
   './emitter.py',
   './sealing.toml',

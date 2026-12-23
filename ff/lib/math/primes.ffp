@@ -57,9 +57,9 @@ __witness_seed: /* n __witness_seed == s n a^d%n */
   __powmod
 ; /* @effect __witness_seed: N == S N R @by-shape "inlines rand oracle via __nrand; IO word inside a defined word" */
 
-__witness_trivial?:
-  dup 1 = swap over -- = or
-; /* @effect __witness_trivial?: S N X == S N B @by-shape "or-of-prim-=-flags rewrite; fbm_verify stalls on split goals" */
+__witness_trivial?: /* s n x __witness_trivial? == s n x b */
+  dup [ 1 = ] [ over -- = ] or_else
+; /* @effect __witness_trivial?: S N X == S N X B @by-shape "or_else form restored from main; dup/or rewrite dropped X and broke prime?; fbm_verify stalls on split goals" */
 
 __witness_composite:
   __(inner_witness_loop) nip nip nip
