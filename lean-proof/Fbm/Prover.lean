@@ -2513,8 +2513,6 @@ def FbmVerify.branchOk (nonzero : Bool) : TacticM Bool := do
       | return false
     if F.hasMVar then return false
     let Fr ← whnfR F
-    if Fr.getAppFn.isConstOf `ite || Fr.getAppFn.isConstOf `dite then
-      return false
     let isNz : Expr → Bool := fun e => match e with
       | .lit (.natVal n) => n != 0
       | _ => (e.getAppFn.isConstOf `OfNat.ofNat ||
@@ -2522,6 +2520,34 @@ def FbmVerify.branchOk (nonzero : Bool) : TacticM Bool := do
         e.getAppArgs.any fun a => match a with
           | .lit (.natVal n) => n != 0
           | _ => false
+    if Fr.getAppFn.isConstOf `ite || Fr.getAppFn.isConstOf `dite then
+      -- Computed flag (`if N > 1 then 1 else 0` in `__log2`):
+      -- decided when the skeleton context decides the
+      -- condition by arithmetic. Trial-prove the condition
+      -- and its negation with `omega`, restoring state either
+      -- way; undecided conditions keep deferring to peeling.
+      let fargs := Fr.getAppArgs
+      if fargs.size < 5 then return false
+      let cond := fargs[1]!
+      let thenV := fargs[fargs.size - 2]!
+      let elseV := fargs[fargs.size - 1]!
+      let thenNz := isNz thenV && FbmVerify.isZeroLit elseV
+      let elseNz := FbmVerify.isZeroLit thenV && isNz elseV
+      if !thenNz && !elseNz then return false
+      let tryProve (p : Expr) : TacticM Bool := do
+        let saved ← saveState
+        let ok ← try
+          let mvar ← mkFreshExprMVar p
+          setGoals [mvar.mvarId!]
+          evalTactic (← `(tactic| omega))
+          mvar.mvarId!.isAssigned
+        catch _ => pure false
+        restoreState saved
+        return ok
+      if ← tryProve cond then return nonzero == thenNz
+      if ← tryProve (mkApp (mkConst `Not) cond) then
+        return nonzero == elseNz
+      return false
     if FbmVerify.isZeroLit F || FbmVerify.isZeroLit Fr then
       return !nonzero
     if isNz F || isNz Fr then
@@ -3313,6 +3339,113 @@ def FbmVerify.tryAutoCalleeConseq (d : Name) : TacticM Bool := do
       return true
     catch _ => return false
 
+syntax "fbm_peel" : tactic
+
+/-- Lightweight head-peeling tactic: normalizes `List.append_assoc` /
+    `List.singleton_append` and repeatedly applies `Spec.<prim>_head`
+    (plus `Spec.nil_close` at `[]`) without `tryAutoCallee`,
+    `tryCallSplit`, or `simp_all`. Stops cleanly when the head is
+    non-primitive (`cond`, `eval`, `call`) or `[]`. -/
+def FbmPeel.run : TacticM Unit := do
+  try
+    evalTactic (← `(tactic| set_option linter.unusedSimpArgs false in
+      simp only [List.append_assoc, List.singleton_append, List.nil_append, List.cons_append]))
+  catch _ => pure ()
+  let peelPrim (tac : TSyntax `tactic) : TacticM Bool :=
+    FbmVerify.atomic do
+      try
+        evalTactic tac
+        return true
+      catch _ => return false
+  let peelGuarded (tac : TSyntax `tactic) : TacticM Bool :=
+    FbmVerify.atomic do
+      try
+        evalTactic tac
+        let gs ← getGoals
+        let mut remaining : List MVarId := []
+        for g in gs do
+          let ty ← FbmVerify.goalTy g
+          let fn := ty.getAppFn
+          if fn.isConstOf `Spec then
+            remaining := remaining ++ [g]
+          else
+            setGoals [g]
+            let closed ← g.withContext do
+              try
+                evalTactic (← `(tactic| first | assumption | omega))
+                return (← g.isAssigned)
+              catch _ => return false
+            if !closed then return false
+        setGoals remaining
+        return true
+      catch _ => return false
+  for _ in List.range 512 do
+    let gs ← getGoals
+    let mut active : Array MVarId := #[]
+    for g in gs do
+      if !(← g.isAssigned) then active := active.push g
+    if active.isEmpty then
+      setGoals []
+      return
+    setGoals active.toList
+    let some hd ← FbmVerify.headTok | return
+    let progressed ← match hd with
+      | `nil => do
+          let ok ← peelPrim (← `(tactic| apply Spec.nil_close))
+          if ok then
+            let _ ← FbmVerify.atomic do
+              try
+                evalTactic (← `(tactic| (intro _ _ _ _ _ _ hpre; exact hpre)))
+                return true
+              catch _ => return false
+          return
+      | `Tok.push => peelPrim (← `(tactic| apply Spec.push_head))
+      | `Tok.dup => peelPrim (← `(tactic| apply Spec.dup_head))
+      | `Tok.swap => peelPrim (← `(tactic| apply Spec.swap_head))
+      | `Tok.drop => peelPrim (← `(tactic| apply Spec.drop_head))
+      | `Tok.qpush => peelPrim (← `(tactic| apply Spec.qpush_head))
+      | `Tok.qpull => peelPrim (← `(tactic| apply Spec.qpull_head))
+      | `Tok.gt => peelPrim (← `(tactic| apply Spec.gt_head))
+      | `Tok.lt => peelPrim (← `(tactic| apply Spec.lt_head))
+      | `Tok.eq => peelPrim (← `(tactic| apply Spec.eq_head))
+      | `Tok.mul => peelPrim (← `(tactic| apply Spec.mul_head))
+      | `Tok.nop => peelPrim (← `(tactic| apply Spec.nop_head))
+      | `Tok.add => peelPrim (← `(tactic| apply Spec.add_head))
+      | `Tok.sub => peelPrim (← `(tactic| apply Spec.sub_head))
+      | `Tok.land => peelPrim (← `(tactic| apply Spec.land_head))
+      | `Tok.lor => peelPrim (← `(tactic| apply Spec.lor_head))
+      | `Tok.lnot => peelPrim (← `(tactic| apply Spec.lnot_head))
+      | `Tok.shl => peelPrim (← `(tactic| apply Spec.shl_head))
+      | `Tok.shr => peelPrim (← `(tactic| apply Spec.shr_head))
+      | `Tok.putc => peelPrim (← `(tactic| apply Spec.putc_head))
+      | `Tok.putn => peelPrim (← `(tactic| apply Spec.putn_head))
+      | `Tok.cons => peelPrim (← `(tactic| apply Spec.cons_head))
+      | `Tok.div => peelGuarded (← `(tactic| apply Spec.div_head))
+      | `Tok.mod => peelGuarded (← `(tactic| apply Spec.mod_head))
+      | `Tok.pow => peelGuarded (← `(tactic| apply Spec.pow_head))
+      | _ => pure false
+    if !progressed then return
+
+
+/-- Pure token-list program (cons/nil/append of `Tok.*`
+    literals, no `Prog` constant): an own-body fragment or a
+    quotation literal body, whose tokens peel directly. -/
+partial def FbmVerify.isTokListProg (prog : Expr) : Bool :=
+  let prog := prog.consumeMData
+  let fn := prog.getAppFn
+  let args := prog.getAppArgs
+  if fn.isConstOf `List.nil then true
+  else if fn.isConstOf `List.cons && args.size == 3 then
+    (match args[1]!.getAppFn with
+     | .const tn _ => tn.toString.startsWith "Tok."
+     | _ => false) &&
+    FbmVerify.isTokListProg args[2]!
+  else if (fn.isConstOf `HAppend.hAppend ||
+      fn.isConstOf `List.append) && args.size >= 2 then
+    FbmVerify.isTokListProg args[args.size - 2]! &&
+    FbmVerify.isTokListProg args[args.size - 1]!
+  else false
+
 /-- Auto-apply a callee `Spec` lemma (no-dep compositional).
     The candidate list is computed once per proof (caller passes the
     cached `localSpecThms`) since a full-environment fold per step is
@@ -3397,25 +3530,29 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
     -- Induction guard (quotation-body-contracts): bound-rest
     -- `branch_effect_1/2` are genuinely applyable for the first
     -- time (their old stack-form `hbody` was unsatisfiable, so
-    -- they could never close). Committing them inside an
+    -- they could never close). The strict attempt inside an
     -- induction skeleton strands the recursive literal body and
-    -- times out `!`/`__horner`/`__square_loop2`, where peeling
-    -- `branch`/`choose`/`cond` with the skeleton-decided flag
-    -- proves. Skip branch auto-candidates while an induction
-    -- hypothesis is in context; explicit deps and hand proofs
-    -- can still apply the branch effects.
+    -- times out `!`/`__horner`/`__square_loop2`: its
+    -- `fbm_side_close` nested verify has no `ih` dep. Branch
+    -- candidates under an induction hypothesis therefore skip
+    -- the strict/conseq attempts and commit only through the
+    -- okBody path below, leaving the arm goals to the main
+    -- loop, which closes them with the skeleton's `ih` dep
+    -- (sealed-migration exp/core; `__horner`/`__square_loop2`/
+    -- `__log2` now compose `branch` instead of peeling it).
     let mut hasIH := false
     for ldecl in (← getLCtx) do
       if ldecl.userName == `ih || ldecl.userName == `ih_call then
         hasIH := true
     for d in cands do
       let s := d.toString
+      let mut branchUnderIH := false
       if s.endsWith "branch_effect_1" then
-        if hasIH then continue
         if !(← FbmVerify.branchOk true) then continue
+        branchUnderIH := hasIH
       else if s.endsWith "branch_effect_2" then
-        if hasIH then continue
         if !(← FbmVerify.branchOk false) then continue
+        branchUnderIH := hasIH
       -- Same-shape only. Fresh lemma metas make this a one-sided
       -- match; the goal program has no metavariables, and failed
       -- matches assign only fresh unreachable metas, so no
@@ -3423,16 +3560,36 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
       let same ← try
         match ← FbmVerify.lemmaProg d with
         | none => pure false
-        | some lp => isDefEq lp prog
+        | some lp =>
+          -- A pure token-list goal (own fragment / quotation
+          -- literal body) that merely happens to equal some
+          -- uncalled word's body is not a call to that word:
+          -- composing through its effect is non-direct
+          -- leakage (`_loop`'s `[dup slip]` quotation closing
+          -- via `run_effect`). Peel the tokens instead.
+          match lp.consumeMData.getAppFn with
+          | .const lpn _ =>
+            if FbmVerify.isTokListProg prog &&
+                !prog.getUsedConstants.contains lpn then
+              pure false
+            else isDefEq lp prog
+          | _ => isDefEq lp prog
       catch _ => pure false
       if !same then continue
       let t : Term ← `(term| $(mkIdent d))
-      let ok ← FbmVerify.atomic do
-        try
-          evalTactic (← `(tactic| apply $t <;> (first | rfl | assumption | contradiction | omega | fbm_side_close | decide)))
-          return true
-        catch _ => return false
-      if ok then return true
+      -- Under an induction hypothesis a branch candidate skips
+      -- the strict attempt: its `fbm_side_close` nested verify
+      -- has no `ih` dep and strands the recursive arm body
+      -- (the timeout the guard above recorded). The okBody
+      -- commit below leaves the arm goals to the main loop,
+      -- which closes them with the skeleton's `ih` dep.
+      if !branchUnderIH then
+        let ok ← FbmVerify.atomic do
+          try
+            evalTactic (← `(tactic| apply $t <;> (first | rfl | assumption | contradiction | omega | fbm_side_close | decide)))
+            return true
+          catch _ => return false
+        if ok then return true
       -- If-then post reconciliation (sealed-definitions stage
       -- 1): direct `apply` fails when the callee effect post is
       -- an `if`-then picture that does not unify with the goal
@@ -3440,7 +3597,8 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
       -- `Spec.conseq` with binders instantiated from the goal
       -- pre picture instead of peeling the callee; atomic
       -- rollback to the paths below on any failure.
-      if ← FbmVerify.tryAutoCalleeConseq d then return true
+      if !branchUnderIH then
+        if ← FbmVerify.tryAutoCalleeConseq d then return true
       -- Quotation-body callees (`seq`, `times`, `loop`, ...): the
       -- strict attempt cannot close the `∀ X R qr, Spec body ..`
       -- hypothesis plus the post-reconciliation goal in one
@@ -3468,7 +3626,14 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
               hasBody := true
             else
               let fn := ty.getAppFn
+              -- Deferred type-valued goals (`⊢ Stack`,
+              -- `⊢ List Tok` for unassigned rest/body metas)
+              -- are main-loop shapes too: the loop skips them
+              -- until side goals assign them. Without this a
+              -- `branch` commit under `ih` always rolled back
+              -- on its two quotation-body metas.
               let okShape := ty.isSort || ty.isForall ||
+                (← inferType ty).isSort ||
                 fn.isConstOf `Spec || fn.isConstOf `SpecExact ||
                 fn.isConstOf `Eq || fn.isConstOf `LE.le ||
                 fn.isConstOf `LT.lt || fn.isConstOf `Ne ||
@@ -3524,14 +3689,65 @@ def FbmVerify.appendArgs (e : Expr) : Option (Expr × Expr) :=
 def FbmVerify.isNilList (e : Expr) : Bool :=
   e.consumeMData.getAppFn.isConstOf `List.nil
 
-/-- Head public-callee component of a goal program, with the
-    remaining chain: `(calleeProgName, headProg, restProg)`.
-    Reads only the chain structure the own body legitimately
-    contains; delta-unfolds solely `own`, private helpers, and
-    `allowUnfold` definitions, never a sealed callee. -/
-partial def FbmVerify.progHeadComp (own : Option Name)
+/-- Token-list view of a program fragment: `some toks` when the
+    fragment is exactly a list of primitive tokens (cons/nil
+    form, appends of token lists, or an own/private/allowance
+    definition unfolding to one). -/
+partial def FbmVerify.progTokPrefix (own : Option Name)
     (allowUnfold : Array Name) (prog : Expr) :
-    MetaM (Option (Name × Expr × Expr)) := do
+    MetaM (Option (Array Expr)) := do
+  let prog ← instantiateMVars prog.consumeMData
+  if prog.hasMVar then return none
+  match FbmVerify.appendArgs prog with
+  | some (lhs, rhs) =>
+    match ← FbmVerify.progTokPrefix own allowUnfold lhs,
+        ← FbmVerify.progTokPrefix own allowUnfold rhs with
+    | some a, some b => return some (a ++ b)
+    | _, _ => return none
+  | none =>
+    if FbmVerify.isNilList prog then return some #[]
+    let fn := prog.getAppFn
+    let args := prog.getAppArgs
+    if fn.isConstOf `List.cons && args.size == 3 then
+      let tok := args[1]!
+      match tok.getAppFn with
+      | .const tn _ =>
+        if tn.toString.startsWith "Tok." then
+          match ← FbmVerify.progTokPrefix own allowUnfold args[2]! with
+          | some rest => return some (#[tok] ++ rest)
+          | none => return none
+        else return none
+      | _ => return none
+    match fn with
+    | .const n _ =>
+      if some n == own || FbmVerify.isPrivateProgName n ||
+          allowUnfold.contains n then
+        match ← unfoldDefinition? prog with
+        | some body =>
+          FbmVerify.progTokPrefix own allowUnfold body.headBeta
+        | none => return none
+      else return none
+    | _ => return none
+
+/-- First public-callee component of a goal program, with the
+    primitive-token prefix before it and the remaining chain:
+    `(prefixToks, calleeProgName, headProg, restProg)`. Reads
+    only the chain structure the own body legitimately
+    contains; delta-unfolds solely `own`, private helpers, and
+    `allowUnfold` definitions, never a sealed callee.
+
+    The token prefix matters (sealed-migration exp/core): a
+    callee after own tokens (`[lnot, land] ++ rotProg ++ …` in
+    `bxor`) was never composed, because token peeling reached
+    it first and the head-lemma `apply` unification
+    whnf-unfolded it into cons form (`swap :: (swapdProg ++
+    …)`), so neither mid-chain composition nor the sealed
+    head check ever saw an append-head callee again. Finding
+    the callee behind its token prefix lets the split below
+    compose it at its chain position instead. -/
+partial def FbmVerify.progFindCallee (own : Option Name)
+    (allowUnfold : Array Name) (prog : Expr) :
+    MetaM (Option (Array Expr × Name × Expr × Expr)) := do
   let prog ← instantiateMVars prog.consumeMData
   if prog.hasMVar then return none
   let unfoldable (n : Name) : Bool :=
@@ -3539,61 +3755,73 @@ partial def FbmVerify.progHeadComp (own : Option Name)
       allowUnfold.contains n
   match FbmVerify.appendArgs prog with
   | some (lhs, rhs) =>
-    if FbmVerify.isNilList rhs then return none
-    -- Append chains are left-nested (`(a ++ b) ++ c`): recurse
-    -- into an append lhs before the constant case, whose head
-    -- would otherwise be `HAppend.hAppend` itself.
-    if (FbmVerify.appendArgs lhs).isSome then
-      match ← FbmVerify.progHeadComp own allowUnfold lhs with
-      | some (hn, h, r) =>
-        return some (hn, h, ← mkAppM `List.append #[r, rhs])
+    if FbmVerify.isNilList rhs then
+      return ← FbmVerify.progFindCallee own allowUnfold lhs
+    match ← FbmVerify.progFindCallee own allowUnfold lhs with
+    | some (pre, hn, h, r) =>
+      if FbmVerify.isNilList r then return some (pre, hn, h, rhs)
+      return some (pre, hn, h, ← mkAppM `List.append #[r, rhs])
+    | none =>
+      match ← FbmVerify.progTokPrefix own allowUnfold lhs with
+      | some toks =>
+        match ← FbmVerify.progFindCallee own allowUnfold rhs with
+        | some (pre, hn, h, r) => return some (toks ++ pre, hn, h, r)
+        | none => return none
       | none => return none
-    match lhs.getAppFn with
+  | none =>
+    if FbmVerify.isNilList prog then return none
+    let fn := prog.getAppFn
+    let args := prog.getAppArgs
+    if fn.isConstOf `List.cons && args.size == 3 then
+      let tok := args[1]!
+      match tok.getAppFn with
+      | .const tn _ =>
+        if tn.toString.startsWith "Tok." then
+          match ← FbmVerify.progFindCallee own allowUnfold args[2]! with
+          | some (pre, hn, h, r) => return some (#[tok] ++ pre, hn, h, r)
+          | none => return none
+        else return none
+      | _ => return none
+    match fn with
     | .const n _ =>
       if FbmVerify.isPublicProgName n && some n != own then
-        return some (n, lhs, rhs)
-      if unfoldable n then
-        match ← unfoldDefinition? lhs with
-        | some body =>
-          -- A private helper (or the own body) aliasing a single
-          -- public callee (`_via := bury` at the head of
-          -- `_via ++ [swap]`): the callee is the head component,
-          -- composed through its effect like a direct call.
-          -- Without this the head check below would refuse a
-          -- composition the allowance already permits, and
-          -- ambient peeling would traverse the callee instead.
-          match body.headBeta.getAppFn with
-          | .const bn _ =>
-            if FbmVerify.isPublicProgName bn && some bn != own then
-              return some (bn, body.headBeta, rhs)
-          | _ => pure ()
-          -- Applied `Prog` (`sort2Prog lit0`) delta-unfolds to a
-          -- beta redex; reduce it or the chain structure is lost
-          -- and `normTac` then flattens the program to cons form.
-          match ← FbmVerify.progHeadComp own allowUnfold body.headBeta with
-          | some (hn, h, r) =>
-            return some (hn, h, ← mkAppM `List.append #[r, rhs])
-          | none => return none
-        | none => return none
-      return none
-    | _ => return none
-  | none =>
-    match prog.getAppFn with
-    | .const n _ =>
+        return some ((#[] : Array Expr), n, prog,
+          mkApp (mkConst `List.nil [0]) (mkConst `Tok))
       if unfoldable n then
         match ← unfoldDefinition? prog with
         | some body =>
-          FbmVerify.progHeadComp own allowUnfold body.headBeta
+          return ← FbmVerify.progFindCallee own allowUnfold body.headBeta
         | none => return none
-      else return none
+      return none
     | _ => return none
 
-/-- Mid-chain callee composition: split `Spec (calleeProg ++
-    rest)` via `Spec.seq`/`SpecExact.seq` and close the head
-    segment through the callee's effect theorem (existing
+/-- A token prefix the split may commit ahead of: deterministic
+    primitive tokens only. A `cond`/`eval`/`call` prefix may
+    not reach the callee on every branch, and its midpoint
+    stack need not be the single picture the callee effect
+    assigns, so those shapes keep peeling exactly as before. -/
+def FbmVerify.simpleTokPrefix (toks : Array Expr) : Bool :=
+  toks.all fun tok =>
+    match tok.getAppFn with
+    | .const tn _ =>
+      !(tn == `Tok.cond || tn == `Tok.eval || tn == `Tok.call)
+    | _ => false
+
+/-- Token-list expression for a prefix. -/
+def FbmVerify.tokListExpr (toks : Array Expr) : Expr :=
+  toks.foldr (fun tok acc =>
+    mkApp2 (mkApp (mkConst `List.cons [0]) (mkConst `Tok)) tok acc)
+    (mkApp (mkConst `List.nil [0]) (mkConst `Tok))
+
+/-- Mid-chain callee composition: split `Spec (prefix ++
+    calleeProg ++ rest)` via `Spec.seq`/`SpecExact.seq` (the
+    token prefix, when present, is split off first so the
+    callee segment is reached in append-head form) and close
+    the callee segment through its effect theorem (existing
     same-shape `tryAutoCallee`, `branchOk` guards included).
-    Atomic: if the head segment does not close by composition,
-    roll back and let peeling proceed exactly as before. -/
+    Atomic: if the callee segment does not close by
+    composition, roll back and let peeling proceed exactly as
+    before. -/
 def FbmVerify.tryMidChainSplit (auto : Array Name)
     (index : Array ((Option Name × Option Name) × Array Name))
     (unknown : Array Name) (own : Option Name)
@@ -3608,9 +3836,23 @@ def FbmVerify.tryMidChainSplit (auto : Array Name)
     if args.size != 3 then return false
     let prog := args[0]!
     if prog.hasMVar then return false
-    let some (hn, head, rest) ←
-      FbmVerify.progHeadComp own allowUnfold prog | return false
+    let some (pre, hn, head, rest) ←
+      FbmVerify.progFindCallee own allowUnfold prog | return false
     if some hn == own then return false
+    if !FbmVerify.simpleTokPrefix pre then return false
+    -- No prefix split inside an induction skeleton: composing
+    -- a shuffle mid-chain there re-shapes the goal the
+    -- skeleton's `ih` application must unify with, and
+    -- arithmetic-heavy skeletons (`cbrt` `__loop`, whose `ih`
+    -- is a strong-recursion hypothesis) burn the heartbeat
+    -- budget in `whnf` where peeling proved. Head-callee
+    -- splits (empty prefix) are unchanged, and `branch`
+    -- behind a token prefix still splits under `ih`: that is
+    -- the `__horner`/`__square_loop2`/`__log2` composition,
+    -- whose arm goals the main loop closes with the `ih`
+    -- dep.
+    if !pre.isEmpty && (← FbmVerify.hasIH) &&
+        !hn.toString.endsWith "branchProg" then return false
     -- A head callee with no candidate effect theorem in scope
     -- cannot compose; skip the split/rollback cost. In sealed
     -- mode `auto` is already allowance-filtered, so this is
@@ -3631,21 +3873,73 @@ def FbmVerify.tryMidChainSplit (auto : Array Name)
     if !hasCandidate then return false
     let headTerm ← Lean.PrettyPrinter.delab head
     let restTerm ← Lean.PrettyPrinter.delab rest
+    let prefixTerm ← Lean.PrettyPrinter.delab
+      (FbmVerify.tokListExpr pre)
+    let suffixProg ← if FbmVerify.isNilList rest then pure head
+      else mkAppM `List.append #[head, rest]
+    let suffixTerm ← Lean.PrettyPrinter.delab suffixProg
+    let seqTac (p1 p2 : Term) : TacticM (TSyntax `tactic) :=
+      -- `apply`, not `refine`: midpoint implicits must stay
+      -- assignable metas for the callee apply to ground
+      -- (refine makes them synthetic-opaque and the head
+      -- segment can never close; probed on dup2/over).
+      if isExact then
+        `(tactic| apply SpecExact.seq (p1 := $p1) (p2 := $p2))
+      else
+        `(tactic| apply Spec.seq (p1 := $p1) (p2 := $p2))
     let ok ← FbmVerify.atomic do
       try
-        if isExact then
-          -- `apply`, not `refine`: midpoint implicits must stay
-          -- assignable metas for the callee apply to ground
-          -- (refine makes them synthetic-opaque and the head
-          -- segment can never close; probed on dup2/over).
-          evalTactic (← `(tactic| apply SpecExact.seq
-            (p1 := $headTerm) (p2 := $restTerm)))
-        else
-          evalTactic (← `(tactic| apply Spec.seq
-            (p1 := $headTerm) (p2 := $restTerm)))
-        -- Main goal is now the head segment; composition must
-        -- close it (side goals from a quotation-body callee may
-        -- remain for the main loop, as in `tryAutoCallee`).
+        if !pre.isEmpty then
+          -- Split the token prefix off first; the suffix goal
+          -- then holds the callee in append-head form, where
+          -- composition can reach it. Close the prefix segment
+          -- inside the atomic split, before composing the
+          -- callee: the prefix outcome grounds the midpoint
+          -- picture, and composing against an ungrounded
+          -- midpoint lets the callee effect's binders float
+          -- (pure closers then assign them wrongly, e.g.
+          -- `bxor`'s `rot` segment deriving `A = B`). The
+          -- nested close is `FbmPeel.run` -- own tokens peel,
+          -- nothing composes -- so it cannot traverse or apply
+          -- a non-direct effect, and stays cheap where a full
+          -- nested verify loop burned the heartbeat budget
+          -- retrying splits in arithmetic-heavy proofs
+          -- (`cbrt` `__loop`).
+          evalTactic (← seqTac prefixTerm suffixTerm)
+          let mut prefixGoal : Option MVarId := none
+          let mut suffixGoal : Option MVarId := none
+          for g in ← getGoals do
+            if ← g.isAssigned then continue
+            let gty ← FbmVerify.goalTy g
+            let gargs := gty.getAppArgs
+            if gargs.size != 3 then continue
+            if ← isDefEq gargs[0]! (FbmVerify.tokListExpr pre) then
+              prefixGoal := some g
+            match ← FbmVerify.progFindCallee own allowUnfold
+                gargs[0]! with
+            | some (gpre, ghn, _, _) =>
+              if gpre.isEmpty && ghn == hn then suffixGoal := some g
+            | none => pure ()
+          let some pg := prefixGoal | return false
+          let some sg := suffixGoal | return false
+          let others := (← getGoals).filter
+            (fun g => g != pg && g != sg)
+          -- Isolate the prefix goal: the nested verify loop
+          -- processes every goal it can see, and the suffix
+          -- goal must not be peeled or sealed-checked before
+          -- its midpoint is grounded.
+          setGoals [pg]
+          FbmPeel.run
+          if !(← pg.isAssigned) then return false
+          for g in ← getGoals do
+            if !(← g.isAssigned) then return false
+          setGoals (sg :: others)
+        if !FbmVerify.isNilList rest then
+          evalTactic (← seqTac headTerm restTerm)
+        -- Main goal is now the callee segment; composition
+        -- must close it (side goals from a quotation-body
+        -- callee may remain for the main loop, as in
+        -- `tryAutoCallee`).
         let headGoal ← getMainGoal
         if ← FbmVerify.tryAutoCallee auto index unknown then
           return ← headGoal.isAssigned
@@ -3714,6 +4008,20 @@ def FbmVerify.sealedHeadCheck (own : Option Name)
     if args.size != 3 then return
   else return
   FbmVerify.sealedHeadCheckProg own allowUnfold args[0]! false
+  -- A sealed callee behind a deterministic token prefix
+  -- (`[lnot, land] ++ rotProg ++ …`, or the cons form token
+  -- peeling leaves behind) is reached by peeling just as
+  -- surely as an append-head callee; composition above has
+  -- already had its chance, so refuse the peel by name
+  -- instead of letting head-lemma unification whnf-unfold
+  -- the callee into cons form unseen.
+  match ← FbmVerify.progFindCallee own allowUnfold args[0]! with
+  | some (pre, hn, _, _) =>
+    if FbmVerify.simpleTokPrefix pre then
+      throwError m!"fbm_verify_sealed: sealed definition {hn} may \
+        not be unfolded mid-chain; compose it through its effect \
+        theorem (allowance must list it and the effect must close)"
+  | none => return
 
 /-- Apply an `ih` dep with backtracking: `apply ih` unifies the
     conclusion, leaving `0 ≤ N'`, `N'.toNat = k` side goals. If those
@@ -4204,93 +4512,6 @@ def FbmVerify.run (_deps : Array Term)
   finally
     fbmSealedSimpRef.set prev
 
-syntax "fbm_peel" : tactic
-
-/-- Lightweight head-peeling tactic: normalizes `List.append_assoc` /
-    `List.singleton_append` and repeatedly applies `Spec.<prim>_head`
-    (plus `Spec.nil_close` at `[]`) without `tryAutoCallee`,
-    `tryCallSplit`, or `simp_all`. Stops cleanly when the head is
-    non-primitive (`cond`, `eval`, `call`) or `[]`. -/
-def FbmPeel.run : TacticM Unit := do
-  try
-    evalTactic (← `(tactic| set_option linter.unusedSimpArgs false in
-      simp only [List.append_assoc, List.singleton_append, List.nil_append, List.cons_append]))
-  catch _ => pure ()
-  let peelPrim (tac : TSyntax `tactic) : TacticM Bool :=
-    FbmVerify.atomic do
-      try
-        evalTactic tac
-        return true
-      catch _ => return false
-  let peelGuarded (tac : TSyntax `tactic) : TacticM Bool :=
-    FbmVerify.atomic do
-      try
-        evalTactic tac
-        let gs ← getGoals
-        let mut remaining : List MVarId := []
-        for g in gs do
-          let ty ← FbmVerify.goalTy g
-          let fn := ty.getAppFn
-          if fn.isConstOf `Spec then
-            remaining := remaining ++ [g]
-          else
-            setGoals [g]
-            let closed ← g.withContext do
-              try
-                evalTactic (← `(tactic| first | assumption | omega))
-                return (← g.isAssigned)
-              catch _ => return false
-            if !closed then return false
-        setGoals remaining
-        return true
-      catch _ => return false
-  for _ in List.range 512 do
-    let gs ← getGoals
-    let mut active : Array MVarId := #[]
-    for g in gs do
-      if !(← g.isAssigned) then active := active.push g
-    if active.isEmpty then
-      setGoals []
-      return
-    setGoals active.toList
-    let some hd ← FbmVerify.headTok | return
-    let progressed ← match hd with
-      | `nil => do
-          let ok ← peelPrim (← `(tactic| apply Spec.nil_close))
-          if ok then
-            let _ ← FbmVerify.atomic do
-              try
-                evalTactic (← `(tactic| (intro _ _ _ _ _ _ hpre; exact hpre)))
-                return true
-              catch _ => return false
-          return
-      | `Tok.push => peelPrim (← `(tactic| apply Spec.push_head))
-      | `Tok.dup => peelPrim (← `(tactic| apply Spec.dup_head))
-      | `Tok.swap => peelPrim (← `(tactic| apply Spec.swap_head))
-      | `Tok.drop => peelPrim (← `(tactic| apply Spec.drop_head))
-      | `Tok.qpush => peelPrim (← `(tactic| apply Spec.qpush_head))
-      | `Tok.qpull => peelPrim (← `(tactic| apply Spec.qpull_head))
-      | `Tok.gt => peelPrim (← `(tactic| apply Spec.gt_head))
-      | `Tok.lt => peelPrim (← `(tactic| apply Spec.lt_head))
-      | `Tok.eq => peelPrim (← `(tactic| apply Spec.eq_head))
-      | `Tok.mul => peelPrim (← `(tactic| apply Spec.mul_head))
-      | `Tok.nop => peelPrim (← `(tactic| apply Spec.nop_head))
-      | `Tok.add => peelPrim (← `(tactic| apply Spec.add_head))
-      | `Tok.sub => peelPrim (← `(tactic| apply Spec.sub_head))
-      | `Tok.land => peelPrim (← `(tactic| apply Spec.land_head))
-      | `Tok.lor => peelPrim (← `(tactic| apply Spec.lor_head))
-      | `Tok.lnot => peelPrim (← `(tactic| apply Spec.lnot_head))
-      | `Tok.shl => peelPrim (← `(tactic| apply Spec.shl_head))
-      | `Tok.shr => peelPrim (← `(tactic| apply Spec.shr_head))
-      | `Tok.putc => peelPrim (← `(tactic| apply Spec.putc_head))
-      | `Tok.putn => peelPrim (← `(tactic| apply Spec.putn_head))
-      | `Tok.cons => peelPrim (← `(tactic| apply Spec.cons_head))
-      | `Tok.div => peelGuarded (← `(tactic| apply Spec.div_head))
-      | `Tok.mod => peelGuarded (← `(tactic| apply Spec.mod_head))
-      | `Tok.pow => peelGuarded (← `(tactic| apply Spec.pow_head))
-      | _ => pure false
-    if !progressed then return
-
 elab_rules : tactic
   | `(tactic| fbm_verify) => FbmVerify.run #[]
   | `(tactic| fbm_verify [$deps:term,*]) => FbmVerify.run deps.getElems
@@ -4330,7 +4551,7 @@ elab "fbm_unscoped" "(" tac:tacticSeq ")" : tactic => do
     callees' effect theorem names. Fields are tab-separated;
     name lists are comma-separated. -/
 elab "fbm_audit_thm" thm:ident word:str ownProg:str
-    direct:str* : command => do
+    direct:str* "segments" "[" segs:ident,* "]" : command => do
   let env ← getEnv
   let some ci := env.find? thm.getId
     | logInfo m!"FBM_AUDIT\t{thm.getId}\t{word.getString}\tmissing"
@@ -4342,7 +4563,34 @@ elab "fbm_audit_thm" thm:ident word:str ownProg:str
   | none =>
     logInfo m!"FBM_AUDIT\t{thm.getId}\t{word.getString}\tassumed"
   | some proof =>
-    let used := proof.getUsedConstants
+    -- Strip the theorem's own leading binders before collecting
+    -- constants: binder types are the statement interface
+    -- (`hself_seq : lookup defs self_seq = some (seqProg …)`,
+    -- `hlookupLit0 : lookup defs lit0 = some sipProg`), and
+    -- naming a callee `Prog` there is not traversing it. Only
+    -- constants the proof body itself uses are classified; a
+    -- body that peels a callee still mentions its `Prog` below
+    -- the binders and is still counted.
+    let rec stripBinders : Expr → Expr
+      | .lam _ _ body _ => stripBinders body
+      | e => e
+    let used := (stripBinders proof).getUsedConstants
+    -- Snapshot segment proofs the composed theorem delegates
+    -- to: a callee effect applied there is composition, even
+    -- when the composition equation in this proof names the
+    -- callee `Prog` (`range` naming `overProg` while segment 1
+    -- applies `over_effect`). Only the effect-use exemption
+    -- consults segment constants; non-direct/model
+    -- classification stays on this theorem's own body.
+    let segNames : Array Name := segs.getElems.map (·.getId)
+    let segUsed : Array Name :=
+        segNames.foldl (fun acc segName =>
+          match env.find? segName with
+          | some (.thmInfo ti) =>
+            acc ++ (stripBinders ti.value).getUsedConstants
+          | some (.defnInfo di) =>
+            acc ++ (stripBinders di.value).getUsedConstants
+          | _ => acc) #[]
     let stmt := ci.type.getUsedConstants
     let moduleOf (n : Name) : String :=
       match env.getModuleIdxFor? n with
@@ -4373,7 +4621,7 @@ elab "fbm_audit_thm" thm:ident word:str ownProg:str
         if s.endsWith "Prog" && s != ownProg.getString &&
             !s.startsWith "_x5f_" && !s.startsWith "_" then
           let eff := (s.dropEnd 4).toString ++ "_effect"
-          if !used.any (fun u =>
+          if !(used ++ segUsed).any (fun u =>
               (effectBase u.toString) == some eff) then
             sealedProg := sealedProg.push s
         match effectBase s with

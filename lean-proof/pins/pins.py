@@ -93,8 +93,12 @@ snapshot.ff — snapshot segment obligations (snapshot task 4.3):
       sealed definition, mid-chain and alias-shaped alike. Error
       effects likewise: an alias to an unannotated `%` word fails
       sealed naming it, a direct primitive body and a caller
-      composing the callee's error contract prove. Ambiently all
-      prove. Expected sealed exit code 1.
+      composing the callee's error contract prove. Token-prefix
+      shapes: `prefixw` (callee after own primitive tokens)
+      composes sealed, `prefixbad` (insufficient contract after
+      a token prefix) fails sealed naming the callee instead of
+      peeling it. Ambiently all prove. Expected sealed exit
+      code 1.
   sealed-simp.ff — the `tryArithUnfold`/`tryNeGuard` side-goal
       suffixes use the sealed simp set: goals needing a global
       `@[simp]` lemma outside the default ruleset fail sealed
@@ -110,17 +114,19 @@ snapshot.ff — snapshot segment obligations (snapshot task 4.3):
       `usew`), value-form (`biw`), and concrete-quotation
       (`dupdipw`) callers prove sealed through the combinators;
       a recursive word with a `branch` body (`cdw`) still proves
-      by peeling inside its induction skeleton (the
-      `branch_effect_*` auto-callee guard under `ih`/`ih_call`).
-      Ambiently and sealed, every word proves.
+      inside its induction skeleton — since the exp/core sealed
+      migration by composing `branch` through the okBody path
+      under `ih` (ambient debt 1, only `collw`'s non-direct
+      `slipw` application; `cdw` is audit-clean). Ambiently and
+      sealed, every word proves.
   sealed-static.ff — stage 3 (task 3.4): `@by-proof`/proof-macro
       static unfolding forms are measured debt ambiently and clean
       problems naming the definition under enforcement; own-body
       unfolding is exempt, a snapshot clause shared by two effect
       cases is charged once, and a standalone declaration after a
       proof macro is not attributed to the macro.
-  Sealing config pins: sealing.toml selects exactly the four
-      audit-clean files enforced; a temp config (FBM_SEALING_CONFIG)
+  Sealing config pins: sealing.toml selects exactly the seven
+      audit-clean sealed-passing files enforced; a temp config (FBM_SEALING_CONFIG)
       marking a pin file enforced seals it without the env
       override, and a recorded baseline below the measured debt
       fails the run as a debt increase naming the leaking words.
@@ -534,7 +540,7 @@ def main():
         failures.append("sealed-enforcement: sealed run must fail "
                         f"on useinc/aliasinc/errcaller\n{out}")
     for word in ("bury", "midw", "incw", "helperw", "directmod",
-                 "goodmod", "usegood"):
+                 "goodmod", "usegood", "prefixw"):
         if not has_ok(out, word):
             failures.append(f"sealed-enforcement: {word} must "
                             f"prove sealed\n{out}")
@@ -545,13 +551,20 @@ def main():
                    "sealed definition incwProg may not be unfolded;",
                    "not ok 7 - errcaller:",
                    "sealed definition badmodProg may not be unfolded;",
+                   "not ok 12 - prefixbad:",
                    "mode=enforced"):
         if needle not in out:
             failures.append(f"sealed-enforcement: missing "
                             f"{needle!r}\n{out}")
-    if out.count("not ok") != 3:
+    if out.count("not ok") != 4:
         failures.append("sealed-enforcement: useinc/aliasinc/"
-                        f"errcaller must be the only sealed failures\n{out}")
+                        "errcaller/prefixbad must be the only "
+                        f"sealed failures\n{out}")
+    if out.count("sealed definition helperwProg may not be "
+                 "unfolded mid-chain") != 2:
+        failures.append("sealed-enforcement: useinc and "
+                        "prefixbad must both fail naming "
+                        f"helperwProg mid-chain\n{out}")
 
     # Callee body change preserving its effect: identical caller,
     # sealed proof untouched in both variants.
@@ -613,6 +626,10 @@ def main():
     if rc != 0 or "not ok" in out or "# ASSUMED" in out:
         failures.append("quotation-contracts: ambient run must "
                         f"fully prove, nothing assumed (rc {rc})\n{out}")
+    if "debt=1 " not in out or "leaking=1/" not in out:
+        failures.append("quotation-contracts: ambient debt must "
+                        "be 1 (only collw; cdw composes branch "
+                        f"under ih and is audit-clean)\n{out}")
     proc = subprocess.run(
         [*CHECK, str(HERE / "quotation-contracts.ff")],
         capture_output=True, text=True, cwd=ROOT, env=sealed_env)
@@ -694,11 +711,14 @@ def main():
     enforced = sorted(e["path"] for e in entries.values()
                       if e["mode"] == "enforced")
     if enforced != ["ff/__tests__/primitives.test.ffp",
+                    "ff/lib/math/atan-core.ffp",
                     "ff/lib/math/gcd.ffp",
                     "ff/lib/math/pi.ffp",
-                    "ff/lib/math/pred.ffp"]:
+                    "ff/lib/math/pred.ffp",
+                    "ff/lib/math/primes.ffp",
+                    "ff/lib/math/print.ffp"]:
         failures.append("sealing-config: enforced set must be the "
-                        f"four audit-clean files, got {enforced!r}")
+                        f"seven audit-clean files, got {enforced!r}")
     for entry in entries.values():
         if not (ROOT.parent / entry["path"]).is_file():
             failures.append("sealing-config: entry path does not "

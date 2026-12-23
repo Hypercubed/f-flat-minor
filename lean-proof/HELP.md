@@ -927,12 +927,18 @@ family is free-flag `branch` composition: `or_else`/`and_also`
 cannot yet compose sealed, because their flag is only known to be
 0 or 1 and sealed composition would need a case split composing
 each arm and reconciling the `ensures` post. One candidate
-behaviour to know: `branch_effect_1`/`branch_effect_2` are not
-auto-applied while an induction hypothesis (`ih`/`ih_call`) is in
-context — committing them inside an induction skeleton strands
-the recursive literal body (`!`/`__horner` timeout shape), so
-skeletons keep peeling; explicit deps and hand proofs can still
-apply the branch effects.
+behaviour to know: while an induction hypothesis (`ih`/`ih_call`)
+is in context, `branch_effect_1`/`branch_effect_2` commit only
+through the quotation-body (okBody) path, leaving the arm goals
+to the main loop, which closes them with the skeleton's `ih`
+dep — the strict attempt's nested verify has no `ih` dep and
+strands the recursive literal body (the `!`/`__horner` timeout
+shape). A computed flag (`if N > 1 then 1 else 0`) counts as
+decided when the skeleton context decides its condition by
+arithmetic. A public callee after own primitive tokens likewise
+composes through its effect: the token prefix is split off and
+closed first, grounding the midpoint, before the callee segment
+composes.
 
 `@ruleset NAME` clauses (trailing on `@effect`/`@snapshot`, after
 requires/ensures/decreases, before the proof clause, any number; a
