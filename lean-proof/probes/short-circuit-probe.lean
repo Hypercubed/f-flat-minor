@@ -199,9 +199,12 @@ def scDefs : Defs :=
   , [Tok.eval]
   , [Tok.swap]
   , [Tok.drop, Tok.push 1]
-  , [Tok.drop, Tok.push 1, Tok.push 0, Tok.div] ]
+  , [Tok.drop, Tok.push 1, Tok.push 0, Tok.div]
+  , [Tok.qpush, Tok.dup, Tok.qpull, Tok.swap, Tok.qpush, Tok.eval, Tok.qpull] ]
 def orProg : List Tok := [Tok.add, Tok.push 0, Tok.eq, Tok.push 0, Tok.eq]
-def rewriteProg : List Tok := biProg 0 ++ orProg
+-- Entry 6 is `[sip]`, the quotation `bi`'s `sipd` expects;
+-- entry 0 is `[sip swap]`, `or_else`'s dip literal.
+def rewriteProg : List Tok := biProg 6 ++ orProg
 
 theorem or_else_decided_ok :
     execQ 512 (or__elseProg 0 1 2 3) [5, 4, 7] [] [] [] [] scDefs

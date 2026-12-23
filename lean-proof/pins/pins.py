@@ -774,6 +774,10 @@ def main():
             failures.append("short-circuit-contracts: undw/"
                             "rewritew/badcallw must be the only "
                             f"{label} failures\n{out}")
+        if "# ASSUMED" in out:
+            failures.append("short-circuit-contracts: positive "
+                            "controls must prove, nothing assumed "
+                            f"({label})\n{out}")
 
     # Static audit promoted to enforcement (task 3.4).
     rc, out = run_pin("sealed-static.ff")
