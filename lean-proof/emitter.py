@@ -2574,6 +2574,7 @@ class Effect:
         self.by_proof_generated = False
         self.snapshot_assumed = False
         self.snapshot_assumed_labels = []
+        self.snapshot_segment_thms = []
         self.snap_with_items = []
         self.snap_ins = []
         self.snap_outs = []
@@ -5517,6 +5518,18 @@ def _emit_snapshot_segments(ctx, snaps, text, prog_emitted):
     Raises _SnapProblem."""
     plan = _snapshot_plan(ctx, snaps, text)
     top_segs = plan["top_segs"]
+    # Segment theorem names for the sealing audit: the composed
+    # final theorem delegates to these proofs, so a callee
+    # effect applied in a segment is composition, not leakage,
+    # even when the composition equation names the callee Prog.
+    # The audit checks each segment separately: a segment that
+    # names the Prog without applying its effect is a traversal
+    # item even if another segment composes the same callee.
+    ctx.snapshot_segment_thms = [
+        _seg_names(ctx, seg)[0]
+        for seg in top_segs
+        for seg in [seg] + list(seg.arm_group["arm_segs"]
+                                if seg.arm_group else [])]
     # Dry-emit the final effect statement to capture its binders and
     # with-items (the composition context), without emitting it.
     saved = (ctx.by_proof, ctx.by_induction, ctx.by_assume,
@@ -6080,10 +6093,12 @@ def _audit_lines(ctxs, defs, lean_blocks, sidecar_entries,
         direct = sorted(
             lean_name(c) + "_effect" for c in direct_words)
         args = " ".join(f'"{d}"' for d in direct)
+        seg_thms = getattr(ctx, "snapshot_segment_thms", [])
+        seg_args = " segments [" + ", ".join(seg_thms) + "]"
         lines.append(
             f'fbm_audit_thm {ctx.ln}_effect{ctx.suffix} '
             f'"{ctx.name}" "{ctx.ln}Prog"'
-            + (f" {args}" if args else ""))
+            + (f" {args}" if args else "") + seg_args)
     for owner, form, name, _where in _static_findings(
             ctxs, snap_by_word,
             _macro_bodies(lean_blocks, sidecar_entries, segments,

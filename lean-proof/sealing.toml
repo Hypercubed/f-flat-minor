@@ -19,10 +19,22 @@
 # passes; there is no declared-exception shortcut (design D8).
 #
 # Baselines recorded 2026-12-20 (stage 3), lowered 2026-12-22
-# (quotation-body-contracts bound-rest translation): full-gate
-# audit, 153 proven theorems, 47 leaking / 106 clean, 103 sealed
-# Prog traversals, 13 non-direct applications, 4 model
-# references, 6 static forms, total debt 126 (was 138).
+# (quotation-body-contracts bound-rest translation, then the
+# exp/core sealed migration: prefix-aware mid-chain composition,
+# branch composition under induction, audit binder/segment
+# accounting, exp model-interface helper lemmas): full-gate
+# audit, 153 proven theorems, 14 leaking / 139 clean, 37 sealed
+# Prog traversals, 4 non-direct applications, 4 model
+# references, 0 static forms, total debt 45 (was 126; 44 before
+# the per-segment audit correction below re-measured
+# atan-shared 1 -> 2: a segment traversal of slipProg that a
+# sibling segment's composition had suppressed).
+# atan-core/primes/print emptied and graduated to enforced in
+# the same migration (sealed runs pass); atan/num also measure
+# debt 0 but stay audit -- their sealed runs fail (atan snapshot
+# segment, num `nck` needing a named ruleset for
+# `fact_ne_zero`), so enforcing them would claim a boundary
+# their proofs do not yet respect.
 # seq/atanh/atanh-core record debt 0 in audit
 # mode because they have no proven theorems (every effect is
 # assumed/by-shape) — vacuous, not enforced.
@@ -35,12 +47,12 @@ debt = 0
 [[file]]
 path = "ff/lib/core/core.ff"
 mode = "audit"
-debt = 27
+debt = 4
 
 [[file]]
 path = "ff/lib/math/num.ffp"
 mode = "audit"
-debt = 3
+debt = 0
 
 [[file]]
 path = "ff/lib/math/ack.ffp"
@@ -55,22 +67,22 @@ debt = 0
 [[file]]
 path = "ff/lib/math/arith.ffp"
 mode = "audit"
-debt = 4
+debt = 1
 
 [[file]]
 path = "ff/lib/math/precision.ffp"
 mode = "audit"
-debt = 3
+debt = 1
 
 [[file]]
 path = "ff/lib/math/atan-shared.ffp"
 mode = "audit"
-debt = 14
+debt = 2
 
 [[file]]
 path = "ff/lib/math/atan-core.ffp"
-mode = "audit"
-debt = 3
+mode = "enforced"
+debt = 0
 
 [[file]]
 path = "ff/lib/math/pi.ffp"
@@ -80,7 +92,7 @@ debt = 0
 [[file]]
 path = "ff/lib/math/atan.ffp"
 mode = "audit"
-debt = 2
+debt = 0
 
 [[file]]
 path = "ff/lib/math/atanh-core.ffp"
@@ -95,7 +107,7 @@ debt = 0
 [[file]]
 path = "ff/lib/math/cbrt.ffp"
 mode = "audit"
-debt = 6
+debt = 2
 
 [[file]]
 path = "ff/lib/math/gcd.ffp"
@@ -105,27 +117,27 @@ debt = 0
 [[file]]
 path = "ff/lib/math/exp.ffp"
 mode = "audit"
-debt = 43
+debt = 30
 
 [[file]]
 path = "ff/lib/math/log.ffp"
 mode = "audit"
-debt = 7
+debt = 2
 
 [[file]]
 path = "ff/lib/math/primes.ffp"
-mode = "audit"
-debt = 3
+mode = "enforced"
+debt = 0
 
 [[file]]
 path = "ff/lib/math/print.ffp"
-mode = "audit"
-debt = 5
+mode = "enforced"
+debt = 0
 
 [[file]]
 path = "ff/lib/math/sqrt.ffp"
 mode = "audit"
-debt = 5
+debt = 2
 
 [[file]]
 path = "ff/lib/seq/seq.ffp"

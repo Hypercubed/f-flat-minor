@@ -21,8 +21,16 @@
    peel through both aliases; `directmod` (direct primitive
    body) and `usegood` (composing `goodmod`'s error contract
    from its allowance) prove sealed. Expected sealed exit
-   code 1 — `useinc`, `aliasinc`, and `errcaller`
-   intentionally fail. */
+   code 1 — `useinc`, `aliasinc`, `errcaller`, and
+   `prefixbad` intentionally fail. `prefixw`/`prefixbad` are
+   the token-prefix shapes (sealed migration exp/core): a
+   public callee after own primitive tokens must compose
+   through its effect (`prefixw` proves sealed), and when the
+   contract is insufficient the sealed proof must fail naming
+   the callee instead of peeling it — before prefix-aware
+   decomposition the token peeling reached the callee first
+   and head-lemma unification unfolded it, so neither
+   composition nor the sealed check ever saw it. */
 
 bury: swap q< swap q> ; /* @effect bury: A B C == C A B */
 
@@ -45,3 +53,7 @@ directmod: % ; /* @effect directmod: A B == ERROR when B = 0 */
 goodmod: % ; /* @effect goodmod: A B == ERROR when B = 0 */
 
 usegood: goodmod ; /* @effect usegood: A B == ERROR when B = 0 */
+
+prefixw: swap swap bury ; /* @effect prefixw: A B C == C A B */
+
+prefixbad: 0 + helperw 0 + ; /* @effect prefixbad: N == M ensures M = N + 1 */
