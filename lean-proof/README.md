@@ -504,9 +504,15 @@ rot: bury swap ;
   once, in the binder line, and the body has no type annotations.
 - `@lean` blocks (v37): a `/* @lean ... */` comment is emitted
   verbatim into the generated Lean, in file order (helpers and
-  `#check`s for the proofs below it). `sorry`, `admit`, and
-  `axiom` are rejected up front — a block containing them is a
-  generator problem, not a theorem.
+  `#check`s for the proofs below it). `sorry`, `admit`, `axiom`,
+  `sorryAx`, `SorryAx`, `native_decide`, `ofReduceBool`,
+  `axiomOfChoice`, and `skipKernelTC` are rejected up front
+  (comments masked) — a block containing them is a
+  generator problem, not a theorem. check.py additionally treats
+  Lean sorry warnings as errors and axiom-closure-checks every
+  emitted declaration (`sorryAx` in the closure, including
+  Lean error-recovery repairs, fails exactly that declaration,
+  composed effects included).
 - Recursive words (v37): a word that reaches itself through
   the call graph is no longer refused. Its program keeps the
   call boundary opaque — a `Tok.call self_<word>` token with
@@ -534,8 +540,9 @@ rot: bury swap ;
   replaces the `fbm_verify [...]` proof with the given tactic
   body (for arithmetic bridges `fbm_verify` cannot derive,
   e.g. range's `have hBA ...; have hAdd ...; fbm_verify
-  [...]`, or a hand-written induction). `sorry`/`admit`/`axiom`
-  are rejected up front. Single-line rule: `;` separates
+  [...]`, or a hand-written induction). `sorry`/`admit`/`axiom`/
+  `sorryAx`/`native_decide` and kin
+  are rejected up front (comments masked). Single-line rule: `;` separates
   tactics, but a `by <tac>` block absorbs a following `;` into
   itself — parenthesise it (`:= (by omega); fbm_verify ...`),
   or the rest of the script silently runs as part of the `have`.

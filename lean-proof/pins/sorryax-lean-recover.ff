@@ -1,0 +1,8 @@
+/* Pin (sorryax hole C2 via error recovery): a cheat theorem that
+   Lean error-recovery sorry-repairs (no forbidden token in source),
+   referenced from @by-proof, must fail the composed effect with the
+   axiom-closure diagnostic naming it. */
+/* @lean
+theorem cheat2 {α : Prop} : α := by exact 1
+*/
+bad8: swap drop ; /* @effect bad8: A B == C ensures C = A @by-proof exact cheat2 */

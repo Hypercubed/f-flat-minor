@@ -1,0 +1,6 @@
+/* Pin (sorryax guard positive control): a legitimate @by-axiom
+   admission still reports ok with its # ASSUMED diagnostic and the
+   proven/assumed accounting; a true default-proved effect beside it
+   stays proven. */
+dupw: dup ; /* @effect dupw: A == A A @by-axiom "induction parked" */
+swapw: swap ; /* @effect swapw: A B == B A */
