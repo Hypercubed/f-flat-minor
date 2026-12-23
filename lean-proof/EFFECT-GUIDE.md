@@ -287,7 +287,7 @@ Output is TAP: one test per emitted theorem, named by its effect text, with Lean
 chomp test:lean
 ```
 
-One check per annotated source file — 21 runs in the hardcoded order of the `test:lean` run line (import-respecting: callees before callers, `pred` before `arith` before `precision`), every file running even when an earlier one fails — a failing file fails the gate, but its importers still run. Each annotated word's effects are proven in its own file's run, once per effect; imported words are assumed there. The set of runs is the unit of trust. Without `chomp`, the same gate is the `prove --exec` line recorded in `lean-proof/chompfile.toml` (`FF_SHELL_TRACE=0 prove --exec "../shell/ff-prove.sh"` over the 21 files in the order listed there).
+One check per annotated source file — 21 runs in the hardcoded order of the `test:lean` run line (import-respecting: callees before callers, `pred` before `arith` before `precision`), every file running even when an earlier one fails — a failing file fails the gate, but its importers still run. Each annotated word's effects are proven in its own file's run, once per effect; imported words are assumed there. The set of runs is the unit of trust. Without `chomp`, the same per-file checks are the `prove --exec` line recorded in `lean-proof/chompfile.toml` (`FF_SHELL_TRACE=0 prove --exec "../shell/ff-prove.sh"` over the 21 files in the order listed there) — but that fallback runs **no pins**, so it is not a full-gate result: the admission ledger (`lean-proof/admissions.json`) and its gate aggregate are enforced only by `chomp test:lean`, which depends on `:pins`. Treat a green bare `prove --exec` as per-file evidence, not as the gate.
 
 **Pins** (permanent; do not weaken):
 

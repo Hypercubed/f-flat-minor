@@ -1480,7 +1480,7 @@ def _ff_files():
     repo = ROOT.parent
     out = []
     for dp, _dn, fn in os.walk(repo / "ff"):
-        if "node_modules" in dp:
+        if "node_modules" in dp or "pin_sidecar_tmp" in dp:
             continue
         for f in fn:
             if f.endswith((".ff", ".ffp")):
@@ -1505,10 +1505,8 @@ def scan_admissions():
             q = re.match(r'^"(.*)"\s*$', after, re.S)
             just = q.group(1) if q else after
             just = re.sub(r"\s*\n\s*", " ", just).strip()
-            core = re.sub(r"\s+", " ", body[:cm.start()].strip())
-            wm = (re.match(r"^([^^\s][^:]*?)\s*:", core)
-                  or re.match(r"^(\S+?)\s*:", core))
-            word = wm.group(1) if wm else core[:15]
+            core_raw = body[:cm.start()].strip()
+            word, core = _effect_word(core_raw)
             recs.append(dict(file=rel,
                              line=t[:m.start()].count("\n") + 1,
                              clause=clause, just=just, core=core,
@@ -1525,13 +1523,26 @@ def _scan_all_effects():
             body = m.group(1)
             cm = re.search(r"\s@(by-proof|by-induction|assume|by-axiom"
                            r"|by-shape)\b", body)
-            core = re.sub(r"\s+", " ",
-                          (body[:cm.start()] if cm else body).strip())
-            wm = (re.match(r"^([^^\s][^:]*?)\s*:", core)
-                  or re.match(r"^(\S+?)\s*:", core))
-            word = wm.group(1) if wm else core[:15]
+            core_raw = (body[:cm.start()] if cm else body).strip()
+            word, core = _effect_word(core_raw)
             recs.append(dict(file=rel, word=word, core=core))
     return recs
+
+
+def _effect_word(core_raw):
+    """Emitter-consistent word extraction (emitter.py effects_list):
+    prefix `word: ...` names the word before the colon; postfix names
+    the last input token (tokens before `==`). Returns (word, core)
+    where core is the name-shaped `word: <effect body>` the TAP test
+    name elaborates to."""
+    m = re.match(r"^([^\s:]+):\s+(.*)$", core_raw, re.DOTALL)
+    if m:
+        return m.group(1), re.sub(r"\s+", " ", core_raw.strip())
+    left = core_raw.split("==", 1)[0].split()
+    if not left:
+        return core_raw[:15], re.sub(r"\s+", " ", core_raw.strip())
+    word = left[-1]
+    return word, re.sub(r"\s+", " ", f"{word}: {core_raw.strip()}")
 
 
 def _word_defs_bodies():
@@ -1553,11 +1564,21 @@ def _admitted_words():
 
 
 def _recursive(word, defs):
-    """word reaches itself through callee tokens (mutual clusters count)."""
+    """True iff a callee edge chain from word reaches word again
+    (direct self-call or mutual cluster). The starting word is never
+    treated as visited before an edge is followed."""
     seen = set()
-    stack = [word]
+    stack = []
+    for b in defs.get(word, []):
+        for tok in re.findall(r"[A-Za-z_][\w!?*.-]*|__\([\w]+\)", b):
+            if tok == word:
+                return True
+            if tok in defs:
+                stack.append(tok)
     while stack:
         w = stack.pop()
+        if w == word:
+            return True
         if w in seen:
             continue
         seen.add(w)
@@ -1565,7 +1586,7 @@ def _recursive(word, defs):
             for tok in re.findall(r"[A-Za-z_][\w!?*.-]*|__\([\w]+\)", b):
                 if tok in defs and tok not in seen:
                     stack.append(tok)
-    return word in seen
+    return False
 
 
 def check_admission_ledger(failures):
@@ -1578,6 +1599,8 @@ def check_admission_ledger(failures):
     recs = scan_admissions()
     adm = _admitted_words()
     defs = _word_defs_bodies()
+    allrecs = _scan_all_effects()
+    annotated_words = {r["word"] for r in allrecs}
     arith = (ROOT / "Fbm" / "Arith.lean").read_text()
     arith_defs = set(re.findall(r"^(?:noncomputable\s+)?def\s+(\w+)",
                                arith, re.M))
@@ -1620,14 +1643,16 @@ def check_admission_ledger(failures):
                     failures.append(f"{tag} ref {r_} is not admitted")
         elif cat == "callee-unannotated":
             for r_ in refs:
-                if r_ in adm:
-                    failures.append(f"{tag} ref {r_} has an admission "
-                                    f"clause -- reword the justification")
+                if r_ in annotated_words:
+                    failures.append(f"{tag} ref {r_} carries an @effect "
+                                    f"annotation -- reword the "
+                                    f"justification")
                 if r_ not in defs:
                     failures.append(f"{tag} ref {r_} is not a word")
         elif cat == "self-recursion":
-            if w not in "".join(defs.get(w, [])) and not _recursive(w, defs):
-                failures.append(f"{tag} word not recursive")
+            if not _recursive(w, defs):
+                failures.append(f"{tag} word not recursive (no callee "
+                                f"edge chain back to itself)")
         elif cat == "io-oracle":
             body = "".join(defs.get(w, []))
             toks = set(re.findall(r"[A-Za-z_.!?<>+*-]+", body))
@@ -1691,12 +1716,30 @@ def check_admission_ledger(failures):
 
 
 
+def _assumed_just(assumed):
+    """(own, justification) for an `# ASSUMED:` diagnostic. Own-word
+    admissions and segment taints quote the justification; imported
+    words report `imported from ...`."""
+    if assumed is None:
+        return False, None
+    a = assumed.strip()
+    if a.startswith("imported from"):
+        return False, None
+    q = re.search(r'"((?:[^"\\]|\\.)*)"', a)
+    if q:
+        return True, q.group(1)
+    return True, a.strip('"')
+
+
 def check_admission_gate(failures, taps):
     """Gate aggregate across streams: every admitted effect in a gate
-    file's own run must match a live ledger entry, every ledger entry
-    must appear as an own-word admission in its file's run, and every
-    annotated non-admitted effect must prove (ok, no ASSUMED) in its
-    owner file's run."""
+    file's own run must be emitted as an assumed test matching a live
+    ledger entry (ok line carrying the own-word `# ASSUMED:` whose
+    justification matches), every ledger entry must appear as such an
+    assumed test in its file's run, and every annotated non-admitted
+    effect must prove -- an ok line that still carries an own-word
+    assumption (admission, segment taint, or snapshot-segment admission)
+    is rejected unless the ledger covers it."""
     ledger = json.loads((ROOT / "admissions.json").read_text())
     recs = scan_admissions()
     allrecs = _scan_all_effects()
@@ -1726,69 +1769,128 @@ def check_admission_gate(failures, taps):
             else:
                 i += 1
         for name, assumed in tests:
-            if not assumed:
+            own, just = _assumed_just(assumed)
+            if not own:
                 continue
             word = name.split(":", 1)[0] if ":" in name else name
             if rel not in owner_file.get(word, set()):
                 continue  # imported word, proven in its own file's run
-            if "@snapshot" in name or (assumed or "").startswith(
-                    "segment") or assumed.startswith("imported from"):
-                continue
-            word = name.split(":", 1)[0] if ":" in name else name
             norm = re.sub(r"\s+", " ", name)
-            just = assumed.strip().strip('"')
+            jn = re.sub(r"\s+", " ", just or "")
             match = [e for e in ledger
                      if re.sub(r"\s+", " ", e["effect"]) == norm
                      and e["word"] == word and e["file"] == rel]
+            covered = bool(match) or any(
+                e["word"] == word and e["file"] == rel and
+                re.sub(r"\s+", " ", e["justification"]) == jn
+                for e in ledger)
+            if not match and covered and "@snapshot" in name:
+                match = [e for e in ledger
+                         if e["word"] == word and e["file"] == rel and
+                         re.sub(r"\s+", " ", e["justification"]) == jn]
             if not match:
                 failures.append(
-                    f"admissions-gate: {rel} own-word admission without "
-                    f"ledger entry: {name} ({just[:60]!r})")
+                    f"admissions-gate: {rel} own-word assumption without "
+                    f"ledger coverage: {name} ({jn[:60]!r})")
             else:
                 e = match[0]
-                if re.sub(r"\s+", " ", e["justification"]) != re.sub(
-                        r"\s+", " ", just):
+                if re.sub(r"\s+", " ", e["justification"]) != jn:
                     failures.append(
                         f"admissions-gate: {rel} {word} justification "
-                        f"drifted from ledger: {just[:60]!r} vs "
+                        f"drifted from ledger: {jn[:60]!r} vs "
                         f"{e['justification'][:60]!r}")
-    # every ledger entry live in its owner run
+    # every ledger entry live in its owner run as an assumed test
+    led_by_file = {}
     for e in ledger:
-        f = e["file"]
+        led_by_file.setdefault(e["file"], []).append(e)
+    for f, es in led_by_file.items():
         if f not in taps:
-            failures.append(f"admissions-gate: ledger {e['id']} file "
-                            f"{f} not a gate run")
+            failures.append(f"admissions-gate: ledger file {f} not a "
+                            f"gate run")
             continue
         tap = taps[f]
-        norm = re.sub(r"\s+", " ", e["effect"])
-        just = re.sub(r"\s+", " ", e["justification"])
-        found = False
-        for line in tap.splitlines():
-            m = re.match(r"^ok \d+ - (.*)$", line)
-            if m and re.sub(r"\s+", " ", m.group(1).strip()) == norm:
-                found = True
-        if not found:
-            failures.append(f"admissions-gate: ledger {e['id']} {e['word']} "
-                            f"not emitted as a test in {f} (stale)")
-    # non-admitted words proven across streams: owner run ok without
-    # ASSUMED for every annotated effect not in the ledger
-    led_keys = {(re.sub(r"\s+", " ", e["effect"])) for e in ledger}
+        lines = tap.splitlines()
+        tests = []
+        i = 0
+        while i < len(lines):
+            m = re.match(r"^ok \d+ - (.*)$", lines[i])
+            if m:
+                name = m.group(1).strip()
+                assumed = None
+                j = i + 1
+                while j < len(lines) and not lines[j].strip():
+                    j += 1
+                if j < len(lines) and lines[j].startswith("# ASSUMED:"):
+                    assumed = lines[j][len("# ASSUMED:"):].strip()
+                tests.append((name, assumed))
+                i = j
+            else:
+                i += 1
+        for e in es:
+            norm = re.sub(r"\s+", " ", e["effect"])
+            jw = re.sub(r"\s+", " ", e["justification"])
+            hit = None
+            for name, assumed in tests:
+                if re.sub(r"\s+", " ", name) != norm:
+                    continue
+                own, just = _assumed_just(assumed)
+                if not own:
+                    continue
+                if re.sub(r"\s+", " ", just or "") == jw:
+                    hit = name
+                    break
+            if hit is None:
+                failures.append(
+                    f"admissions-gate: ledger {e['id']} {e['word']} not "
+                    f"emitted as its assumed test in {f} (stale or "
+                    f"proved)")
+    # non-admitted words proven across streams: owner run ok WITHOUT an
+    # own-word assumption; assumed results need ledger coverage
+    led_keys = {(e["file"], re.sub(r"\s+", " ", e["effect"]))
+                for e in ledger}
     for f, rs in owner.items():
         if f not in taps:
             continue
         tap = taps[f]
+        lines = tap.splitlines()
+        tests = []
+        i = 0
+        while i < len(lines):
+            m = re.match(r"^ok \d+ - (.*)$", lines[i])
+            if m:
+                name = m.group(1).strip()
+                assumed = None
+                j = i + 1
+                while j < len(lines) and not lines[j].strip():
+                    j += 1
+                if j < len(lines) and lines[j].startswith("# ASSUMED:"):
+                    assumed = lines[j][len("# ASSUMED:"):].strip()
+                tests.append((name, assumed))
+                i = j
+            else:
+                i += 1
         for r in rs:
             norm = re.sub(r"\s+", " ", r["core"])
-            if norm in led_keys:
+            if (f, norm) in led_keys:
                 continue
-            lines = tap.splitlines()
             hit = None
-            for line in lines:
-                m = re.match(r"^ok \d+ - (.*)$", line)
-                if m and re.sub(r"\s+", " ", m.group(1).strip()) == norm:
-                    hit = m.group(1)
+            ownassumed = False
+            for name, assumed in tests:
+                if re.sub(r"\s+", " ", name) != norm:
+                    continue
+                hit = name
+                own, _j = _assumed_just(assumed)
+                if own:
+                    ownassumed = True
             if hit is None and ("@snapshot" not in norm):
                 failures.append(f"admissions-gate: {f} non-admitted "
-                                f"effect not ok in owner run: {norm[:60]}")
+                                f"effect not ok in owner run: "
+                                f"{norm[:60]}")
+            elif ownassumed:
+                failures.append(
+                    f"admissions-gate: {f} non-admitted effect assumed "
+                    f"without ledger coverage: {norm[:60]}")
+
+
 if __name__ == "__main__":
     sys.exit(main())
