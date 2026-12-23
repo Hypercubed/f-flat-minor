@@ -31,14 +31,14 @@ __tail_loop:
     [nip] dip
   ]
   branch
-; /* @effect __tail_loop: U V U2 P Q ODD V2 == U V P Q @by-axiom "recursive countdown by 2 on ODD; no atanh spec in Lean" */
+; /* @effect __tail_loop: U V U2 P Q ODD V2 == U V P Q @by-axiom "recursive countdown by 2 on ODD; atanh-series proof unproven" */
 
 __parts:
   atan_shared_odd_from_precision
   atan_shared_seed_taylor_state
   __tail_loop
   atan_shared_scale_tail_result
-; /* @effect __parts: N U V == P Q @by-axiom "Taylor-series value unproven; no atanh spec in Lean" */
+; /* @effect __parts: N U V == P Q @by-axiom "Taylor-series value unproven" */
 
 _atanh__core_scaled:
   rot
