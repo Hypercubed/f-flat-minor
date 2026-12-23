@@ -4579,18 +4579,24 @@ elab "fbm_audit_thm" thm:ident word:str ownProg:str
     -- to: a callee effect applied there is composition, even
     -- when the composition equation in this proof names the
     -- callee `Prog` (`range` naming `overProg` while segment 1
-    -- applies `over_effect`). Only the effect-use exemption
-    -- consults segment constants; non-direct/model
+    -- applies `over_effect`). Segment constants stay grouped
+    -- per segment: the final body's naming exemption may
+    -- consult any segment, but a traversal inside segment S
+    -- is exempt only when S itself applies the effect — one
+    -- segment's composition must not suppress another
+    -- segment's peeling of the same callee. Non-direct/model
     -- classification stays on this theorem's own body.
     let segNames : Array Name := segs.getElems.map (·.getId)
-    let segUsed : Array Name :=
-        segNames.foldl (fun acc segName =>
+    let segUsedList : Array (Array Name) :=
+        segNames.map (fun segName =>
           match env.find? segName with
           | some (.thmInfo ti) =>
-            acc ++ (stripBinders ti.value).getUsedConstants
+            (stripBinders ti.value).getUsedConstants
           | some (.defnInfo di) =>
-            acc ++ (stripBinders di.value).getUsedConstants
-          | _ => acc) #[]
+            (stripBinders di.value).getUsedConstants
+          | _ => #[])
+    let segUsed : Array Name :=
+        segUsedList.foldl (· ++ ·) #[]
     let stmt := ci.type.getUsedConstants
     let moduleOf (n : Name) : String :=
       match env.getModuleIdxFor? n with
@@ -4649,6 +4655,23 @@ elab "fbm_audit_thm" thm:ident word:str ownProg:str
           (effectBase s).isNone &&
           simpThms.isLemma (.decl n) then
         simpUsed := simpUsed.push s
+    -- Per-segment traversals: a sealed `Prog` named in segment
+    -- S's proof body without S applying its effect is debt,
+    -- even when a different segment composes the same callee
+    -- (which exempts only the final body's composition
+    -- equation naming it). One item per `Prog` per theorem,
+    -- matching the final-body counting unit.
+    for segConsts in segUsedList do
+      for n in segConsts do
+        let s := n.toString
+        if isLocal n && s.endsWith "Prog" &&
+            s != ownProg.getString &&
+            !s.startsWith "_x5f_" && !s.startsWith "_" &&
+            !sealedProg.contains s then
+          let eff := (s.dropEnd 4).toString ++ "_effect"
+          if !segConsts.any (fun u =>
+              (effectBase u.toString) == some eff) then
+            sealedProg := sealedProg.push s
     let join (a : Array String) : String :=
       String.intercalate "," a.toList
     logInfo m!"FBM_AUDIT\t{thm.getId}\t{word.getString}\tproven\t{join sealedProg}\t{join nonDirect}\t{join modelRefs}\t{join simpUsed}"

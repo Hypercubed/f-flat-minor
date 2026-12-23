@@ -23,9 +23,12 @@
 # exp/core sealed migration: prefix-aware mid-chain composition,
 # branch composition under induction, audit binder/segment
 # accounting, exp model-interface helper lemmas): full-gate
-# audit, 153 proven theorems, 14 leaking / 139 clean, 36 sealed
+# audit, 153 proven theorems, 14 leaking / 139 clean, 37 sealed
 # Prog traversals, 4 non-direct applications, 4 model
-# references, 0 static forms, total debt 44 (was 126).
+# references, 0 static forms, total debt 45 (was 126; 44 before
+# the per-segment audit correction below re-measured
+# atan-shared 1 -> 2: a segment traversal of slipProg that a
+# sibling segment's composition had suppressed).
 # atan-core/primes/print emptied and graduated to enforced in
 # the same migration (sealed runs pass); atan/num also measure
 # debt 0 but stay audit -- their sealed runs fail (atan snapshot
@@ -74,7 +77,7 @@ debt = 1
 [[file]]
 path = "ff/lib/math/atan-shared.ffp"
 mode = "audit"
-debt = 1
+debt = 2
 
 [[file]]
 path = "ff/lib/math/atan-core.ffp"

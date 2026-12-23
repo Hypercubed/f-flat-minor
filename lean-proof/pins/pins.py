@@ -99,6 +99,13 @@ snapshot.ff — snapshot segment obligations (snapshot task 4.3):
       a token prefix) fails sealed naming the callee instead of
       peeling it. Ambiently all prove. Expected sealed exit
       code 1.
+  sealed-audit-segments.ff — snapshot audit exemption is
+      per-segment: `crossw` composes `helperw` in segment 1 but
+      peels it in the final segment (its exact effect exceeds
+      the callee contract), so audit debt is 1 naming
+      `helperwProg` despite segment 1's composition; `composew`
+      (both segments compose, the `range` shape) is audit-clean.
+      Ambiently every word proves.
   sealed-simp.ff — the `tryArithUnfold`/`tryNeGuard` side-goal
       suffixes use the sealed simp set: goals needing a global
       `@[simp]` lemma outside the default ruleset fail sealed
@@ -565,6 +572,42 @@ def main():
         failures.append("sealed-enforcement: useinc and "
                         "prefixbad must both fail naming "
                         f"helperwProg mid-chain\n{out}")
+
+    # Snapshot audit exemption is per-segment: segment 1's
+    # composition of helperw must not suppress the final
+    # segment's peeling of it; the both-compose control stays
+    # audit-clean.
+    import json as _json
+    import tempfile as _tempfile
+    with _tempfile.TemporaryDirectory() as _tmp:
+        _audit_out = str(Path(_tmp) / "audit.jsonl")
+        proc = subprocess.run(
+            [*CHECK, str(HERE / "sealed-audit-segments.ff")],
+            capture_output=True, text=True, cwd=ROOT,
+            env=dict(os.environ, FBM_SEALING_AUDIT_OUT=_audit_out))
+        out = proc.stdout + proc.stderr
+        if proc.returncode != 0 or "not ok" in out:
+            failures.append("sealed-audit-segments: ambient run "
+                            f"must fully prove (rc "
+                            f"{proc.returncode})\n{out}")
+        if "debt=1 " not in out or "leaking=1/4" not in out:
+            failures.append("sealed-audit-segments: ambient debt "
+                            "must be 1 (only crossw's final-segment "
+                            f"traversal)\n{out}")
+        _records = {}
+        if Path(_audit_out).is_file():
+            for _line in Path(_audit_out).read_text().splitlines():
+                _rec = _json.loads(_line)
+                _records[_rec["word"]] = _rec
+        if _records.get("crossw", {}).get("sealed_prog") != \
+                ["helperwProg"]:
+            failures.append("sealed-audit-segments: crossw must "
+                            "report unfolds helperwProg, got "
+                            f"{_records.get('crossw')!r}\n{out}")
+        if _records.get("composew", {}).get("sealed_prog") != []:
+            failures.append("sealed-audit-segments: composew "
+                            "control must be audit-clean, got "
+                            f"{_records.get('composew')!r}\n{out}")
 
     # Callee body change preserving its effect: identical caller,
     # sealed proof untouched in both variants.

@@ -1,0 +1,19 @@
+/* Sealing-audit snapshot-segment pins: the audit exemption for a
+   callee `Prog` named in the composed final theorem is scoped
+   per segment. `crossw` composes `helperw` through its effect
+   in segment 1, but its final segment needs `M = N + 1`, more
+   than `helperw`'s contract (`M > N`) states, so ambiently it
+   peels `helperw` there. Segment 1's composition must not
+   suppress that traversal: audit debt 1, `crossw` unfolds
+   `helperwProg`. `composew` is the control (the `range` shape):
+   both segments compose `helperw`, the final body names
+   `helperwProg` only in the composition equation, and it is
+   audit-clean. Ambiently every word proves. */
+
+incw: 1 + ; /* @effect incw: N == M when N > 0 ensures M > N */
+
+helperw: incw ; /* @effect helperw: N == M when N > 0 ensures M > N */
+
+crossw: dup helperw /* @snapshot N M' ensures M' > N */ drop helperw ; /* @effect crossw: N == M when N > 0 ensures M = N + 1 */
+
+composew: dup helperw /* @snapshot N M' ensures M' > N */ drop helperw ; /* @effect composew: N == M when N > 0 ensures M > N */

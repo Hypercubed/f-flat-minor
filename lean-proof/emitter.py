@@ -5522,6 +5522,9 @@ def _emit_snapshot_segments(ctx, snaps, text, prog_emitted):
     # final theorem delegates to these proofs, so a callee
     # effect applied in a segment is composition, not leakage,
     # even when the composition equation names the callee Prog.
+    # The audit checks each segment separately: a segment that
+    # names the Prog without applying its effect is a traversal
+    # item even if another segment composes the same callee.
     ctx.snapshot_segment_thms = [
         _seg_names(ctx, seg)[0]
         for seg in top_segs
