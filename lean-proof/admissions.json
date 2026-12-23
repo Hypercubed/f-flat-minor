@@ -138,7 +138,7 @@
   "line": 48,
   "word": "__atan_pos_scaled",
   "clause": "by-axiom",
-  "effect": "__atan_pos_scaled: N U V == \u230a10^N * atan_ratio(U, V)\u230b\u2080",
+  "effect": "__atan_pos_scaled: N U V == \u230a10^N * atan_ratio(U, V)\u230b\u2080 requires 0 < U \u2227 U < V",
   "justification": "range-reduction identities unproven",
   "category": "math-unproven",
   "refs": []
@@ -149,7 +149,7 @@
   "line": 54,
   "word": "__finite",
   "clause": "by-axiom",
-  "effect": "__finite: N U V == M",
+  "effect": "__finite: N U V == M requires V != 0 \u2228 U = 0",
   "justification": "sign handling unproven",
   "category": "math-unproven",
   "refs": []
@@ -160,7 +160,7 @@
   "line": 66,
   "word": "_atan__scaled",
   "clause": "by-axiom",
-  "effect": "_atan__scaled: N U V == \u230a10^N * atan_ratio(U, V)\u230b\u2080",
+  "effect": "_atan__scaled: N U V == \u230a10^N * atan_ratio(U, V)\u230b\u2080 requires V != 0 \u2228 U = 0",
   "justification": "zero/denominator dispatch unproven",
   "category": "math-unproven",
   "refs": []
@@ -197,7 +197,7 @@
   "line": 70,
   "word": "qatan",
   "clause": "by-axiom",
-  "effect": "qatan: U V == \u230aatan_ratio(U, V)\u230b\u2080",
+  "effect": "qatan: U V == \u230aatan_ratio(U, V)\u230b\u2080 requires V != 0 \u2228 U = 0",
   "justification": "callee _atan__scaled is unproven",
   "category": "callee-unproven",
   "refs": [
@@ -210,7 +210,7 @@
   "line": 71,
   "word": "atan-inv",
   "clause": "by-axiom",
-  "effect": "atan-inv: N X == \u230a10^N * atan_ratio(1, X)\u230b\u2080",
+  "effect": "atan-inv: N X == \u230a10^N * atan_ratio(1, X)\u230b\u2080 requires X != 0",
   "justification": "callee _atan__scaled is unproven",
   "category": "callee-unproven",
   "refs": [
@@ -269,7 +269,7 @@
   "line": 16,
   "word": "__atanh_pos_scaled",
   "clause": "by-axiom",
-  "effect": "__atanh_pos_scaled: N U V == \u230a10^N * atanh_ratio(U, V)\u230b\u2080",
+  "effect": "__atanh_pos_scaled: N U V == \u230a10^N * atanh_ratio(U, V)\u230b\u2080 requires 0 < U \u2227 U < V",
   "justification": "depends on _atanh__core_scaled",
   "category": "callee-unproven",
   "refs": [
@@ -282,7 +282,7 @@
   "line": 22,
   "word": "__finite",
   "clause": "by-axiom",
-  "effect": "__finite: N U V == M",
+  "effect": "__finite: N U V == M requires |U| < |V|",
   "justification": "sign handling unproven",
   "category": "math-unproven",
   "refs": []
@@ -293,7 +293,7 @@
   "line": 29,
   "word": "_atanh__scaled",
   "clause": "by-axiom",
-  "effect": "_atanh__scaled: N U V == \u230a10^N * atanh_ratio(U, V)\u230b\u2080",
+  "effect": "_atanh__scaled: N U V == \u230a10^N * atanh_ratio(U, V)\u230b\u2080 requires |U| < |V|",
   "justification": "zero dispatch unproven",
   "category": "math-unproven",
   "refs": []
@@ -304,7 +304,7 @@
   "line": 31,
   "word": "iatanh",
   "clause": "by-axiom",
-  "effect": "iatanh: X == \u230aatanh(X)\u230b\u2080",
+  "effect": "iatanh: X == \u230aatanh(X)\u230b\u2080 requires |X| < 1",
   "justification": "callee _atanh__scaled is unproven",
   "category": "callee-unproven",
   "refs": [
@@ -317,7 +317,7 @@
   "line": 32,
   "word": "natanh",
   "clause": "by-axiom",
-  "effect": "natanh: N X == \u230a10^N * atanh(X)\u230b\u2080",
+  "effect": "natanh: N X == \u230a10^N * atanh(X)\u230b\u2080 requires |X| < 1",
   "justification": "callee _atanh__scaled is unproven",
   "category": "callee-unproven",
   "refs": [
@@ -330,7 +330,7 @@
   "line": 33,
   "word": "qatanh",
   "clause": "by-axiom",
-  "effect": "qatanh: U V == \u230aatanh_ratio(U, V)\u230b\u2080",
+  "effect": "qatanh: U V == \u230aatanh_ratio(U, V)\u230b\u2080 requires V != 0 \u2227 |U| < |V|",
   "justification": "callee _atanh__scaled is unproven",
   "category": "callee-unproven",
   "refs": [
@@ -343,7 +343,7 @@
   "line": 34,
   "word": "atanh-inv",
   "clause": "by-axiom",
-  "effect": "atanh-inv: N X == \u230a10^N * atanh_ratio(1, X)\u230b\u2080",
+  "effect": "atanh-inv: N X == \u230a10^N * atanh_ratio(1, X)\u230b\u2080 requires 1 < |X|",
   "justification": "callee _atanh__scaled is unproven",
   "category": "callee-unproven",
   "refs": [

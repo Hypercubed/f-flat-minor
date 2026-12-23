@@ -45,13 +45,13 @@ __atan_pos_scaled:
   ]
   branch
   20 n->S /                      /* truncate to n digits */
-; /* @effect __atan_pos_scaled: N U V == ⌊10^N * atan_ratio(U, V)⌋₀ @by-axiom "range-reduction identities unproven" */ /* n u v (u,v > 0) __atan_pos_scaled == ⌊10ⁿ*atan(u/v)⌋ */
+; /* @effect __atan_pos_scaled: N U V == ⌊10^N * atan_ratio(U, V)⌋₀ requires 0 < U ∧ U < V @by-axiom "range-reduction identities unproven" */ /* n u v (u,v > 0) __atan_pos_scaled == ⌊10ⁿ*atan(u/v)⌋ */
 
 __finite:
   atan_shared_sign_pair_product
   [ atan_shared_abs_pair __atan_pos_scaled ] dip
   *
-; /* @effect __finite: N U V == M @by-axiom "sign handling unproven" */ /* signed scaled atan(u/v) */
+; /* @effect __finite: N U V == M requires V != 0 ∨ U = 0 @by-axiom "sign handling unproven" */ /* signed scaled atan(u/v) */
 
 _atan__scaled:
   over zero?
@@ -63,9 +63,9 @@ _atan__scaled:
     branch
   ]
   branch
-; /* @effect _atan__scaled: N U V == ⌊10^N * atan_ratio(U, V)⌋₀ @by-axiom "zero/denominator dispatch unproven" */
+; /* @effect _atan__scaled: N U V == ⌊10^N * atan_ratio(U, V)⌋₀ requires V != 0 ∨ U = 0 @by-axiom "zero/denominator dispatch unproven" */
 
 iatan: 0 swap 1 _atan__scaled ; /* @effect iatan: X == ⌊atan(X)⌋₀ @by-axiom "callee _atan__scaled is unproven" */
 natan: 1 _atan__scaled ; /* @effect natan: N X == ⌊10^N * atan(X)⌋₀ @by-axiom "callee _atan__scaled is unproven" */
-qatan: 0 bury _atan__scaled ; /* @effect qatan: U V == ⌊atan_ratio(U, V)⌋₀ @by-axiom "callee _atan__scaled is unproven" */
-atan-inv: 1 swap _atan__scaled ; /* @effect atan-inv: N X == ⌊10^N * atan_ratio(1, X)⌋₀ @by-axiom "callee _atan__scaled is unproven" */
+qatan: 0 bury _atan__scaled ; /* @effect qatan: U V == ⌊atan_ratio(U, V)⌋₀ requires V != 0 ∨ U = 0 @by-axiom "callee _atan__scaled is unproven" */
+atan-inv: 1 swap _atan__scaled ; /* @effect atan-inv: N X == ⌊10^N * atan_ratio(1, X)⌋₀ requires X != 0 @by-axiom "callee _atan__scaled is unproven" */
