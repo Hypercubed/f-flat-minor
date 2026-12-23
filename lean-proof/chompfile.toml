@@ -144,6 +144,7 @@ deps = [
   './check.py',
   './emitter.py',
   './pins/pins.py',
+  './pins/gate-count-expectations.json',
   './pins/sugar-explicit.ff',
   './pins/caught-false.ff',
   './pins/proof-macro.ff',

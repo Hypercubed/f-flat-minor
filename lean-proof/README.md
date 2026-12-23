@@ -24,16 +24,49 @@ python3 emitter.py examples/shuffles.ff out.lean
 lake env lean out.lean
 ```
 
-Or pipe straight to Lean (output goes to stdout when no output
-file is given; the summary goes to stderr, so stdout stays pure
-Lean — Lean reads stdin with `--stdin`):
+Or pipe straight to Lean (the generated Lean goes to stdout when
+no output file is given; the generator summary goes to stderr —
+Lean reads stdin with `--stdin`):
 
 ```sh
 python3 emitter.py examples/shuffles.ff | lake env lean --stdin
 ```
 
-`lean` exiting 0 with no output means every emitted theorem is
-proved.
+What that pipe's exit status actually means: `lean` exiting 0 means
+every declaration the emitter emitted elaborated without error or
+warning on stdout. It does NOT mean every emitted theorem is
+proved:
+
+- An admitted effect (`@by-axiom` / `@assume` / `@by-shape`) is
+  emitted as an axiom and passes silently — exit 0, no error, and
+  the same unconditional `fbm_effect <word>: done` info line a
+  proved theorem prints (EffectMacro.lean), so proved and admitted
+  are indistinguishable here.
+- A `sorryAx` hidden in a declaration's axiom closure (not the
+  declaration's own sorry) emits no warning in this raw pipe:
+  the `#print axioms` closure scan and the sorry-warnings-as-errors
+  promotion live in check.py, not here.
+- A word the generator parks as a clean problem never reaches Lean
+  at all: the problem line goes to the generator's stderr and the
+  pipe's exit status is Lean's (the pipeline has no pipefail), so
+  a parked word can leave the pipe green while its theorem was
+  never emitted.
+
+For a proof verdict use check.py's TAP (below): PASS there means
+every emitted theorem proved **or admitted with its assumption
+named**, no generator problems, complete axiom closures, sealing
+debt at or below baseline. `# proven N, assumed M` counts exactly
+that: N declarations proved, M admitted (`@by-axiom`/`@assume`
+words and imported words in a per-file run are assumed; a
+`@by-shape` shape-only axiom counts as assumed too; snapshot
+segment obligations are listed in TAP but excluded from both
+totals; paste-in `@lean` blocks are not theorems and are not
+counted). Each assumed declaration prints `ok` plus a
+`# ASSUMED: <justification>` diagnostic naming why, and assumed > 0
+does not fail the gate today — a run full of admissions can exit 0
+while green means "every open assumption is named", not
+"everything is proved" (single-file runs are conditional: their
+imported words are axioms, proven in their own files' runs).
 
 The same works on the repo's primitive test file, which carries
 the same `@effect` comments plus the TAP tests (the generator
@@ -46,7 +79,10 @@ cd lean-proof && lake build
 python3 lean-proof/emitter.py ff/__tests__/primitives.test.ffp | (cd lean-proof && lake env lean --stdin)
 ```
 
-Expected: exit 0, 34 theorems, no output. Note `lake`/`lean` are not
+Expected: exit 0, 34 theorems, no error or warning on stdout —
+note the macro still prints one `fbm_effect <word>: done` info
+line per declaration, so stdout is not literally empty on
+success; read "no output" as no error/warning. Note `lake`/`lean` are not
 on `PATH` in a non-login shell — use the full `~/.elan/bin/lake`
 /`~/.elan/bin/lean` paths (or add `~/.elan/bin` to `PATH`). Generated
 files start with `import Fbm.Prover`, so they must be checked via
@@ -97,8 +133,12 @@ from, not a line in generated Lean:
 each result as a TAP
   version 13 test, one per emitted theorem, named by effect text
   (`<word>: <effect>`, no file:line), with the Lean message as `#`
-  diagnostics. Exit 0 when every theorem proves, 1
-  otherwise. The generator stays a pure translator — all Lean
+  diagnostics. Exit 0 when every emitted theorem proves **or is
+  admitted with its assumption named** (assumed > 0 passes; see
+  the pipe note above for the counting), 1 otherwise — a failing
+  theorem or admission, generator problem, unmapped error, sorryAx
+  in any closure, missing closure record, debt above baseline, or
+  tooling failure. The generator stays a pure translator — all Lean
   invocation and error mapping lives here.   TAP is the only
   output (no flag, no friendly report) — that is what the
   `test:lean` chomp task consumes. Single input path: the
@@ -133,8 +173,13 @@ each result as a TAP
   the effect text and the word's definition, emits one
   `fbm_effect` declaration per effected word with generic ∀
   body hypotheses for its quot slots, proved by bare
-  `fbm_verify`; no per-word gates, no name/shape routing, no
-  program simulation. Every emitted theorem carries a `/--
+  `fbm_verify`; no word-to-theorem routing and no baked library
+  programs — but not shape-blind: notation spellings (three per
+  bitwise/shift/power op, v23 below), IO-prim words (`putc`,
+  `getc`, ... keep their bare-effect-only rule), `@by-shape`
+  shape-only axioms and snapshot segments are special-cased, and
+  words touching non-frame-polymorphic primitives keep direct
+  `run … = Outcome.ok …` theorems instead of `Spec` ones. Every emitted theorem carries a `/--
   word: @effect <effect> -/` doc comment above it, so a Lean
   error can be traced back to the statement (effect text only,
   no file:line markers). `__closer` (cbrt.ffp) is parked at
@@ -201,9 +246,14 @@ proof-macro territory, see `PLAN.md` §3.5).
 - `Fbm/Main.lean` — standalone executable entrypoint importing only
   `Fbm.Interp` (sample program printing its `Outcome`); build with
   `lake build fbm-interp`, run with `lake exe fbm-interp`.
-- `lakefile.toml` / `lean-toolchain` — Lake package (core Lean 4 only,
-  no Mathlib) pinning `leanprover/lean4:v4.36.0`; run `lake build`
-  from `lean-proof/` before checking.
+- `lakefile.toml` / `lean-toolchain` — Lake package pinning
+  `leanprover/lean4:v4.36.0` with Mathlib v4.36.0 as a direct
+  dependency: Mathlib is load-bearing through `Fbm/Arith.lean`
+  (the real / transcendental definitions effects state against,
+  six Mathlib imports at `lean-proof/Fbm/Arith.lean:54-59`), so
+  "core Lean 4 only" is wrong — only `Fbm/Interp.lean` and the
+  interpreter entrypoints avoid Mathlib. Run `lake build` from
+  `lean-proof/` before checking.
 - `EFFECT-GUIDE.md` — the effect writing guide: how to add
   effects to ff code, organize a file, prove, and check.
 - `HELP.md` — the generator manual (notation, scope, IO, `ensures`/
@@ -554,7 +604,7 @@ rot: bury swap ;
   Anything else is a clean problem. At most one of `@by-proof` /
   `@by-induction` per effect.
 
-## What it does, step by step
+## What it did, step by step (first prototype, 2026-11-17 — historical; the current pipeline is the Pipeline section above)
 
 1. Parses definitions and `@effect` comments.
 2. For each effect, finds the program: a primitive is its own

@@ -269,7 +269,7 @@ Output is TAP: one test per emitted theorem, named by its effect text, with Lean
 - `not ok N - …` with `#` diagnostics — the Lean message and residual goal. `GOAL: B = A` style residuals state the falsehood or the missing fact; read them before changing anything.
 - `# proven N, assumed M` after the plan — the file's conditional nature at a glance.
 - `# sealing-debt: <file> mode=<mode> debt=<n> baseline=<n> leaking=<k>/<proven>` — the file's sealing mode and measured contract debt against its `sealing.toml` baseline (Sealed definitions, §4). Debt above baseline is an extra failing test naming the leaking theorems; `debt=unmeasured` means measurement was switched off with `FBM_SEALING_AUDIT=0`, not that debt is zero. A single-file run proves only that file's words; imported effects are admitted there. It can pass while a dependency is broken, which is why the gate exists.
-- Generator problems (malformed effect, duplicate proof macro, unused proof macro, surviving `@proof` block) are extra `not ok` tests, not silent skips. Exit 0 means every theorem proved or admitted and no generator problems.
+- Generator problems (malformed effect, duplicate proof macro, unused proof macro, surviving `@proof` block) are extra `not ok` tests, not silent skips. Exit 0 means every theorem proved or admitted with its assumption named, no generator problems, complete axiom closures, and sealing debt at or below baseline; exit 1 covers a failing theorem or admission, unmapped Lean errors, a sorryAx in any closure (warning promoted to error, closure scan, error-recovery taint), a missing closure record, a debt increase, or tooling failure.
 
 **Full gate** (before committing; from `lean-proof/`):
 
@@ -277,7 +277,7 @@ Output is TAP: one test per emitted theorem, named by its effect text, with Lean
 chomp test:lean
 ```
 
-One check per annotated source file — 21 runs in import order, stopping at the first failure, each word proven exactly once in its own file's run. The set of runs is the unit of trust. Without `chomp`, the same gate is the `prove --exec` line recorded in `lean-proof/chompfile.toml` (`FF_SHELL_TRACE=0 prove --exec "../shell/ff-prove.sh"` over the 21 files in the order listed there).
+One check per annotated source file — 21 runs in the hardcoded order of the `test:lean` run line (import-respecting: callees before callers, `pred` before `arith` before `precision`), every file running even when an earlier one fails — a failing file fails the gate, but its importers still run. Each annotated word's effects are proven in its own file's run, once per effect; imported words are assumed there. The set of runs is the unit of trust. Without `chomp`, the same gate is the `prove --exec` line recorded in `lean-proof/chompfile.toml` (`FF_SHELL_TRACE=0 prove --exec "../shell/ff-prove.sh"` over the 21 files in the order listed there).
 
 **Pins** (permanent; do not weaken):
 

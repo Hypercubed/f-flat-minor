@@ -432,7 +432,8 @@ generator changes — the `@lean`-theorem hook fits the
 existing `tryArithUnfold` pattern instead.
 
 Proof clauses (v37, at the tail of an `@effect`, at most one of
-the three; `sorry`/`admit`/`axiom`/`sorryAx`/`native_decide` and kin
+the five — `@by-proof`, `@by-induction`, `@by-axiom`, `@assume`,
+`@by-shape`; `sorry`/`admit`/`axiom`/`sorryAx`/`native_decide` and kin
 rejected up front, comments masked):
 `@by-proof <tactic>` replaces the `fbm_verify [...]` proof
 with the given tactic body — an arithmetic bridge (`have` +
@@ -469,10 +470,13 @@ branch_effect_1, ih_call, ih]` (recursive) and `[<word>Prog,
 branch_effect_2]` (base). `ilog` proves 162/162 with exactly
 those lists -- every other transitive callee (`ge`/`not`/`zero_`
 and `choose`/`rot`/`bury`/`swapd`) is inert on both arms. The
-list is inert to the tactic (`FbmVerify.run` takes `_deps` and
-does not read it, `Fbm/Prover.lean`), so an arm list records
-which lemma that arm is expected to need; adding or omitting
-names cannot change whether a goal closes.
+list is inert for callee unfolding (`FbmVerify.run` unfolds no
+callee from it, `Fbm/Prover.lean`), so an arm list records which
+lemma that arm is expected to need; adding or omitting callee
+names cannot change whether a goal closes — but the two syntactic
+special cases are read by name (`branch_effect_1` /
+`branch_effect_2` arm preference, `ih`), so those names are
+load-bearing.
 Deriving the index: `branch_effect_1` is the true arm (`hf :
 F ≠ 0`, body `B1`), `branch_effect_2` the false arm (`hf : F =
 0`, body `C1`), and the skeleton's `by_cases h : 10 ≤ N` always
@@ -603,17 +607,20 @@ equation or keep the word on the Python path.
 
 `fbm_effect` syntax (lean-effect-macro 2.3): one declaration per
 `@effect`, emitted by `emitter.py`, proved by bare `fbm_verify`
-(no dep list -- the tactic resolves callees itself; since
-thin-generator 1.2 this holds for the Python-path emitters too,
-whose `fbm_verify` lists carry the word's own `<word>Prog` only,
-and `FbmVerify.run` does not read a list either way -- no branch
-consumes the old transitive callee walk, and the walk itself is
-gone (thin-generator 1.3; see `@by-induction` above):
+(no dependency list is needed -- the tactic resolves callees
+itself; since thin-generator 1.2 this holds for the Python-path
+emitters too, whose `fbm_verify` lists carry the word's own
+`<word>Prog` only. Dep lists are inert for callee unfolding, but
+not unread: `FbmVerify.run` matches two syntactic special cases by
+name -- the `branch_effect_1` / `branch_effect_2` arm preference
+and the `ih` dependency -- everything else in a list is ignored,
+and no branch consumes the old transitive callee walk; the walk
+itself is gone (thin-generator 1.3; see `@by-induction` above):
 
   fbm_effect <word>_effect <word>Prog [lit...]
     [requires (<cond>)] [ensures (<cond>)]
     [error | exact | io | exit] [with (<binders>...)]
-    [@by-proof (<tac>) | @by-induction <pat> | @by-axiom "<just>" | @assume "<just>"]
+    [@by-proof (<tac>) | @by-induction <pat> | @by-axiom "<just>" | @assume "<just>" | @by-shape "<just>"]
     : <ins> == <outs>
 
 `requires` and `with` binders that are manifestly unsatisfiable
@@ -771,9 +778,12 @@ the word and the statement as written. For each Lean error,
 check.py finds the nearest theorem at or above the error's line
 in the generated file and emits a TAP version 13 test for that
 statement -- `not ok N - <effect text>`, with the Lean message
-and goal as `#` diagnostics under it. There are no file:line
-claims anywhere: the word name in the effect text is unique per
-suite, and `grep -rn` finds it in seconds. Errors from one
+and goal as `#` diagnostics under it. The TAP names carry no
+file:line (the word name in the effect text is unique per suite,
+and `grep -rn` finds it in seconds) — but see the naming note
+below: generator problems, snapshot segment names, `# ASSUMED:`
+justifications, unmapped errors and sidecar errors do name files
+or lines. Errors from one
 theorem are grouped under its statement; generator problems
 become extra `not ok` tests. Assumed axioms report as passing
 tests with the assumption visible: `ok N - <effect text>` plus
@@ -785,8 +795,15 @@ run's conditional nature is visible at a glance (a source
 `@lean` blocks are not theorems and are not counted). TAP is the
 only output (no flag, no friendly report); the chomp layer runs
 one such stream per source file. Exit 0 when every emitted
-theorem proves and the generator reported no problems, 1
-otherwise. The generated Lean is kept
+theorem proves **or is admitted with its assumption named** and
+the generator reported no problems — assumed words print `ok`
+plus `# ASSUMED:`, and assumed > 0 does not fail the run. Exit 1
+otherwise: a failing theorem, a generator problem, an unmapped
+Lean error, a sorryAx (warning promoted to error, closure scan,
+error-recovery taint), a missing axiom-closure record, a sealing-
+debt increase above baseline, or tooling failure (Lean/Lake
+missing, sidecar build, config error). Exit 2 is the usage path.
+The generated Lean is kept
 in a temp
 file (path printed to stderr on failure) so the failing theorem
 can be opened. Lean is resolved as `lean` on PATH, else
@@ -800,8 +817,19 @@ carries the flat text, and check.py verifies (`... | python3
 check.py --stdin --prove-file <file>`, which reads the program
 from stdin and forwards it via `emitter.py --stdin --prove-file`;
 provenance comments use the `<stdin>` marker). TAP names the
-effect text from the `/- word: @effect ... -/` doc comments and
-nothing names a file. check.py has NO `--pp` flag and spawns no
+effect text from the `/- word: @effect ... -/` doc comments: one
+test per emitted theorem, `<word>: <effect>`, no file:line. Not
+every diagnostic is effect-text-only — which ones name files and
+lines: generator clean problems print `word (path:line)` on stderr
+(plus a `-- no theorem emitted (src path:line)` comment in the
+generated Lean); snapshot-segment TAP names carry the ending
+snapshot's source position (`word: @snapshot N (line L)`, or
+`owner:line` when boundary marks supply the file); `# ASSUMED:`
+justifications name files (`imported from <path>`); unmapped Lean
+errors print `(generated Lean, line N)` against the temp file whose
+path goes to stderr when anything fails; sidecar errors name the
+sidecar file and line; the `# sealing-debt:` line names the target
+file. check.py has NO `--pp` flag and spawns no
 preprocessor — an old check.py `--pp` once meant "use
 preprocessor", while the shell's `--pp` selects a backend; do not
 "restore compatibility" by adding one.
@@ -824,16 +852,23 @@ silently. Primitives (`dup`, `+`, `?`, ...) need no ff definition
 and are handled by their Tok programs and Spec lemmas.
 
 The set of runs is the unit of trust. `test:lean` runs one `check`
-per annotated source file — 21 of them, in import order via a
-`../shell/ff-prove.sh` loop (core before everything, `pred`
-before `arith` before `precision`, ...) that stops at the first
-failure, so each word is proven
-exactly once per full run, in its own file's run. Each run prints
+per annotated source file — 21 of them, in the hardcoded order of
+the `test:lean` run line in `lean-proof/chompfile.toml`, which
+respects direct imports (`pred` before `arith` before `precision`,
+callees before callers; `primitives.test.ffp` runs first and
+transitively imports `core` via `tap.ffp`). Every file runs even
+when an earlier one fails — perl `prove` does not stop at the
+first failure — so a failing file fails the whole gate (prove
+exits non-zero, `ok-only` validation) but its importers still run
+and their assumptions are reported, not skipped. Each annotated
+word's effects are proven in its own file's run exactly once per
+effect (a word with two effects proves two theorems in its run);
+imported words are assumed there and proven in their own files'
+runs. Each run prints
 `# proven N, assumed M` and reports each assumed word with
 `# ASSUMED: <justification>`. A single-file run is CONDITIONAL: its
 imported words are axioms, so it can pass while a dependency is
-broken (and a failing file fails the whole gate, with its importers
-never running). A cyclic
+broken (and a failing file fails the whole gate). A cyclic
 import is refused by the preprocessor itself
 (`Preprocessor: import cycle: a -> b -> a`), because a cycle would
 leave both sides assumed and neither proven. Single file by hand:
