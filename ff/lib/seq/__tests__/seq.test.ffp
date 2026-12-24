@@ -96,7 +96,9 @@ TAP-VERSION
   [ 1 2 3 ] [ 1 2 4 ] seq= not OK
   [ 1 2 + 4 ] [ 3 4 ] seq= OK
   [ 1 2 + 4 ] [ 3 5 ] seq= not OK
-  9 PLAN OK
+  [ 1 2 3 ] [ 1 2 ] seq= not OK
+  [ 1 2 ] [ 1 2 3 ] seq= not OK
+  11 PLAN OK
 
 '\0sum/product' SUBTEST
   [ 5 8 13 21 ] sum 47 = OK

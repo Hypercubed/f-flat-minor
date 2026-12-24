@@ -5,7 +5,7 @@
   "line": 8,
   "word": "__F_4",
   "clause": "by-shape",
-  "effect": "__F_4: N == M",
+  "effect": "__F_4: N == M requires 0 <= N",
   "justification": "tetration 2^^N; hyperoperation spec inexpressible",
   "category": "spec-missing",
   "refs": [
@@ -18,7 +18,7 @@
   "line": 9,
   "word": "__F_5",
   "clause": "by-shape",
-  "effect": "__F_5: N == M",
+  "effect": "__F_5: N == M requires 0 <= N",
   "justification": "pentation 2^^^N; hyperoperation spec inexpressible",
   "category": "spec-missing",
   "refs": [
@@ -31,7 +31,7 @@
   "line": 17,
   "word": "__F",
   "clause": "by-shape",
-  "effect": "__F: M N == F",
+  "effect": "__F: M N == F requires 0 <= M ∧ M <= 5 ∧ 0 <= N",
   "justification": "nested branch-of-literals on computed flags; no generator path for internal multi-way dispatch",
   "category": "shape-notation",
   "refs": []
@@ -66,7 +66,7 @@
   "line": 13,
   "word": "__u2_newp",
   "clause": "by-axiom",
-  "effect": "__u2_newp: U2 P Q O V2 == U2 P2 V2",
+  "effect": "__u2_newp: U2 P Q O V2 == U2 P2 V2 ensures P2 = Q*V2-P*(O*U2)",
   "justification": "nested dip/dig quot: checker makes no progress (fbm_verify stuck); traced P2 = Q*V2-P*O*U2 matches tailP",
   "category": "prover-gap",
   "refs": []
@@ -112,7 +112,7 @@
   "line": 20,
   "word": "__den_zero",
   "clause": "by-axiom",
-  "effect": "__den_zero: N U V == (if 0<U then 1 else if U<0 then -1 else 0)*(\u230a10^N*pi\u230b\u2080/2)",
+  "effect": "__den_zero: N U V == (if 0<U then 1 else if U<0 then -1 else 0)*(\u230a10^N*pi\u230b\u2080/2) requires 0 <= N",
   "justification": "sign of U times half of \u230a10^N\u00b7\u03c0\u230b via Fbm.pi by integer tdiv matching word body; sign and npi callees unproven",
   "category": "callee-unproven",
   "refs": [
@@ -125,7 +125,7 @@
   "line": 22,
   "word": "__quarter_pi",
   "clause": "by-axiom",
-  "effect": "__quarter_pi: N == \u230a10^N*pi\u230b\u2080/4",
+  "effect": "__quarter_pi: N == \u230a10^N*pi\u230b\u2080/4 requires 0 <= N",
   "justification": "quarter of \u230a10^N\u00b7\u03c0\u230b via Fbm.pi by integer tdiv matching word body half_pi then halve; half_pi callee unproven",
   "category": "callee-unproven",
   "refs": [
@@ -184,7 +184,7 @@
   "line": 69,
   "word": "natan",
   "clause": "by-axiom",
-  "effect": "natan: N X == \u230a10^N * atan(X)\u230b\u2080",
+  "effect": "natan: N X == \u230a10^N * atan(X)\u230b\u2080 requires 0 <= N",
   "justification": "callee _atan__scaled is unproven",
   "category": "callee-unproven",
   "refs": [
@@ -210,7 +210,7 @@
   "line": 71,
   "word": "atan-inv",
   "clause": "by-axiom",
-  "effect": "atan-inv: N X == \u230a10^N * atan_ratio(1, X)\u230b\u2080 requires X != 0",
+  "effect": "atan-inv: N X == \u230a10^N * atan_ratio(1, X)\u230b\u2080 requires 0 <= N ∧ X != 0",
   "justification": "callee _atan__scaled is unproven",
   "category": "callee-unproven",
   "refs": [
@@ -223,8 +223,8 @@
   "line": 16,
   "word": "__u2_newp",
   "clause": "by-axiom",
-  "effect": "__u2_newp: U2 P Q O V2 == U2 P2 V2",
-  "justification": "nested dip/dig quot: checker times out at whnf; traced P2 = Q*V2+P*O*U2 matches tailP",
+  "effect": "__u2_newp: U2 P Q O V2 == U2 P2 V2 ensures P2 = Q*V2+P*(O*U2)",
+  "justification": "nested dip/dig quot: checker makes no progress (fbm_verify stuck); traced P2 = Q*V2+P*O*U2 matches tailP",
   "category": "prover-gap",
   "refs": []
  },
@@ -317,7 +317,7 @@
   "line": 32,
   "word": "natanh",
   "clause": "by-axiom",
-  "effect": "natanh: N X == \u230a10^N * atanh(X)\u230b\u2080 requires |X| < 1",
+  "effect": "natanh: N X == \u230a10^N * atanh(X)\u230b\u2080 requires 0 <= N ∧ |X| < 1",
   "justification": "callee _atanh__scaled is unproven",
   "category": "callee-unproven",
   "refs": [
@@ -343,7 +343,7 @@
   "line": 34,
   "word": "atanh-inv",
   "clause": "by-axiom",
-  "effect": "atanh-inv: N X == \u230a10^N * atanh_ratio(1, X)\u230b\u2080 requires 1 < |X|",
+  "effect": "atanh-inv: N X == \u230a10^N * atanh_ratio(1, X)\u230b\u2080 requires 0 <= N ∧ 1 < |X|",
   "justification": "callee _atanh__scaled is unproven",
   "category": "callee-unproven",
   "refs": [
@@ -356,7 +356,7 @@
   "line": 3,
   "word": "__t",
   "clause": "assume",
-  "effect": "__t: A B == gcd(A,B) 0",
+  "effect": "__t: A B == gcd(A,B) 0 requires 0 <= A ∧ 0 <= B",
   "justification": "remainder-decrease needs well-founded induction beyond N-1/R.length patterns (same as gcd)",
   "category": "induction-pattern",
   "refs": [
@@ -393,7 +393,7 @@
   "line": 14,
   "word": "nln2",
   "clause": "by-axiom",
-  "effect": "nln2: N == \u230a10^N * ln(2)\u230b\u2080",
+  "effect": "nln2: N == \u230a10^N * ln(2)\u230b\u2080 requires 0 <= N",
   "justification": "atanh-series value unproven (callee atanh-inv also unproven)",
   "category": "callee-unproven",
   "refs": [
@@ -420,7 +420,7 @@
   "line": 10,
   "word": "^^",
   "clause": "by-shape",
-  "effect": "^^: A B == T",
+  "effect": "^^: A B == T requires 0 <= A ∧ 0 <= B",
   "justification": "hyperoperation spec inexpressible; nested-times beyond composer",
   "category": "spec-missing",
   "refs": [
@@ -433,7 +433,7 @@
   "line": 11,
   "word": "^^^",
   "clause": "by-shape",
-  "effect": "^^^: A B == P",
+  "effect": "^^^: A B == P requires 0 <= A ∧ 0 <= B",
   "justification": "hyperoperation spec inexpressible; nested-times beyond composer",
   "category": "spec-missing",
   "refs": [
@@ -446,7 +446,7 @@
   "line": 12,
   "word": "npi",
   "clause": "by-axiom",
-  "effect": "npi: N == \u230a10^N*pi\u230b\u2080",
+  "effect": "npi: N == \u230a10^N*pi\u230b\u2080 requires 0 <= N",
   "justification": "value \u230a10^N\u00b7\u03c0\u230b via Fbm.pi; Machin computation via _atan__core_scaled unproven",
   "category": "callee-unproven",
   "refs": [
@@ -459,7 +459,7 @@
   "line": 16,
   "word": "tau",
   "clause": "by-axiom",
-  "effect": "tau: N == \u230a10^N*(2*pi)\u230b\u2080",
+  "effect": "tau: N == \u230a10^N*(2*pi)\u230b\u2080 requires 0 <= N",
   "justification": "value \u230a10^N\u00b72\u00b7\u03c0\u230b via Fbm.pi; npi callee unproven",
   "category": "callee-unproven",
   "refs": [
@@ -472,7 +472,7 @@
   "line": 20,
   "word": "half_pi",
   "clause": "by-axiom",
-  "effect": "half_pi: N == \u230a10^N*pi\u230b\u2080/2",
+  "effect": "half_pi: N == \u230a10^N*pi\u230b\u2080/2 requires 0 <= N",
   "justification": "half of \u230a10^N\u00b7\u03c0\u230b via Fbm.pi by integer tdiv matching word body npi then halve; npi callee unproven",
   "category": "callee-unproven",
   "refs": [
@@ -520,7 +520,7 @@
   "line": 31,
   "word": "__powmod",
   "clause": "by-axiom",
-  "effect": "__powmod: N D A == N R",
+  "effect": "__powmod: N D A == N R requires 0 <= D ∧ N != 0 ensures R = (A^D)%N",
   "justification": "modular exponentiation loop; callee __(powmod_loop) admitted (loop step unproven)",
   "category": "callee-unproven",
   "refs": [
@@ -694,7 +694,7 @@
   "line": 110,
   "word": "th-prime",
   "clause": "by-axiom",
-  "effect": "th-prime: N == M",
+  "effect": "th-prime: N == M requires 1 <= N",
   "justification": "Nth prime; next-prime callee is unproven; primality predicate unproven",
   "category": "callee-unproven",
   "refs": [
@@ -762,7 +762,7 @@
   "line": 13,
   "word": "qputn",
   "clause": "by-axiom",
-  "effect": "qputn: ... U V == ... { prints U V }",
+  "effect": "qputn: ... U V == ... { prints U/g V/g with g = gcd(U,V) }",
   "justification": "prints only; IO not modeled",
   "category": "io-oracle",
   "refs": []
@@ -920,9 +920,11 @@
   "word": "__reduce_l",
   "clause": "by-axiom",
   "effect": "__reduce_l: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E",
-  "justification": "__reduce_l self recursion is unproven",
-  "category": "self-recursion",
-  "refs": []
+  "justification": "__reduce_r callee is unproven (left fold composed through right-fold helper)",
+  "category": "callee-unproven",
+  "refs": [
+    "__reduce_r"
+  ]
  },
  {
   "id": "ADM-076",
@@ -1095,27 +1097,14 @@
   ]
  },
  {
-  "id": "ADM-090",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 48,
-  "word": "length",
-  "clause": "by-axiom",
-  "effect": "length: [..A] == #A",
-  "justification": "in/compose allocate at runtime; element count not provable",
-  "category": "value-notation",
-  "refs": []
- },
- {
   "id": "ADM-091",
   "file": "ff/lib/seq/seq.ffp",
   "line": 49,
   "word": "emptyq?",
   "clause": "by-axiom",
   "effect": "emptyq?: [..A] == #A=0",
-  "justification": "length callee is unproven; emptiness flag not provable",
-  "category": "callee-unproven",
-  "refs": [
-   "length"
-  ]
+  "justification": "emptiness flag not provable",
+  "category": "value-notation",
+  "refs": []
  }
 ]

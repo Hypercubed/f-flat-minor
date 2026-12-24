@@ -28,7 +28,7 @@ __(powmod_loop):
 
 __powmod:
   rot [ swap 1 rot __(powmod_loop) ] dip swap
-;  /* @effect __powmod: N D A == N R @by-axiom "modular exponentiation loop; callee __(powmod_loop) admitted (loop step unproven)" */
+;  /* @effect __powmod: N D A == N R requires 0 <= D ∧ N != 0 ensures R = (A^D)%N @by-axiom "modular exponentiation loop; callee __(powmod_loop) admitted (loop step unproven)" */
 
 __(inner_witness_loop): /* s n x -> */
   dup2 swap %  /* s n x x%n */
@@ -107,4 +107,4 @@ next-prime:
   [__next]
   branch ; /* @effect next-prime: N == M @by-axiom "next prime; __next callee is unproven" */
 
-th-prime: 0 swap [next-prime] swap times ; /* @effect th-prime: N == M @by-axiom "Nth prime; next-prime callee is unproven; primality predicate unproven" */
+th-prime: 0 swap [next-prime] swap times ; /* @effect th-prime: N == M requires 1 <= N @by-axiom "Nth prime; next-prime callee is unproven; primality predicate unproven" */

@@ -7,5 +7,5 @@ nck: dup2 - ! swap ! * [ ! ] dip / ; /* @effect nck: N K == fact(N)/(fact(K)*fac
 
 /* Knuth operators */
 
-^^: -- dup [ [ dup ] swap times [ ^ ] ] dip times ; /* @effect ^^: A B == T @by-shape "hyperoperation spec inexpressible; nested-times beyond composer" */
-^^^: -- dup [ [ dup ] swap times [ ^^ ] ] dip times ; /* @effect ^^^: A B == P @by-shape "hyperoperation spec inexpressible; nested-times beyond composer" */
+^^: dup zero? [ nip nip 1 ] [ -- dup [ [ dup ] swap times [ ^ ] ] dip times ] branch ; /* @effect ^^: A B == T requires 0 <= A ∧ 0 <= B @by-shape "hyperoperation spec inexpressible; nested-times beyond composer" */
+^^^: dup zero? [ nip nip 1 ] [ -- dup [ [ dup ] swap times [ ^^ ] ] dip times ] branch ; /* @effect ^^^: A B == P requires 0 <= A ∧ 0 <= B @by-shape "hyperoperation spec inexpressible; nested-times beyond composer" */
