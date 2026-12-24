@@ -77,7 +77,7 @@ State the strongest true contract you can prove, with the domain restriction tha
 
 ```forth
 divrem: dup2 / rot swap % ;
-  /* @effect divrem: A B == A/B A%B requires B!=0 */
+  /* @effect divrem: A B == ⌊A/B⌋₀ A%B requires B!=0 */
 n->S: 10 swap ^ ; /* @effect n->S: N == 10^N requires 0 <= N */
 ```
 
@@ -118,10 +118,12 @@ Comparison outputs have sugar: a whole output element that is a top-level compar
 
 Effects state values in terms of model functions: `fact(N)`, `gcd(A,B)`, `⌊10^N * exp(X)⌋₀`, `⌊cbrt(X)⌋₀`, `⌊10^N*pi⌋₀`. Two mechanisms make a name a model function rather than a stack variable, and a name that is neither is silently read as a universally quantified integer variable — which usually makes the statement false or meaningless:
 
-1. **Emitter-known spec names.** `gcd`, `sqrt`, `exp`, `cosh`, `sinh`, `atan`, `atan_ratio`, `atanh`, `atanh_ratio`, `ln`, `log10`, `log2`, `cbrt`, and bare `pi` are translated by the emitter to their `Fbm.*` definitions in `lean-proof/Fbm/Arith.lean` (real definitions from Mathlib's `Real`, never derived from the ff word: math → spec → effect → word).
+1. **Emitter-known spec names.** `gcd`, `sqrt`, `exp`, `cosh`, `sinh`, `atan`, `atanh`, `ln`, `log10`, `log2`, `cbrt`, and bare `pi` are translated by the emitter to their `Fbm.*` definitions in `lean-proof/Fbm/Arith.lean` (real definitions from Mathlib's `Real`, never derived from the ff word: math → spec → effect → word).
 2. **Stoplisted `@lean` definitions.** A model defined in the file's `@lean` block (`fact` in `ff/lib/math/num.ffp`, `hornerP`/`hornerQ` in `exp.ffp`) works because its name is in the macro's stoplist (`FbmEff.stoplist` in `lean-proof/Fbm/EffectMacro.lean`), so the macro does not bind it as an integer variable. A *new* model function needs one of these two routes: an emitter spec entry, or a stoplist entry. Defining it in `@lean` alone is not enough.
 
 `⌊e⌋₀` is truncation toward zero (`Fbm.floor`), matching F♭m integer division — not `Int.floor`. The `₀` is mandatory; bare `⌊e⌋` is rejected with a diagnostic. Scaled effects state the truncation of the real scaled value: `⌊10^N * exp(X)⌋₀` is the integer a caller divides by `10^N` to recover `exp(X)` to `N` places, which is why the exact floor, not an approximation of it, is the contract.
+
+In effect expressions `/` always means real/rational division: the emitter coerces the integer operands to `Real`, so `atan(U/V)` is the arctangent of the real ratio. Truncation is stated explicitly with `⌊...⌋₀`; there is no context-sensitive integer division and no integer-division spelling. Outside a floor term a bare `/` expression is a real value, and an integer output must floor it — the emitter rejects unfloored real outputs with a clear error instead of silently truncating. `divrem` above shows the spelling: `⌊A/B⌋₀` for the quotient, `A%B` for the matching truncating remainder.
 
 
 ## 4. The proof-clause ladder
@@ -131,7 +133,7 @@ Try the rungs in order. Each rung down is a weaker claim about what has been che
 1. **No clause (default).** The theorem is proved by bare `fbm_verify`, which resolves callee contracts itself; no dependency list is written or needed. Most effects live here, including conditional and quotation-composing words. Always try this first: add the effect, run the single-file check (§8), and only reach for a clause when the default fails.
 2. **`@by-induction <pattern>`.** For a self-recursive word whose recursion matches a skeleton. The patterns are literal triggers, matched as text:
    - `N - 1` — countdown; strong induction on `N.toNat`. The countdown variable must be named `N` for the trigger to fire, inputs must be plain variables, and a `requires` must be present from which `0 <= N` follows.
-   - `N >> 1` and `N / 10` — division countdowns; single-integer-variable words only, `requires` present.
+   - `N >> 1` and `⌊N/10⌋₀` — division countdowns; single-integer-variable words only, `requires` present.
    - `R.length` — list induction on the named rest (the rest must be named, and not literally `rest`).
 
    ```forth
@@ -335,3 +337,4 @@ Consequences authors feel: `@lean` is pure math only (ordering); inline proof bo
 7. Check sealing: read the `# sealing-debt:` line — no new debt above baseline, and a sealed failure fixed by contract, snapshot, or helper lemma, never by weakening an effect.
 8. Validate: single-file prove, full gate, pins — and the interpreter tests when behaviour or expected values changed. Numeric claims get an independent grid beyond the test range.
 9. Report state exactly: what is proven, what is assumed and why, gate file/test counts. Green with assumptions is progress; green described as fully proven when it is not is a defect.
+10. A new public word needs a non-degenerate domain. If integer input leaves only the trivial point defined, the word should not exist as a public contract; remove it rather than narrowing to that point. When a public word survives, test beyond the trivial point, not only the one defined input.

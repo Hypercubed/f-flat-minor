@@ -19,7 +19,7 @@ atan_shared_odd_from_precision:
   rot
   n->K
   swapd
-; .inline /* @effect atan_shared_odd_from_precision: N U V == U V (6*N+4)/5+10 */ /* n u v atan_shared_odd_from_precision == u v odd */
+; .inline /* @effect atan_shared_odd_from_precision: N U V == U V ⌊(6*N+4)/5⌋₀+10 */ /* n u v atan_shared_odd_from_precision == u v odd */
 
 atan_shared_seed_taylor_state: /* u v odd */
   dup                                            /* u v odd odd */

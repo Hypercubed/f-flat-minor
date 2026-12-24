@@ -3,7 +3,7 @@
 /* Logarithm and combinatorics */
 
 !: dup [ dup -- ! * ] [ drop 1 ] branch ; /* @effect !: N == fact(N) requires 0 <= N @by-induction N - 1 */
-nck: dup2 - ! swap ! * [ ! ] dip / ; /* @effect nck: N K == fact(N)/(fact(K)*fact(N-K)) requires 0 <= K ∧ K <= N @ruleset fact_ne_zero_rules */ /* n k nck == C(n,k) */
+nck: dup2 - ! swap ! * [ ! ] dip / ; /* @effect nck: N K == ⌊fact(N)/(fact(K)*fact(N-K))⌋₀ requires 0 <= K ∧ K <= N @ruleset fact_ne_zero_rules */ /* n k nck == C(n,k) */
 
 /* Knuth operators */
 

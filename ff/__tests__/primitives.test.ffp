@@ -57,7 +57,7 @@ TAP-VERSION
 
 /* @effect .: == { prints stack } */
 
-/* @effect /: A B == A/B requires B != 0 else ERROR */
+/* @effect /: A B == ⌊A/B⌋₀ requires B != 0 else ERROR */
 '\0/' SUBTEST
     8 4 / 2 = OK
     1 PLAN OK

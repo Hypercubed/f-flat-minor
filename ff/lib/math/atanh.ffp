@@ -30,7 +30,7 @@ _atanh__scaled:
  [ atan_shared_num_zero ]
  [ atan_shared_sign_pair_product [ atan_shared_abs_pair __domain_pos ] dip * ]
  branch
-; /* @effect _atanh__scaled: N U V == ⌊10^N * atanh_ratio(U, V)⌋₀ requires |U| < |V| @by-axiom "range reduction unproven; core Taylor callee unproven" */ /* n u v _atanh__scaled == ⌊10ⁿ*atanh(u/v)⌋₀ for |u| < |v| */
+; /* @effect _atanh__scaled: N U V == ⌊10^N * atanh(U/V)⌋₀ requires |U| < |V| @by-axiom "range reduction unproven; core Taylor callee unproven" */ /* n u v _atanh__scaled == ⌊10ⁿ*atanh(u/v)⌋₀ for |u| < |v| */
 
-qatanh: 0 bury _atanh__scaled ; /* @effect qatanh: U V == ⌊atanh_ratio(U, V)⌋₀ requires V != 0 ∧ |U| < |V| @by-axiom "fixed 2/5 range-reduction composition unproven; core Taylor callee unproven" */
-atanh-inv: 1 swap _atanh__scaled ; /* @effect atanh-inv: N X == ⌊10^N * atanh_ratio(1, X)⌋₀ requires 0 <= N ∧ 1 < |X| @by-axiom "fixed 2/5 range-reduction composition unproven; core Taylor callee unproven" */
+qatanh: 0 bury _atanh__scaled ; /* @effect qatanh: U V == ⌊atanh(U/V)⌋₀ requires V != 0 ∧ |U| < |V| @by-axiom "fixed 2/5 range-reduction composition unproven; core Taylor callee unproven" */
+atanh-inv: 1 swap _atanh__scaled ; /* @effect atanh-inv: N X == ⌊10^N * atanh(1/X)⌋₀ requires 0 <= N ∧ 1 < |X| @by-axiom "fixed 2/5 range-reduction composition unproven; core Taylor callee unproven" */

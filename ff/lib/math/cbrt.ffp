@@ -5,8 +5,8 @@
  * `icbrt` returns the integer cube root (truncated toward zero).
  */
 
-__closer: dup2 2 ^ / over 2 * + 3 / ; /* @effect __closer: X N == X N T requires N^2 != 0 ensures T = (X/N^2+N*2)/3 */
-__loop: __closer dup2 > [ nip __loop ] ? ; /* @effect __loop: X N == X M T requires 0 < X ∧ 0 < N ∧ cbrt(X) <= N ensures M = cbrt(X) ∧ T = (X/(cbrt(X))^2+(cbrt(X))*2)/3 @by-proof cbrt_loop_proof */
+__closer: dup2 2 ^ / over 2 * + 3 / ; /* @effect __closer: X N == X N T requires N^2 != 0 ensures T = ⌊(⌊X/N^2⌋₀+N*2)/3⌋₀ */
+__loop: __closer dup2 > [ nip __loop ] ? ; /* @effect __loop: X N == X M T requires 0 < X ∧ 0 < N ∧ cbrt(X) <= N ensures M = cbrt(X) ∧ T = ⌊(⌊X/(cbrt(X))^2⌋₀+(cbrt(X))*2)/3⌋₀ @by-proof cbrt_loop_proof */
 __cbrtn: dup 3 / dup 0 = [ drop dup sgn ] ? __loop drop nip ; /* @effect __cbrtn: X == M requires 0 < X ensures M = cbrt(X) @by-proof cbrt_cbrtn_proof */
 
 icbrt: dup sgn swap over * dup 1 > [ __cbrtn ] ? * ; /* @effect icbrt: X == ⌊cbrt(X)⌋₀ @by-proof cbrt_icbrt_proof */

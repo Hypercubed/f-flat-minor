@@ -1236,11 +1236,9 @@ never from the ff word or its effect (math → spec → effect → word).
 `Fbm.gcd` (`Nat.gcd` on magnitudes), `Fbm.sqrt`/`isqrt` (`Nat.sqrt` on
 `toNat`, `floor_sqrt` bridge), and `Fbm.cbrt` (`cbrtNatAux`/`cbrtNat`
 bounded search, toward-zero on `Int`, `floor_cbrt` bridge) are real; the
-nine transcendental (`exp`, `cosh`, `sinh`, `atan`, `atan_ratio`, `atanh`,
-`atanh_ratio`, `ln`, `log10`) are real definitions from Mathlib's `Real`
+transcendental (`exp`, `cosh`, `sinh`, `atan`, `atanh`, `ln`, `log10`) are real definitions from Mathlib's `Real`
 (`Real.exp`/`cosh`/`sinh`/`arctan`/`artanh`/`log`, `log10` by
-change-of-base `Real.log x / Real.log 10`; all `Int → Real`,
-`noncomputable`). `Fbm.floor` is `Real → Int` toward-zero, so the
+change-of-base `Real.log x / Real.log 10`; `noncomputable`). `Fbm.floor` is `Real → Int` toward-zero, so the
 `⌊...⌋₀` boundary elaboration covers the scaled effects (`⌊10^N *
 exp(X)⌋₀`) with no `.ffp`/emitter change. π is the single constant
 `Fbm.pi : Real := Real.pi`; effects name it bare as `pi` (emitter

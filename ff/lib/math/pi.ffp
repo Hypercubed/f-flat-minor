@@ -17,4 +17,4 @@ tau:
 
 half_pi:
   npi 1 >>
-; /* @effect half_pi: N == ⌊10^N*pi⌋₀/2 requires 0 <= N @by-axiom "half of ⌊10^N·π⌋ via Fbm.pi by integer tdiv matching word body npi then halve; npi callee unproven" */
+; /* @effect half_pi: N == ⌊(⌊10^N*pi⌋₀)/2⌋₀ requires 0 <= N @by-axiom "half of ⌊10^N·π⌋ via Fbm.pi by integer tdiv matching word body npi then halve; npi callee unproven" */
