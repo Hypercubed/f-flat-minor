@@ -877,33 +877,20 @@
   ]
  },
  {
-  "id": "ADM-072",
+  "id": "ADM-073",
   "file": "ff/lib/seq/seq.ffp",
   "line": 17,
-  "word": "__reduce_r",
+  "word": "reduce_r!",
   "clause": "by-axiom",
-  "effect": "__reduce_r: ..E [A B -- C] == reduce([A B -- C], ..E) requires 2 <= #E",
-  "justification": "__reduce_r self recursion is unproven",
+  "effect": "reduce_r!: ..E [A B -- C] == reduce([A B -- C], ..E) requires 2 <= #E",
+  "justification": "reduce_r! self recursion is unproven",
   "category": "self-recursion",
   "refs": []
  },
  {
-  "id": "ADM-073",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 18,
-  "word": "reduce_r!",
-  "clause": "by-axiom",
-  "effect": "reduce_r!: ..E [A B -- C] == reduce([A B -- C], ..E) requires 2 <= #E",
-  "justification": "__reduce_r callee is unproven",
-  "category": "callee-unproven",
-  "refs": [
-   "__reduce_r"
-  ]
- },
- {
   "id": "ADM-074",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 19,
+  "line": 18,
   "word": "foldr!",
   "clause": "by-axiom",
   "effect": "foldr!: ..E [A B -- C] Z == foldr([A B -- C], ..E, Z)",
@@ -914,35 +901,22 @@
   ]
  },
  {
-  "id": "ADM-075",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 21,
-  "word": "__reduce_l",
-  "clause": "by-axiom",
-  "effect": "__reduce_l: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E",
-  "justification": "__reduce_r callee is unproven (left fold composed through right-fold helper)",
-  "category": "callee-unproven",
-  "refs": [
-    "__reduce_r"
-  ]
- },
- {
   "id": "ADM-076",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 22,
+  "line": 20,
   "word": "reduce_l!",
   "clause": "by-axiom",
   "effect": "reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E",
-  "justification": "__reduce_l callee is unproven",
+  "justification": "reduce_r! callee is unproven (left fold composed through right-fold helper)",
   "category": "callee-unproven",
   "refs": [
-   "__reduce_l"
+   "reduce_r!"
   ]
  },
  {
   "id": "ADM-077",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 23,
+  "line": 21,
   "word": "foldl!",
   "clause": "by-axiom",
   "effect": "foldl!: ..E [A B -- C] Z == foldl([A B -- C], ..E, Z)",

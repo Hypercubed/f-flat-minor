@@ -14,12 +14,10 @@ head!: [drop] reduce! ; /* -effect head!: H ..T == H (PARKED: tail elements cann
 tail!: reverse! drop reverse! ; /* -effect tail!: H ..T == ..T (PARKED: tail elements cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
 last!: [clr] dip ; /* @effect last!: ..E L == L @by-axiom "frame-clearing composition is not automated" */
 
-__reduce_r: depth 3 <= [ eval ] [ dup slip __reduce_r ] branch ; /* @effect __reduce_r: ..E [A B -- C] == reduce([A B -- C], ..E) requires 2 <= #E @by-axiom "__reduce_r self recursion is unproven" */
-reduce_r!: __reduce_r ; /* @effect reduce_r!: ..E [A B -- C] == reduce([A B -- C], ..E) requires 2 <= #E @by-axiom "__reduce_r callee is unproven" */
+reduce_r!: depth 3 <= [ eval ] [ dup slip reduce_r! ] branch ; /* @effect reduce_r!: ..E [A B -- C] == reduce([A B -- C], ..E) requires 2 <= #E @by-axiom "reduce_r! self recursion is unproven" */
 foldr!: depth 2 > [ pushtop reduce_r! ] [nip] branch ;  /* @effect foldr!: ..E [A B -- C] Z == foldr([A B -- C], ..E, Z) @by-axiom "reduce_r! callee is unproven" */
  
-__reduce_l: q< reverse! q> [swap] swap compose __reduce_r ; /* @effect __reduce_l: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E @by-axiom "__reduce_r callee is unproven (left fold composed through right-fold helper)" */
-reduce_l!: __reduce_l ; /* @effect reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E @by-axiom "__reduce_l callee is unproven" */
+reduce_l!: q< reverse! q> [swap] swap compose reduce_r! ; /* @effect reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E @by-axiom "reduce_r! callee is unproven (left fold composed through right-fold helper)" */
 foldl!: depth 2 > [ pushtop reduce_l! ] [nip] branch ; /* @effect foldl!: ..E [A B -- C] Z == foldl([A B -- C], ..E, Z) @by-axiom "reduce_l! callee is unproven" */
 
 reverse!: depth 1 > [ [reverse!] dip pushtop ] ? ; /* -effect reverse!: ..F ..E == ..F ..V (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
