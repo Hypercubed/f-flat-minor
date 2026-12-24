@@ -67,8 +67,6 @@ Import: `.import <math/atanh>`
 
 | Word | Stack effect | Description |
 |------|--------------|-------------|
-| `iatanh` | `x -- ⌊atanh(x)⌋₀` | Integer inverse hyperbolic tangent with zero decimal places. |
-| `natanh` | `n x -- ⌊10ⁿ*atanh(x)⌋₀` | Fixed-point inverse hyperbolic tangent at decimal precision `n`. |
 | `qatanh` | `u v -- ⌊atanh(u/v)⌋₀` | Integer inverse hyperbolic tangent of a rational input. |
 | `atanh-inv` | `n x -- ⌊10ⁿ*atanh(1/x)⌋₀` | Fixed-point inverse hyperbolic tangent of the reciprocal input. |
 

@@ -263,91 +263,49 @@
    "__parts"
   ]
  },
+
+
  {
-  "id": "ADM-023",
+  "id": "ADM-025",
   "file": "ff/lib/math/atanh.ffp",
-  "line": 16,
-  "word": "__atanh_pos_scaled",
+  "line": 35,
+  "word": "_atanh__scaled",
   "clause": "by-axiom",
-  "effect": "__atanh_pos_scaled: N U V == \u230a10^N * atanh_ratio(U, V)\u230b\u2080 requires 0 < U \u2227 U < V",
-  "justification": "depends on _atanh__core_scaled",
+  "effect": "_atanh__scaled: N U V == \u230a10^N * atanh_ratio(U, V)\u230b\u2080 requires |U| < |V|",
+  "justification": "range reduction unproven; core Taylor callee unproven",
   "category": "callee-unproven",
   "refs": [
    "_atanh__core_scaled"
   ]
  },
- {
-  "id": "ADM-024",
-  "file": "ff/lib/math/atanh.ffp",
-  "line": 22,
-  "word": "__finite",
-  "clause": "by-axiom",
-  "effect": "__finite: N U V == M requires |U| < |V|",
-  "justification": "sign handling unproven",
-  "category": "math-unproven",
-  "refs": []
- },
- {
-  "id": "ADM-025",
-  "file": "ff/lib/math/atanh.ffp",
-  "line": 29,
-  "word": "_atanh__scaled",
-  "clause": "by-axiom",
-  "effect": "_atanh__scaled: N U V == \u230a10^N * atanh_ratio(U, V)\u230b\u2080 requires |U| < |V|",
-  "justification": "zero dispatch unproven",
-  "category": "math-unproven",
-  "refs": []
- },
- {
-  "id": "ADM-026",
-  "file": "ff/lib/math/atanh.ffp",
-  "line": 31,
-  "word": "iatanh",
-  "clause": "by-axiom",
-  "effect": "iatanh: X == \u230aatanh(X)\u230b\u2080 requires |X| < 1",
-  "justification": "callee _atanh__scaled is unproven",
-  "category": "callee-unproven",
-  "refs": [
-   "_atanh__scaled"
-  ]
- },
- {
-  "id": "ADM-027",
-  "file": "ff/lib/math/atanh.ffp",
-  "line": 32,
-  "word": "natanh",
-  "clause": "by-axiom",
-  "effect": "natanh: N X == \u230a10^N * atanh(X)\u230b\u2080 requires 0 <= N ∧ |X| < 1",
-  "justification": "callee _atanh__scaled is unproven",
-  "category": "callee-unproven",
-  "refs": [
-   "_atanh__scaled"
-  ]
- },
+
+
  {
   "id": "ADM-028",
   "file": "ff/lib/math/atanh.ffp",
-  "line": 33,
+  "line": 39,
   "word": "qatanh",
   "clause": "by-axiom",
   "effect": "qatanh: U V == \u230aatanh_ratio(U, V)\u230b\u2080 requires V != 0 \u2227 |U| < |V|",
-  "justification": "callee _atanh__scaled is unproven",
+  "justification": "fixed 2/5 range-reduction composition unproven; core Taylor callee unproven",
   "category": "callee-unproven",
   "refs": [
-   "_atanh__scaled"
+   "_atanh__scaled",
+   "_atanh__core_scaled"
   ]
  },
  {
   "id": "ADM-029",
   "file": "ff/lib/math/atanh.ffp",
-  "line": 34,
+  "line": 40,
   "word": "atanh-inv",
   "clause": "by-axiom",
   "effect": "atanh-inv: N X == \u230a10^N * atanh_ratio(1, X)\u230b\u2080 requires 0 <= N ∧ 1 < |X|",
-  "justification": "callee _atanh__scaled is unproven",
+  "justification": "fixed 2/5 range-reduction composition unproven; core Taylor callee unproven",
   "category": "callee-unproven",
   "refs": [
-   "_atanh__scaled"
+   "_atanh__scaled",
+   "_atanh__core_scaled"
   ]
  },
  {
@@ -379,28 +337,30 @@
  {
   "id": "ADM-033",
   "file": "ff/lib/math/log.ffp",
-  "line": 14,
+  "line": 10,
   "word": "nln2",
   "clause": "by-axiom",
   "effect": "nln2: N == \u230a10^N * ln(2)\u230b\u2080 requires 0 <= N",
-  "justification": "atanh-series value unproven (callee atanh-inv also unproven)",
+  "justification": "floor composition unproven; core Taylor callee unproven",
   "category": "callee-unproven",
   "refs": [
-   "atanh-inv"
+   "atanh-inv",
+   "_atanh__core_scaled"
   ]
  },
  {
   "id": "ADM-034",
   "file": "ff/lib/math/log.ffp",
-  "line": 26,
+  "line": 22,
   "word": "iln",
   "clause": "by-axiom",
   "effect": "iln: X == \u230aln(X)\u230b\u2080 requires 0 <= X",
-  "justification": "adaptive-precision range-reduced atanh series; callees _atanh__scaled/nln2 admitted unproven",
+  "justification": "adaptive-precision range-reduced atanh series; callees unproven; core Taylor callee unproven",
   "category": "callee-unproven",
   "refs": [
    "_atanh__scaled",
-   "nln2"
+   "nln2",
+   "_atanh__core_scaled"
   ]
  },
  {

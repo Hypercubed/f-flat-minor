@@ -7,7 +7,7 @@ nln2:
   3 atanh-inv
   2 *
   10 /
-; /* @effect nln2: N == ⌊10^N * ln(2)⌋₀ requires 0 <= N @by-axiom "atanh-series value unproven (callee atanh-inv also unproven)" */
+; /* @effect nln2: N == ⌊10^N * ln(2)⌋₀ requires 0 <= N @by-axiom "floor composition unproven; core Taylor callee unproven" */
 
 ilb: dup 1 > [ 1 >> ilb ++ ] [ drop 0 ] branch ; /* @effect ilb: N == ⌊log2(N)⌋₀ requires 0 <= N @by-induction N >> 1 */
 ilog: dup 10 >= [ 10 / ilog ++ ] [ drop 0 ] branch ; /* @effect ilog: N == ⌊log10(N)⌋₀ requires 0 <= N @by-induction N / 10 */
@@ -19,4 +19,4 @@ __iln_num: dup n->S bury __iln_core swap ;
 /* __iln_try: x k == floor(ln x), retrying at doubled k while the remainder is within k+2 of the
    scale (initial k = 40 + ilb x, so k+2 > b+2 error bound at every retry). */
 __iln_try: dup2 __iln_num dup2 % dup2 - bury drop drop swapd dupd swap - 2 - dup 0 > [ drop n->S / nip ] [ drop bury drop swap 2 * __iln_try ] branch ;
-iln: dup 0 = [ drop 0 ] [ dup ilb 40 + __iln_try ] branch ; /* @effect iln: X == ⌊ln(X)⌋₀ requires 0 <= X @by-axiom "adaptive-precision range-reduced atanh series; callees _atanh__scaled/nln2 admitted unproven" */ /* x iln == ⌊ln x⌋, 0 iln == 0, guard digits retry until floor decided */
+iln: dup 0 = [ drop 0 ] [ dup ilb 40 + __iln_try ] branch ; /* @effect iln: X == ⌊ln(X)⌋₀ requires 0 <= X @by-axiom "adaptive-precision range-reduced atanh series; callees unproven; core Taylor callee unproven" */ /* x iln == ⌊ln x⌋, 0 iln == 0, guard digits retry until floor decided */

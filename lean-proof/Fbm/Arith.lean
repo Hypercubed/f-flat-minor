@@ -1089,3 +1089,34 @@ theorem cbrt_small {X : Int} (h : X ≤ 1 ∧ -1 ≤ X) : Fbm.cbrt X = X := by
   rcases (by omega : X = -1 ∨ X = 0 ∨ X = 1) with rfl | rfl | rfl <;> rfl
 
 end GeneralMathHelpers
+
+/-- Mathlib-style addition formula for `Real.artanh`, the tanh-branch mirror
+    of `arctan_add` (`x * y < 1`): for `|x| < 1` and `|y| < 1` (so
+    `|x * y| < 1`), `artanh x + artanh y = artanh ((x + y) / (1 + x * y))`.
+    The `|x * y| < 1` branch condition keeps `1 + x * y > 0`, which is what
+    the combined argument needs. Pinned Mathlib v4.36 `Artanh` has no addition
+    lemma, so the identity is proved here once for the atanh family; ratio
+    decompositions (`atanh(u/v) + atanh(s/t) = atanh((u*t+s*v)/(v*t+u*s))`)
+    reduce to it with `x = u/v`, `y = s/t`. Not `@[simp]`: it rewrites sums
+    of `artanh`s, which the `simp_all` closer must not fire on spec goals
+    opportunistically. -/
+theorem artanh_add {x y : ℝ} (h : |x * y| < 1) (hx : |x| < 1) (hy : |y| < 1) :
+    Real.artanh x + Real.artanh y = Real.artanh ((x + y) / (1 + x * y)) := by
+  -- Branch condition from `h` (`1 + x * y > 0`), clearing the division in
+  -- `hsum`; the tanh route below never unfolds `artanh`'s log junk.
+  have h1 : (1 : ℝ) + x * y ≠ 0 := by
+    have hxy := abs_lt.mp h
+    nlinarith
+  have htx : Real.tanh (Real.artanh x) = x :=
+    Real.tanh_artanh (by simpa using abs_lt.mp hx)
+  have hty : Real.tanh (Real.artanh y) = y :=
+    Real.tanh_artanh (by simpa using abs_lt.mp hy)
+  have htanhadd : ∀ a b : ℝ,
+      Real.tanh (a + b) = (Real.tanh a + Real.tanh b) / (1 + Real.tanh a * Real.tanh b) := by
+    intro a b
+    rw [Real.tanh_eq_sinh_div_cosh, Real.tanh_eq_sinh_div_cosh, Real.tanh_eq_sinh_div_cosh,
+      Real.sinh_add, Real.cosh_add]
+    field_simp
+  have hsum : Real.tanh (Real.artanh x + Real.artanh y) = (x + y) / (1 + x * y) := by
+    rw [htanhadd, htx, hty, div_eq_div_iff h1 h1]
+  rw [← Real.artanh_tanh (Real.artanh x + Real.artanh y), hsum]
