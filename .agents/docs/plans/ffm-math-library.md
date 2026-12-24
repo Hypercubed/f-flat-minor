@@ -725,7 +725,7 @@ Both require roughly `K ≈ n · ln(10) / |ln(t²)|` terms:
 * `atanh` at `t=1/3`: `K ≈ n · 1.05`
 * `atan` at `t=0.414`: `K ≈ n · 1.28`
 
-The same `K = ⌈n × 6/5⌉ + 10` covers all cases conservatively.
+The old `K = ⌈n × 6/5⌉ + 10` does **not** cover atan/atanh cores conservatively; after the 2026-12-24 term-count fix their shared helper uses `⌈(4·n+40)/3⌉ + 10`, which covers the ~1.28n atan requirement with margin.
 
 ### Guard digits
 

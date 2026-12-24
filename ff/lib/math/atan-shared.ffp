@@ -17,9 +17,9 @@ atan_shared_newq_stack: /* p q odd v² */
 
 atan_shared_odd_from_precision:
   rot
-  n->K
+  4 * 40 + 3 / 10 +
   swapd
-; .inline /* @effect atan_shared_odd_from_precision: N U V == U V ⌊(6*N+4)/5⌋₀+10 */ /* n u v atan_shared_odd_from_precision == u v odd */
+; .inline /* @effect atan_shared_odd_from_precision: N U V == U V ⌊(4*N+40)/3⌋₀+10 */ /* n u v atan_shared_odd_from_precision == u v odd */
 
 atan_shared_seed_taylor_state: /* u v odd */
   dup                                            /* u v odd odd */
