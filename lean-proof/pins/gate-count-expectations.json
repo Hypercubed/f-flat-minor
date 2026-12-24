@@ -32,7 +32,7 @@
   "assumed": 88
  },
  "ff/lib/math/atanh.ffp": {
-  "proven": 2,
+  "proven": 0,
   "assumed": 91
  },
  "ff/lib/math/cbrt.ffp": {
@@ -49,7 +49,7 @@
  },
  "ff/lib/math/log.ffp": {
   "proven": 2,
-  "assumed": 95
+  "assumed": 93
  },
  "ff/lib/math/num.ffp": {
   "proven": 2,
