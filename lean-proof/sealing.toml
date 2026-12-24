@@ -90,7 +90,7 @@ debt = 1
 [[file]]
 path = "ff/lib/math/atan-shared.ffp"
 mode = "audit"
-debt = 2
+debt = 3
 
 [[file]]
 path = "ff/lib/math/atan-core.ffp"

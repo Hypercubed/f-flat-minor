@@ -99,8 +99,8 @@
   "line": 45,
   "word": "_atan__core_scaled",
   "clause": "by-axiom",
-  "effect": "_atan__core_scaled: N U V == ⌊10^N * atan(U/V)⌋₀ requires 0 <= U ∧ 0 < V ∧ 5*U <= 2*V",
-  "justification": "depends on __parts",
+  "effect": "_atan__core_scaled: N U V == ⌊10^N * atan(U/V)⌋₀ requires 0 <= U ∧ 0 < V ∧ 5*U <= 2*V ∧ 0 <= N",
+  "justification": "term-count defect fixed; proof discharge blocked by parked tail-loop machinery",
   "category": "prover-gap",
   "refs": [
    "__parts"
@@ -256,8 +256,8 @@
   "line": 48,
   "word": "_atanh__core_scaled",
   "clause": "by-axiom",
-  "effect": "_atanh__core_scaled: N U V == \u230a10^N * atanh(U/V)\u230b\u2080 requires 0 <= U \u2227 0 < V \u2227 5*U <= 2*V",
-  "justification": "depends on __parts",
+  "effect": "_atanh__core_scaled: N U V == \u230a10^N * atanh(U/V)\u230b\u2080 requires 0 <= U \u2227 0 < V \u2227 5*U <= 2*V \u2227 0 <= N",
+  "justification": "term-count defect fixed; proof discharge blocked by parked tail-loop machinery",
   "category": "prover-gap",
   "refs": [
    "__parts"

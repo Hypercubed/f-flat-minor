@@ -8,8 +8,12 @@ noted.
 
 ## Headline
 
-- `_atan__core_scaled` and `_atanh__core_scaled` are **exact at every sampled
-  N for r <= 0.4** (0 diffs).
+- `_atan__core_scaled` and `_atanh__core_scaled` were **exact at every sampled
+  N for r <= 0.4** only for N <= 40; large-N precondition failures started near
+  r = 2/5 (atan onset N=254, atanh N=250). After the 2026-12-24 term-count fix
+  (`atan_shared_odd_from_precision` now `⌊(4*N+40)/3⌋₀+10`), grid re-validation
+  is exact at every sampled N up to at least 2000 inside the precondition,
+  including r = 2/5 boundary and near-boundary ratios (0 diffs).
 - **atan core**: r=0.5 inexact only at N=40; r>=0.6 inexact from N=20; r>=0.9
   inexact at every N including N=5. Worst relative error 1.3e-2 (r=0.99,N=5);
   still 2.6e-3 at r=0.99,N=30. Error does not vanish with N near r=1.
@@ -25,17 +29,15 @@ atanh: (4,5,N=10) word 10986107467 vs ref 10986122886 (off 15419, 1.4e-6 rel);
 
 ## Cause
 
-Taylor term count (6N+4)/5+10 is insufficient for ratios near 1 (term ratio
+The old Taylor term count (6N+4)/5+10 is insufficient for ratios near 1 (term ratio
 r^2; r=0.99 needs ~460 terms for 1e-2 at any N, so no bounded constant-term
-fix covers the range), and the cores carry **no internal range reduction** --
-reduction lives only in the atan.ffp wrappers (`__atan_pos_scaled` pi/4
-branch). Wrapper-grid points looked clean because of that reduction, not core
-accuracy.
+fix covers ratios near 1), and it also failed inside the core precondition at
+large N near r=2/5: atan needed ~1.256N terms at r=2/5 but kept ~1.2N+11, and
+atanh has the same term-ratio problem. The cores carry **no internal range
+reduction** -- reduction lives only in the atan.ffp wrappers (`__atan_pos_scaled`
+pi/4 branch). Wrapper-grid points looked clean because of that reduction, not
+core accuracy.
 
 ## Consequence
 
-No correctness claim for iln, atan-inv guard digits, nln2, or anything built
-on the cores until a range-reducing core (or the parked induction work) lands.
-A term-count-only word fix is not bounded; range reduction inside the cores is
-a definition rewrite requiring the behavior-equivalence protocol and was not
-forced per the working rules.
+Before the 2026-12-24 fix, no correctness claim could be made for iln, atan-inv guard digits, nln2, or anything built on the cores at large N near r=2/5. The old constant-term fix was not bounded inside the precondition; range reduction inside the cores remained a definition rewrite requiring the behavior-equivalence protocol and was not forced per the working rules. After raising the core term count to `⌊(4*N+40)/3⌋₀+10` inside the precondition, precondition grid validation to N>=2000 is exact; ratios near 1 remain out of the core precondition and still need wrapper range reduction or a range-reducing core. Proof discharge remains parked tail-loop machinery.
