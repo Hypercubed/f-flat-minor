@@ -6,7 +6,7 @@
   "word": "__F_4",
   "clause": "by-shape",
   "effect": "__F_4: N == M requires 0 <= N",
-  "justification": "tetration 2^^N; hyperoperation spec inexpressible",
+  "justification": "tetration spec expressible via Arith model/stoplist wiring, not yet wired; proof blocked on ^^ nested-times composer open",
   "category": "spec-missing",
   "refs": [
    "hyperoperation"
@@ -19,7 +19,7 @@
   "word": "__F_5",
   "clause": "by-shape",
   "effect": "__F_5: N == M requires 0 <= N",
-  "justification": "pentation 2^^^N; hyperoperation spec inexpressible",
+  "justification": "pentation spec spelling route not picked/unimplemented; proof blocked on ^^^ nested-times composer open",
   "category": "spec-missing",
   "refs": [
    "hyperoperation"
@@ -43,7 +43,7 @@
   "word": "__ackn",
   "clause": "by-axiom",
   "effect": "__ackn: M N == F",
-  "justification": "Ackermann recursion is unproven; no Lean spec",
+  "justification": "Mathlib ack spec exists; proof blocked on computed-flag branch dispatch stall and Int<->Nat wiring",
   "category": "self-recursion",
   "refs": []
  },
@@ -54,7 +54,7 @@
   "word": "ack",
   "clause": "by-axiom",
   "effect": "ack: M N == F",
-  "justification": "Ackermann recursion is unproven; no Lean spec",
+  "justification": "Mathlib ack spec exists; proof blocked on computed-flag branch dispatch stall, __F multi-way chain, and Int<->Nat wiring",
   "category": "callee-unproven",
   "refs": [
    "__ackn"
@@ -139,7 +139,7 @@
   "word": "__atan_pos_scaled",
   "clause": "by-axiom",
   "effect": "__atan_pos_scaled: N U V == ⌊10^N * atan(U/V)⌋₀ requires 0 < U ∧ U < V",
-  "justification": "range-reduction identities unproven",
+  "justification": "range-reduction identities closable by Mathlib arctan_add/arctan_inv_of_pos/arctan_one/arctan_neg; proof blocked on floor guard-digit composition exactness, fbm_verify whnf timeout, and unproven callee chain",
   "category": "math-unproven",
   "refs": []
  },
@@ -150,7 +150,7 @@
   "word": "__finite",
   "clause": "by-axiom",
   "effect": "__finite: N U V == M requires V != 0 \u2228 U = 0",
-  "justification": "sign handling unproven",
+  "justification": "sign handling closable via Mathlib arctan_neg; proof blocked on floor guard-digit composition exactness and fbm_verify whnf timeout through unproven callee chain",
   "category": "math-unproven",
   "refs": []
  },
@@ -370,7 +370,7 @@
   "word": "^^",
   "clause": "by-shape",
   "effect": "^^: A B == T requires 0 <= A ∧ 0 <= B",
-  "justification": "hyperoperation spec inexpressible; nested-times beyond composer",
+  "justification": "nested-times composer change open; hyperoperation spelling unimplemented",
   "category": "spec-missing",
   "refs": [
    "hyperoperation"
@@ -383,7 +383,7 @@
   "word": "^^^",
   "clause": "by-shape",
   "effect": "^^^: A B == P requires 0 <= A ∧ 0 <= B",
-  "justification": "hyperoperation spec inexpressible; nested-times beyond composer",
+  "justification": "nested-times composer change open; hyperoperation spelling unimplemented",
   "category": "spec-missing",
   "refs": [
    "hyperoperation"
@@ -605,7 +605,7 @@
   "word": "maybe_prime?",
   "clause": "by-axiom",
   "effect": "maybe_prime?: N == B",
-  "justification": "probabilistic Miller-Rabin screen; primality predicate unproven",
+  "justification": "probabilistic one-sided Miller-Rabin screen; Nat.Prime exists but contract is one-sided; proof blocked on IO-oracle witness chain and Miller-Rabin soundness absent from Mathlib",
   "category": "spec-missing",
   "refs": [
    "primality"
@@ -618,7 +618,7 @@
   "word": "prime?",
   "clause": "by-axiom",
   "effect": "prime?: N == B",
-  "justification": "exact primality via probabilistic screen plus trial division; primality predicate unproven",
+  "justification": "exact primality via probabilistic screen plus trial division; Nat.Prime exists and statement closable by wiring; proof blocked on screen IO-oracle chain, unannotated __(trial) loop, trial completeness, Miller-Rabin soundness",
   "category": "spec-missing",
   "refs": [
    "primality"
@@ -644,7 +644,7 @@
   "word": "th-prime",
   "clause": "by-axiom",
   "effect": "th-prime: N == M requires 1 <= N",
-  "justification": "Nth prime; next-prime callee is unproven; primality predicate unproven",
+  "justification": "Nth prime spec nth Nat.Prime(N-1) exists; proof blocked on next-prime callee chain",
   "category": "callee-unproven",
   "refs": [
    "next-prime"
@@ -843,7 +843,7 @@
   "word": "foldr!",
   "clause": "by-axiom",
   "effect": "foldr!: ..E [A B -- C] Z == foldr([A B -- C], ..E, Z)",
-  "justification": "reduce_r! callee is unproven",
+  "justification": "reduce_r! callee unproven; branch/pushtop composition over its requires not automated",
   "category": "callee-unproven",
   "refs": [
    "reduce_r!"
@@ -856,7 +856,7 @@
   "word": "reduce_l!",
   "clause": "by-axiom",
   "effect": "reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E",
-  "justification": "reduce_r! callee is unproven (left fold composed through right-fold helper)",
+  "justification": "parked reverse! no contract; left fold composed through right-fold helper; reduce_r! callee unproven",
   "category": "callee-unproven",
   "refs": [
    "reduce_r!"
@@ -869,7 +869,7 @@
   "word": "foldl!",
   "clause": "by-axiom",
   "effect": "foldl!: ..E [A B -- C] Z == foldl([A B -- C], ..E, Z)",
-  "justification": "reduce_l! callee is unproven",
+  "justification": "reduce_l! callee unproven; upstream parked reverse! no contract",
   "category": "callee-unproven",
   "refs": [
    "reduce_l!"
@@ -878,7 +878,7 @@
  {
   "id": "ADM-078",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 34,
+  "line": 30,
   "word": "map",
   "clause": "by-shape",
   "effect": "map: [..A] [A -- B] == [..B]",
@@ -889,7 +889,7 @@
  {
   "id": "ADM-079",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 35,
+  "line": 31,
   "word": "first",
   "clause": "by-shape",
   "effect": "first: [H ..T] == H",
@@ -900,7 +900,7 @@
  {
   "id": "ADM-080",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 36,
+  "line": 32,
   "word": "tail",
   "clause": "by-shape",
   "effect": "tail: [H ..T] == [..T]",
@@ -911,7 +911,7 @@
  {
   "id": "ADM-081",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 37,
+  "line": 33,
   "word": "last",
   "clause": "by-shape",
   "effect": "last: [..H T] == T",
@@ -922,7 +922,7 @@
  {
   "id": "ADM-082",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 38,
+  "line": 34,
   "word": "foldr",
   "clause": "by-axiom",
   "effect": "foldr: [..A] Z [A B -- C] == foldr([A B -- C], ..A, Z)",
@@ -935,7 +935,7 @@
  {
   "id": "ADM-083",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 39,
+  "line": 35,
   "word": "foldl",
   "clause": "by-axiom",
   "effect": "foldl: [..A] Z [A B -- C] == foldl([A B -- C], ..A, Z)",
@@ -948,7 +948,7 @@
  {
   "id": "ADM-084",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 40,
+  "line": 36,
   "word": "reverse",
   "clause": "by-shape",
   "effect": "reverse: [..E] == [..V]",
@@ -959,7 +959,7 @@
  {
   "id": "ADM-085",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 41,
+  "line": 37,
   "word": "filter",
   "clause": "by-shape",
   "effect": "filter: [..A] [A -- B] == [..B]",
@@ -970,11 +970,11 @@
  {
   "id": "ADM-086",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 43,
+  "line": 39,
   "word": "sum!",
   "clause": "by-axiom",
   "effect": "sum!: ..E == sum(..E) requires 1 <= #E",
-  "justification": "reduce! callee is unproven",
+  "justification": "reduce! callee unproven; root ADM-070 fold induction over quotation body not automated",
   "category": "callee-unproven",
   "refs": [
    "reduce!"
@@ -983,11 +983,11 @@
  {
   "id": "ADM-087",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 44,
+  "line": 40,
   "word": "product!",
   "clause": "by-axiom",
   "effect": "product!: ..E == product(..E)",
-  "justification": "foldr! callee is unproven",
+  "justification": "foldr! callee unproven; missing foldrFn-mul bridge new machinery",
   "category": "callee-unproven",
   "refs": [
    "foldr!"
@@ -996,11 +996,11 @@
  {
   "id": "ADM-088",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 46,
+  "line": 42,
   "word": "sum",
   "clause": "by-axiom",
   "effect": "sum: [..A] == sum(..A)",
-  "justification": "foldr callee is unproven",
+  "justification": "foldr callee unproven; missing foldrFn-add bridge new machinery",
   "category": "callee-unproven",
   "refs": [
    "foldr"
@@ -1009,25 +1009,14 @@
  {
   "id": "ADM-089",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 47,
+  "line": 43,
   "word": "product",
   "clause": "by-axiom",
   "effect": "product: [..A] == product(..A)",
-  "justification": "foldr callee is unproven",
+  "justification": "foldr callee unproven; missing foldrFn-mul bridge new machinery",
   "category": "callee-unproven",
   "refs": [
    "foldr"
   ]
- },
- {
-  "id": "ADM-091",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 49,
-  "word": "emptyq?",
-  "clause": "by-axiom",
-  "effect": "emptyq?: [..A] == #A=0",
-  "justification": "emptiness flag not provable",
-  "category": "value-notation",
-  "refs": []
  }
 ]
