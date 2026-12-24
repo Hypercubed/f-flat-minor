@@ -60,7 +60,7 @@ Rules that follow from the mechanism:
 - **`ERROR`.** An effect whose whole output is `ERROR` states that the word fails; `ERROR` is never a stack value. Usually paired with `else ERROR` (§3):
 
   ```forth
-  /* @effect /: A B == A/B requires B != 0 else ERROR */
+  /* @effect /: A B == ⌊A/B⌋₀ requires B != 0 else ERROR */
   ```
 
   (`ff/__tests__/primitives.test.ffp`.)
@@ -108,7 +108,7 @@ clamp: dig max min ;
 >
 > In `EffectMacro.lean`, a bare output identifier `Y` is existentially bound (`Exists (fun (Y : Int) => ... ∧ <ensures>)`) only when it is not on the input side, not in `requires`, not referenced in a `with` binder type, not a rest/`with`/stoplist name, and actually referenced in `ensures`. Otherwise it remains universally quantified — for example, a bare output omitted from `ensures`, or a variable that also appears in `requires` or a `with` binder type. Compound output expressions are not existentially bound. `nexp` in `ff/lib/math/exp.ffp` uses this form to state that its returned value is within 1 ulp of `⌊10^N * exp(X)⌋₀`, discharging the bound via the `@lean` theorem `nexp_off_by_one`.
 >
-> When `ensures` is not equational (including mixed equation + inequality clauses), the emitter skips output substitution and first tries translating the clause as FF expression syntax (so `%` and `/` mean truncating `tmod` / `tdiv`, matching `requires` and `rand`/`getc` `ensures`); only if translation fails with `ExprError` does it pass the text verbatim as a raw Lean term. (Callers using `Spec.call_head` / `Spec.seq` cannot automatically compose past an existential postcondition yet, and the `rand`/`getc` range `ensures` remain special-cased oracle forms.)
+> When `ensures` is not equational (including mixed equation + inequality clauses), the emitter skips output substitution and first tries translating the clause as FF expression syntax (so `%` means truncating `tmod` while `/` is real division: truncation must be stated explicitly with `⌊...⌋₀`, and an unfloored `/` is rejected instead of silently truncating); only if translation fails with `ExprError` does it pass the text verbatim as a raw Lean term. (Callers using `Spec.call_head` / `Spec.seq` cannot automatically compose past an existential postcondition yet, and the `rand`/`getc` range `ensures` remain special-cased oracle forms.)
 
 Comparison outputs have sugar: a whole output element that is a top-level comparison coerces to 1/0, so `zero?: N == N=0` and the explicit `N == F ensures F = if N = 0 then 1 else 0` are the same contract — the `sugar-explicit` pin (§8) keeps them identical. Prefer whichever reads better; do not nest the comparison inside a larger expression and expect coercion.
 
@@ -121,7 +121,7 @@ Effects state values in terms of model functions: `fact(N)`, `gcd(A,B)`, `⌊10^
 1. **Emitter-known spec names.** `gcd`, `sqrt`, `exp`, `cosh`, `sinh`, `atan`, `atanh`, `ln`, `log10`, `log2`, `cbrt`, and bare `pi` are translated by the emitter to their `Fbm.*` definitions in `lean-proof/Fbm/Arith.lean` (real definitions from Mathlib's `Real`, never derived from the ff word: math → spec → effect → word).
 2. **Stoplisted `@lean` definitions.** A model defined in the file's `@lean` block (`fact` in `ff/lib/math/num.ffp`, `hornerP`/`hornerQ` in `exp.ffp`) works because its name is in the macro's stoplist (`FbmEff.stoplist` in `lean-proof/Fbm/EffectMacro.lean`), so the macro does not bind it as an integer variable. A *new* model function needs one of these two routes: an emitter spec entry, or a stoplist entry. Defining it in `@lean` alone is not enough.
 
-`⌊e⌋₀` is truncation toward zero (`Fbm.floor`), matching F♭m integer division — not `Int.floor`. The `₀` is mandatory; bare `⌊e⌋` is rejected with a diagnostic. Scaled effects state the truncation of the real scaled value: `⌊10^N * exp(X)⌋₀` is the integer a caller divides by `10^N` to recover `exp(X)` to `N` places, which is why the exact floor, not an approximation of it, is the contract.
+`⌊e⌋₀` is truncation toward zero (`Fbm.floor`), matching F♭m truncating division results — not `Int.floor`. The `₀` is mandatory; bare `⌊e⌋` is rejected with a diagnostic. Scaled effects state the truncation of the real scaled value: `⌊10^N * exp(X)⌋₀` is the integer a caller divides by `10^N` to recover `exp(X)` to `N` places, which is why the exact floor, not an approximation of it, is the contract.
 
 In effect expressions `/` always means real/rational division: the emitter coerces the integer operands to `Real`, so `atan(U/V)` is the arctangent of the real ratio. Truncation is stated explicitly with `⌊...⌋₀`; there is no context-sensitive integer division and no integer-division spelling. Outside a floor term a bare `/` expression is a real value, and an integer output must floor it — the emitter rejects unfloored real outputs with a clear error instead of silently truncating. `divrem` above shows the spelling: `⌊A/B⌋₀` for the quotient, `A%B` for the matching truncating remainder.
 

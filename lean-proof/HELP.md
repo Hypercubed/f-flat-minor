@@ -1243,8 +1243,8 @@ change-of-base `Real.log x / Real.log 10`; `noncomputable`). `Fbm.floor` is `Rea
 exp(X)⌋₀`) with no `.ffp`/emitter change. π is the single constant
 `Fbm.pi : Real := Real.pi`; effects name it bare as `pi` (emitter
 `_FBM_SPECS` arity 0, e.g. `npi: N == ⌊10^N*pi⌋₀`). Halvings/quarters
-are integer ops outside the floor (`⌊10^N*pi⌋₀/2`, `⌊10^N*pi⌋₀/4`, sign
-via inline `if`) because effect `/` is integer `tdiv`, not Real division
-— the statements name `Fbm.pi` with the word's computed integer value.
+use explicit nested floors (`⌊(⌊10^N*pi⌋₀)/2⌋₀`, `⌊(⌊10^N*pi⌋₀)/4⌋₀`, sign
+via inline `if`); effect `/` is real division, so truncation is always
+stated with `⌊...⌋₀` — the statements name `Fbm.pi` with the word's computed integer value.
 The 5 π words keep `@by-axiom` (still unproven) with reasons naming
 `Fbm.pi` instead of "no Lean spec".

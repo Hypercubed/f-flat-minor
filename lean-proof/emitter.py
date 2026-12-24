@@ -2911,7 +2911,9 @@ class Effect:
                 if "is not an equation" in str(ex):
                     try:
                         self.ensures_lean = translate_expr(self.where_text)
-                    except ExprError:
+                    except ExprError as ex:
+                        if "unfloored real division" in str(ex):
+                            return self.problem(str(ex))
                         self.ensures_lean_raw = self.where_text.strip()
                     self.where_eqs = []
                 else:

@@ -439,7 +439,7 @@ The system SHALL record the Real foundation decision (options (a) Mathlib import
 - **THEN** no `opaque` in `Fbm/Arith.lean` lines 110–118 is replaced
 
 ### Requirement: Real definitions replace opaque spec functions
-The system SHALL provide a real (non-opaque) definition in Lean for each transcendental spec function currently declared `opaque` in `Fbm/Arith.lean` (`exp`, `cosh`, `sinh`, `atan`, `atan_ratio`, `atanh`, `atanh_ratio`, `ln`, `log10`) plus the new sibling `log2` (`Real.log x / Real.log 2`, same change-of-base pattern as `log10`), where each definition comes from known-good mathematics independent of the ff code and the effect that names it, and the effects naming the function keep their stated form. (`Fbm.cbrt` is already a real definition and is out of scope.)
+The system SHALL provide a real (non-opaque) definition in Lean for each transcendental spec function currently declared `opaque` in `Fbm/Arith.lean` (`exp`, `cosh`, `sinh`, `atan`, `atanh`, `ln`, `log10`) plus the new sibling `log2` (`Real.log x / Real.log 2`, same change-of-base pattern as `log10`), where each definition comes from known-good mathematics independent of the ff code and the effect that names it, and the effects naming the function keep their stated form. (`Fbm.cbrt` is already a real definition and is out of scope.)
 
 #### Scenario: A word stated against a real definition
 - **WHEN** `icosh`'s effect states `X == ⌊cosh(X)⌋₀` and `Fbm.cosh` is a real definition rather than an `opaque` declaration
