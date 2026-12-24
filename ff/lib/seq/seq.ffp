@@ -9,17 +9,17 @@ compose: [ [eval] dip eval ] cons cons ; /* @effect compose: [..F -- ..S] [..S -
 __map: depth 2 > [ swap q< __map dup slip q> swap ] ? ; /* -effect __map: ..F ..E [..F A -- ..F B] == ..F ..M (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
 map!: depth 1 > [ __map eval ] [drop] branch ; /* -effect map!: ..A [A -- B] == ..B (PARKED: macro rejects rests named differently on input and output; needs a Lean mapFn helper like reduceFn before the elementwise statement can elaborate) */
 
-reduce!: depth 2 - times ; /* @effect reduce!: ..E [A B -- C] == reduce([A B -- C], ..E) @by-axiom "fold induction over the quotation body is not automated" */
+reduce!: depth 2 - times ; /* @effect reduce!: ..E [A B -- C] == reduce([A B -- C], ..E) requires 1 <= #E @by-axiom "fold induction over the quotation body is not automated" */
 head!: [drop] reduce! ; /* -effect head!: H ..T == H (PARKED: tail elements cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
 tail!: reverse! drop reverse! ; /* -effect tail!: H ..T == ..T (PARKED: tail elements cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
 last!: [clr] dip ; /* @effect last!: ..E L == L @by-axiom "frame-clearing composition is not automated" */
 
-__reduce_r: depth 3 > [ dup slip __reduce_r ] ? ; /* @effect __reduce_r: ..E [A B -- C] == reduce([A B -- C], ..E) @by-axiom "__reduce_r self recursion is unproven" */
-reduce_r!: __reduce_r eval ; /* @effect reduce_r!: ..E [A B -- C] == reduce([A B -- C], ..E) @by-axiom "__reduce_r callee is unproven" */
+__reduce_r: depth 3 > [ dup slip __reduce_r ] ? ; /* @effect __reduce_r: ..E [A B -- C] == reduce([A B -- C], ..E) requires 2 <= #E @by-axiom "__reduce_r self recursion is unproven" */
+reduce_r!: __reduce_r eval ; /* @effect reduce_r!: ..E [A B -- C] == reduce([A B -- C], ..E) requires 2 <= #E @by-axiom "__reduce_r callee is unproven" */
 foldr!: depth 2 > [ pushtop reduce_r! ] [nip] branch ;  /* @effect foldr!: ..E [A B -- C] Z == foldr([A B -- C], ..E, Z) @by-axiom "reduce_r! callee is unproven" */
  
-__reduce_l: depth 3 > [ swap q< __reduce_l dup slip q> swap ] ? ; /* @effect __reduce_l: ..E [A B -- C] == reduceL([A B -- C], ..E) @by-axiom "__reduce_l self recursion is unproven" */
-reduce_l!: __reduce_l eval ; /* @effect reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) @by-axiom "__reduce_l callee is unproven" */
+__reduce_l: depth 3 > [ swap q< __reduce_l dup slip q> swap ] ? ; /* @effect __reduce_l: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E @by-axiom "__reduce_l self recursion is unproven" */
+reduce_l!: __reduce_l eval ; /* @effect reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E @by-axiom "__reduce_l callee is unproven" */
 foldl!: depth 2 > [ pushtop reduce_l! ] [nip] branch ; /* @effect foldl!: ..E [A B -- C] Z == foldl([A B -- C], ..E, Z) @by-axiom "reduce_l! callee is unproven" */
 
 reverse!: depth 1 > [ [reverse!] dip pushtop ] ? ; /* -effect reverse!: ..F ..E == ..F ..V (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
@@ -40,7 +40,7 @@ foldl: [ swap foldl! ] cons cons compose in eval ; /* @effect foldl: [..A] Z [A 
 reverse: [reverse!] compose in ; /* @effect reverse: [..E] == [..V] @by-shape "output is a newly-created quotation (reversed sequence)" */
 filter: [filter!] cons compose in ; /* @effect filter: [..A] [A -- B] == [..B] @by-shape "output is a newly-created quotation (filtered sequence)" */
 
-sum!: [+] reduce! ;  /* @effect sum!: ..E == sum(..E) @by-axiom "reduce! callee is unproven" */
+sum!: [+] reduce! ;  /* @effect sum!: ..E == sum(..E) requires 1 <= #E @by-axiom "reduce! callee is unproven" */
 product!: [*] 1 foldr! ; /* @effect product!: ..E == product(..E) @by-axiom "foldr! callee is unproven" */
 
 sum: 0 [+] foldr ; /* @effect sum: [..A] == sum(..A) @by-axiom "foldr callee is unproven" */
