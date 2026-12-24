@@ -510,7 +510,7 @@
   "word": "__(powmod_loop)",
   "clause": "by-axiom",
   "effect": "__(powmod_loop): ACC A D == ACC2",
-  "justification": "modular exponentiation loop step; n lives on the queue (unmodeled); result not provable",
+  "justification": "modular exponentiation loop step; n lives on the queue (unmodeled); zero branch returns the accumulator unreduced, valid under __powmod domain excluding zero-exponent modulus ±1; result not provable",
   "category": "queue-unmodeled",
   "refs": []
  },
@@ -520,7 +520,7 @@
   "line": 31,
   "word": "__powmod",
   "clause": "by-axiom",
-  "effect": "__powmod: N D A == N R requires 0 <= D ∧ N != 0 ensures R = (A^D)%N",
+  "effect": "__powmod: N D A == N R requires 0 <= D ∧ N != 0 ∧ (D != 0 ∨ N*N != 1) ensures R = (A^D)%N",
   "justification": "modular exponentiation loop; callee __(powmod_loop) admitted (loop step unproven)",
   "category": "callee-unproven",
   "refs": [
