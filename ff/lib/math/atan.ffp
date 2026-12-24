@@ -45,13 +45,13 @@ __atan_pos_scaled:
   ]
   branch
   20 n->S /                      /* truncate to n digits */
-; /* @effect __atan_pos_scaled: N U V == ⌊10^N * atan(U/V)⌋₀ requires 0 < U ∧ U < V @by-axiom "range-reduction identities unproven" */ /* n u v (u,v > 0) __atan_pos_scaled == ⌊10ⁿ*atan(u/v)⌋ */
+; /* @effect __atan_pos_scaled: N U V == ⌊10^N * atan(U/V)⌋₀ requires 0 < U ∧ U < V @by-axiom "range-reduction identities closable by Mathlib arctan_add/arctan_inv_of_pos/arctan_one/arctan_neg; proof blocked on floor guard-digit composition exactness, fbm_verify whnf timeout, and unproven callee chain" */ /* n u v (u,v > 0) __atan_pos_scaled == ⌊10ⁿ*atan(u/v)⌋ */
 
 __finite:
   atan_shared_sign_pair_product
   [ atan_shared_abs_pair __atan_pos_scaled ] dip
   *
-; /* @effect __finite: N U V == M requires V != 0 ∨ U = 0 @by-axiom "sign handling unproven" */ /* signed scaled atan(u/v) */
+; /* @effect __finite: N U V == M requires V != 0 ∨ U = 0 @by-axiom "sign handling closable via Mathlib arctan_neg; proof blocked on floor guard-digit composition exactness and fbm_verify whnf timeout through unproven callee chain" */ /* signed scaled atan(u/v) */
 
 _atan__scaled:
   over zero?

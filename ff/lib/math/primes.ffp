@@ -92,7 +92,7 @@ __next: dup 2 < [ drop 2 ] [ 1 + dup even? + __(next) ] branch ; /* @effect __ne
 maybe_prime?: dup 4 <
   [ 1 > ]
   [ [__simple-composite?] [__witness_loop2] or_else not ]
-  branch ; /* @effect maybe_prime?: N == B @by-axiom "probabilistic Miller-Rabin screen; primality predicate unproven" */
+  branch ; /* @effect maybe_prime?: N == B @by-axiom "probabilistic one-sided Miller-Rabin screen; Nat.Prime exists but contract is one-sided; proof blocked on IO-oracle witness chain and Miller-Rabin soundness absent from Mathlib" */
 
 /* Exact primality test: use maybe_prime? as a fast screen, then confirm. */
 prime?: 
@@ -100,11 +100,11 @@ prime?:
   [__trial]
   [ drop false ]
   branch
-; /* @effect prime?: N == B @by-axiom "exact primality via probabilistic screen plus trial division; primality predicate unproven" */
+; /* @effect prime?: N == B @by-axiom "exact primality via probabilistic screen plus trial division; Nat.Prime exists and statement closable by wiring; proof blocked on screen IO-oracle chain, unannotated __(trial) loop, trial completeness, Miller-Rabin soundness" */
 
 next-prime: 
   dup 2 < [ drop 2 ]
   [__next]
   branch ; /* @effect next-prime: N == M @by-axiom "next prime; __next callee is unproven" */
 
-th-prime: 0 swap [next-prime] swap times ; /* @effect th-prime: N == M requires 1 <= N @by-axiom "Nth prime; next-prime callee is unproven; primality predicate unproven" */
+th-prime: 0 swap [next-prime] swap times ; /* @effect th-prime: N == M requires 1 <= N @by-axiom "Nth prime spec nth Nat.Prime(N-1) exists; proof blocked on next-prime callee chain" */

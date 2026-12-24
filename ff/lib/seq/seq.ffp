@@ -15,10 +15,10 @@ tail!: reverse! drop reverse! ; /* -effect tail!: H ..T == ..T (PARKED: tail ele
 last!: [clr] dip ; /* @effect last!: ..E L == L @by-axiom "frame-clearing composition is not automated" */
 
 reduce_r!: depth 3 <= [ eval ] [ dup slip reduce_r! ] branch ; /* @effect reduce_r!: ..E [A B -- C] == reduce([A B -- C], ..E) requires 2 <= #E @by-axiom "reduce_r! self recursion is unproven" */
-foldr!: depth 2 > [ pushtop reduce_r! ] [nip] branch ;  /* @effect foldr!: ..E [A B -- C] Z == foldr([A B -- C], ..E, Z) @by-axiom "reduce_r! callee is unproven" */
+foldr!: depth 2 > [ pushtop reduce_r! ] [nip] branch ;  /* @effect foldr!: ..E [A B -- C] Z == foldr([A B -- C], ..E, Z) @by-axiom "reduce_r! callee unproven; branch/pushtop composition over its requires not automated" */
  
-reduce_l!: q< reverse! q> [swap] swap compose reduce_r! ; /* @effect reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E @by-axiom "reduce_r! callee is unproven (left fold composed through right-fold helper)" */
-foldl!: depth 2 > [ pushtop reduce_l! ] [nip] branch ; /* @effect foldl!: ..E [A B -- C] Z == foldl([A B -- C], ..E, Z) @by-axiom "reduce_l! callee is unproven" */
+reduce_l!: q< reverse! q> [swap] swap compose reduce_r! ; /* @effect reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E @by-axiom "parked reverse! no contract; left fold composed through right-fold helper; reduce_r! callee unproven" */
+foldl!: depth 2 > [ pushtop reduce_l! ] [nip] branch ; /* @effect foldl!: ..E [A B -- C] Z == foldl([A B -- C], ..E, Z) @by-axiom "reduce_l! callee unproven; upstream parked reverse! no contract" */
 
 reverse!: depth 1 > [ [reverse!] dip pushtop ] ? ; /* -effect reverse!: ..F ..E == ..F ..V (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
 
@@ -36,12 +36,12 @@ foldl: [ swap foldl! ] cons cons compose in eval ; /* @effect foldl: [..A] Z [A 
 reverse: [reverse!] compose in ; /* @effect reverse: [..E] == [..V] @by-shape "output is a newly-created quotation (reversed sequence)" */
 filter: [filter!] cons compose in ; /* @effect filter: [..A] [A -- B] == [..B] @by-shape "output is a newly-created quotation (filtered sequence)" */
 
-sum!: [+] reduce! ;  /* @effect sum!: ..E == sum(..E) requires 1 <= #E @by-axiom "reduce! callee is unproven" */
-product!: [*] 1 foldr! ; /* @effect product!: ..E == product(..E) @by-axiom "foldr! callee is unproven" */
+sum!: [+] reduce! ;  /* @effect sum!: ..E == sum(..E) requires 1 <= #E @by-axiom "reduce! callee unproven; root ADM-070 fold induction over quotation body not automated" */
+product!: [*] 1 foldr! ; /* @effect product!: ..E == product(..E) @by-axiom "foldr! callee unproven; missing foldrFn-mul bridge new machinery" */
 
-sum: 0 [+] foldr ; /* @effect sum: [..A] == sum(..A) @by-axiom "foldr callee is unproven" */
-product: 1 [*] foldr ; /* @effect product: [..A] == product(..A) @by-axiom "foldr callee is unproven" */
+sum: 0 [+] foldr ; /* @effect sum: [..A] == sum(..A) @by-axiom "foldr callee unproven; missing foldrFn-add bridge new machinery" */
+product: 1 [*] foldr ; /* @effect product: [..A] == product(..A) @by-axiom "foldr callee unproven; missing foldrFn-mul bridge new machinery" */
 length: [ depth q< clr q> ] compose in eval ; /* @effect length: [..A] == #A */
-emptyq?: length zero? ; /* @effect emptyq?: [..A] == #A=0 @by-axiom "emptiness flag not provable" */
+emptyq?: length zero? ; /* @effect emptyq?: [..A] == #A=0 */
 
 seq=: over length over length = [__seq=] [ drop2 false ] branch ; /* [A] [B] seq= == flag */ /* -effect seq=: ..F [..F -- ..F ..E] [..F -- ..F ..D] == ..F B (PARKED: emitter cannot generate quotation inputs with bare-rest element lists; unexpected token in generated Lean) */

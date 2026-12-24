@@ -155,4 +155,4 @@ debt = 2
 [[file]]
 path = "ff/lib/seq/seq.ffp"
 mode = "audit"
-debt = 1
+debt = 5
