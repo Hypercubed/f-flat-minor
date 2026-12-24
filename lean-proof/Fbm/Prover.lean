@@ -4921,7 +4921,7 @@ private theorem spec_bin_unique {qb : List Tok} {defs : Defs} {a b c1 c2 : Int}
   injection h_out with h_st _
   injection h_st
 
-/-- Relational unseeded right fold (`reduce!`, `reduce_r!`, `__reduce_r`)
+/-- Relational unseeded right fold (`reduce!`, `reduce_r!`)
     over a top-first `Stack`: reduces top two elements `[x, y]` via `Spec qb`
     and continues on `xy :: rest`. Empty list has no witness (`False`). -/
 inductive reduceSpec (qb : List Tok) (defs : Defs) : List Int → Int → Prop where
@@ -4933,7 +4933,7 @@ inductive reduceSpec (qb : List Tok) (defs : Defs) : List Int → Int → Prop w
       reduceSpec qb defs (xy :: rest) c →
       reduceSpec qb defs (x :: y :: rest) c
 
-/-- Relational unseeded left fold (`reduce_l!`, `__reduce_l`) over a top-first
+/-- Relational unseeded left fold (`reduce_l!`) over a top-first
     `Stack`: reduces the deeper tail `y :: rest` to `acc`, then combines `[x, acc]`
     via `Spec qb`. Empty list has no witness (`False`). -/
 inductive reduceLSpec (qb : List Tok) (defs : Defs) : List Int → Int → Prop where

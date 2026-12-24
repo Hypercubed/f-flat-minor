@@ -9,12 +9,12 @@ npi:
   swap 4 * swap -
   4 *
   __guard_digits n->S /
-; /* @effect npi: N == ⌊10^N*pi⌋₀ @by-axiom "value ⌊10^N·π⌋ via Fbm.pi; Machin computation via _atan__core_scaled unproven" */
+; /* @effect npi: N == ⌊10^N*pi⌋₀ requires 0 <= N @by-axiom "value ⌊10^N·π⌋ via Fbm.pi; Machin computation via _atan__core_scaled unproven" */
 
 tau:
   1 + npi 5 /
-; /* @effect tau: N == ⌊10^N*(2*pi)⌋₀ @by-axiom "value ⌊10^N·2·π⌋ via Fbm.pi; npi callee unproven" */
+; /* @effect tau: N == ⌊10^N*(2*pi)⌋₀ requires 0 <= N @by-axiom "value ⌊10^N·2·π⌋ via Fbm.pi; npi callee unproven" */
 
 half_pi:
   npi 1 >>
-; /* @effect half_pi: N == ⌊10^N*pi⌋₀/2 @by-axiom "half of ⌊10^N·π⌋ via Fbm.pi by integer tdiv matching word body npi then halve; npi callee unproven" */
+; /* @effect half_pi: N == ⌊10^N*pi⌋₀/2 requires 0 <= N @by-axiom "half of ⌊10^N·π⌋ via Fbm.pi by integer tdiv matching word body npi then halve; npi callee unproven" */
