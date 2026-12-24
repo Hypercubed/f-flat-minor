@@ -377,17 +377,6 @@
   ]
  },
  {
-  "id": "ADM-032",
-  "file": "ff/lib/math/log.ffp",
-  "line": 7,
-  "word": "__ln2",
-  "clause": "by-axiom",
-  "effect": "__ln2: == \u230a10^20 * ln(2)\u230b\u2080",
-  "justification": "literal equals real floor unproven",
-  "category": "literal-floor",
-  "refs": []
- },
- {
   "id": "ADM-033",
   "file": "ff/lib/math/log.ffp",
   "line": 14,

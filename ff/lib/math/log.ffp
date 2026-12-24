@@ -2,10 +2,6 @@
 .import ./atanh.ffp
 
 
-__n: 20 ; /* number of digits to use for fixed-point calculations */
-__s: 100000000000000000000 ; /* @effect __s: == 10^20 */
-__ln2: 69314718055994530941 ; /* @effect __ln2: == ⌊10^20 * ln(2)⌋₀ @by-axiom "literal equals real floor unproven" */
-
 nln2:
   ++
   3 atanh-inv

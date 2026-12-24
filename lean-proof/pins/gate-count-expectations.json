@@ -48,8 +48,8 @@
   "assumed": 68
  },
  "ff/lib/math/log.ffp": {
-  "proven": 3,
-  "assumed": 98
+  "proven": 2,
+  "assumed": 97
  },
  "ff/lib/math/num.ffp": {
   "proven": 2,
