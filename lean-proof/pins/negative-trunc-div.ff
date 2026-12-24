@@ -1,0 +1,7 @@
+/* Pin: negative truncation for `/` and `10^N` scaling stays toward zero
+   under the effect language's real division plus ⌊·⌋₀ spelling. */
+divn: / ;
+  /* @effect divn: A B == ⌊A/B⌋₀ requires A < 0 ∧ B != 0 */
+n->S: 10 swap ^ ;
+ntrn: n->S / ;
+  /* @effect ntrn: X N == ⌊X/10^N⌋₀ requires X < 0 ∧ 0 <= N ∧ 10^N != 0 */

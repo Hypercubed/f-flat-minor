@@ -1432,6 +1432,22 @@ def main():
         if "manifestly unsatisfiable" in out:
             failures.append("c2-control: satisfiable strong condition "
                             f"falsely flagged\n{out}")
+        rc, out = run_pin("unfloored-div.ff")
+        if rc == 0:
+            failures.append("unfloored-div: bare `/` outside ⌊...⌋₀ was "
+                            f"accepted instead of rejected\n{out}")
+        if "unfloored real division" not in out:
+            failures.append("unfloored-div: rejection diagnostic "
+                            f"missing\n{out}")
+        rc, out = run_pin("negative-trunc-div.ff")
+        if rc != 0:
+            failures.append("negative-trunc-div: negative truncation pins "
+                            f"failed\n{out}")
+        if "# proven 2, assumed 0" not in out \
+                or not has_line(out, "ok 1 - divn") \
+                or not has_line(out, "ok 2 - ntrn"):
+            failures.append("negative-trunc-div: accounting or ok lines "
+                            f"broken\n{out}")
     finally:
         clean_sidecar_dir()
         signal.signal(signal.SIGTERM, prev_sigterm)
@@ -1473,8 +1489,8 @@ def main():
 # A new admission without a ledger entry fails loudly here.
 
 IO_PRIMS = {"putc", "putn", ".", "exit", "rand", "clock", "getc"}
-FBM_SPECS = {"gcd", "sqrt", "exp", "cosh", "sinh", "atan", "atan_ratio",
-             "atanh", "atanh_ratio", "ln", "log10", "log2", "cbrt", "pi"}
+FBM_SPECS = {"gcd", "sqrt", "exp", "cosh", "sinh", "atan",
+             "atanh", "ln", "log10", "log2", "cbrt", "pi"}
 
 
 def _ff_files():

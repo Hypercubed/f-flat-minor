@@ -99,7 +99,7 @@
   "line": 45,
   "word": "_atan__core_scaled",
   "clause": "by-axiom",
-  "effect": "_atan__core_scaled: N U V == \u230a10^N * atan_ratio(U, V)\u230b\u2080 requires 0 <= U \u2227 0 < V \u2227 5*U <= 2*V",
+  "effect": "_atan__core_scaled: N U V == ⌊10^N * atan(U/V)⌋₀ requires 0 <= U ∧ 0 < V ∧ 5*U <= 2*V",
   "justification": "depends on __parts",
   "category": "prover-gap",
   "refs": [
@@ -112,7 +112,7 @@
   "line": 20,
   "word": "__den_zero",
   "clause": "by-axiom",
-  "effect": "__den_zero: N U V == (if 0<U then 1 else if U<0 then -1 else 0)*(\u230a10^N*pi\u230b\u2080/2) requires 0 <= N",
+  "effect": "__den_zero: N U V == (if 0<U then 1 else if U<0 then -1 else 0)*(⌊(⌊10^N*pi⌋₀)/2⌋₀) requires 0 <= N",
   "justification": "sign of U times half of \u230a10^N\u00b7\u03c0\u230b via Fbm.pi by integer tdiv matching word body; sign and npi callees unproven",
   "category": "callee-unproven",
   "refs": [
@@ -125,7 +125,7 @@
   "line": 22,
   "word": "__quarter_pi",
   "clause": "by-axiom",
-  "effect": "__quarter_pi: N == \u230a10^N*pi\u230b\u2080/4 requires 0 <= N",
+  "effect": "__quarter_pi: N == ⌊(⌊10^N*pi⌋₀)/4⌋₀ requires 0 <= N",
   "justification": "quarter of \u230a10^N\u00b7\u03c0\u230b via Fbm.pi by integer tdiv matching word body half_pi then halve; half_pi callee unproven",
   "category": "callee-unproven",
   "refs": [
@@ -138,7 +138,7 @@
   "line": 48,
   "word": "__atan_pos_scaled",
   "clause": "by-axiom",
-  "effect": "__atan_pos_scaled: N U V == \u230a10^N * atan_ratio(U, V)\u230b\u2080 requires 0 < U \u2227 U < V",
+  "effect": "__atan_pos_scaled: N U V == ⌊10^N * atan(U/V)⌋₀ requires 0 < U ∧ U < V",
   "justification": "range-reduction identities unproven",
   "category": "math-unproven",
   "refs": []
@@ -160,7 +160,7 @@
   "line": 66,
   "word": "_atan__scaled",
   "clause": "by-axiom",
-  "effect": "_atan__scaled: N U V == \u230a10^N * atan_ratio(U, V)\u230b\u2080 requires V != 0 \u2228 U = 0",
+  "effect": "_atan__scaled: N U V == ⌊10^N * atan(U/V)⌋₀ requires V != 0 ∨ U = 0",
   "justification": "zero/denominator dispatch unproven",
   "category": "math-unproven",
   "refs": []
@@ -197,7 +197,7 @@
   "line": 70,
   "word": "qatan",
   "clause": "by-axiom",
-  "effect": "qatan: U V == \u230aatan_ratio(U, V)\u230b\u2080 requires V != 0 \u2228 U = 0",
+  "effect": "qatan: U V == ⌊atan(U/V)⌋₀ requires V != 0 ∨ U = 0",
   "justification": "callee _atan__scaled is unproven",
   "category": "callee-unproven",
   "refs": [
@@ -210,7 +210,7 @@
   "line": 71,
   "word": "atan-inv",
   "clause": "by-axiom",
-  "effect": "atan-inv: N X == \u230a10^N * atan_ratio(1, X)\u230b\u2080 requires 0 <= N ∧ X != 0",
+  "effect": "atan-inv: N X == \u230a10^N * atan(1/X)\u230b\u2080 requires 0 <= N \u2227 X != 0",
   "justification": "callee _atan__scaled is unproven",
   "category": "callee-unproven",
   "refs": [
@@ -256,7 +256,7 @@
   "line": 48,
   "word": "_atanh__core_scaled",
   "clause": "by-axiom",
-  "effect": "_atanh__core_scaled: N U V == \u230a10^N * atanh_ratio(U, V)\u230b\u2080 requires 0 <= U \u2227 0 < V \u2227 5*U <= 2*V",
+  "effect": "_atanh__core_scaled: N U V == \u230a10^N * atanh(U/V)\u230b\u2080 requires 0 <= U \u2227 0 < V \u2227 5*U <= 2*V",
   "justification": "depends on __parts",
   "category": "prover-gap",
   "refs": [
@@ -271,7 +271,7 @@
   "line": 35,
   "word": "_atanh__scaled",
   "clause": "by-axiom",
-  "effect": "_atanh__scaled: N U V == \u230a10^N * atanh_ratio(U, V)\u230b\u2080 requires |U| < |V|",
+  "effect": "_atanh__scaled: N U V == \u230a10^N * atanh(U/V)\u230b\u2080 requires |U| < |V|",
   "justification": "range reduction unproven; core Taylor callee unproven",
   "category": "callee-unproven",
   "refs": [
@@ -286,7 +286,7 @@
   "line": 39,
   "word": "qatanh",
   "clause": "by-axiom",
-  "effect": "qatanh: U V == \u230aatanh_ratio(U, V)\u230b\u2080 requires V != 0 \u2227 |U| < |V|",
+  "effect": "qatanh: U V == \u230aatanh(U/V)\u230b\u2080 requires V != 0 \u2227 |U| < |V|",
   "justification": "fixed 2/5 range-reduction composition unproven; core Taylor callee unproven",
   "category": "callee-unproven",
   "refs": [
@@ -300,7 +300,7 @@
   "line": 40,
   "word": "atanh-inv",
   "clause": "by-axiom",
-  "effect": "atanh-inv: N X == \u230a10^N * atanh_ratio(1, X)\u230b\u2080 requires 0 <= N ∧ 1 < |X|",
+  "effect": "atanh-inv: N X == \u230a10^N * atanh(1/X)\u230b\u2080 requires 0 <= N \u2227 1 < |X|",
   "justification": "fixed 2/5 range-reduction composition unproven; core Taylor callee unproven",
   "category": "callee-unproven",
   "refs": [
@@ -421,7 +421,7 @@
   "line": 20,
   "word": "half_pi",
   "clause": "by-axiom",
-  "effect": "half_pi: N == \u230a10^N*pi\u230b\u2080/2 requires 0 <= N",
+  "effect": "half_pi: N == \u230a(\u230a10^N*pi\u230b\u2080)/2\u230b\u2080 requires 0 <= N",
   "justification": "half of \u230a10^N\u00b7\u03c0\u230b via Fbm.pi by integer tdiv matching word body npi then halve; npi callee unproven",
   "category": "callee-unproven",
   "refs": [
@@ -711,7 +711,7 @@
   "line": 13,
   "word": "qputn",
   "clause": "by-axiom",
-  "effect": "qputn: ... U V == ... { prints U/g V/g with g = gcd(U,V) }",
+  "effect": "qputn: ... U V == ... { prints \u230aU/g\u230b\u2080 \u230aV/g\u230b\u2080 with g = gcd(U,V) }",
   "justification": "prints only; IO not modeled",
   "category": "io-oracle",
   "refs": []

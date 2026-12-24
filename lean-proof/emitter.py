@@ -74,9 +74,7 @@ _FBM_SPECS = {"gcd": ("Fbm.gcd", 2),
               "cosh": ("Fbm.cosh", 1),
               "sinh": ("Fbm.sinh", 1),
               "atan": ("Fbm.atan", 1),
-              "atan_ratio": ("Fbm.atan_ratio", 2),
               "atanh": ("Fbm.atanh", 1),
-              "atanh_ratio": ("Fbm.atanh_ratio", 2),
               "ln": ("Fbm.ln", 1),
               "log10": ("Fbm.log10", 1),
               "log2": ("Fbm.log2", 1),
@@ -343,7 +341,10 @@ def _emit_expr(ast, rest_name=None, in_floor=False, slot_lookup=None, rest_names
         if op == "%":
             return f"(tmod ({le}) ({re_}))"
         if op == "/":
-            return f"(tdiv ({le}) ({re_}))"
+            if not in_floor:
+                raise ExprError(
+                    "unfloored real division: wrap `/` in ⌊...⌋₀ to state truncation")
+            return f"((Int.cast ({le})) / (Int.cast ({re_})))"
         if op in ("&", "&&&"):
             return f"(land ({le}) ({re_}))"
         if op == "!=":
@@ -518,7 +519,7 @@ def _split_bracketed(text):
     `⌊sqrt(X)⌋₀^2`) stays in the same token — there is no special
     leading-floor branch; the general branch handles it.
     (Floor-awareness added 2026-12-02: opaque spec effects write
-    floors with spaced expressions, e.g. `⌊10^N * atan_ratio(U, V)⌋₀`
+    floors with spaced expressions, e.g. `⌊10^N * atan(U/V)⌋₀`
     — without it the split broke them at the spaces.)"""
     def _bracket_end(j):
         depth = 0
@@ -2910,7 +2911,9 @@ class Effect:
                 if "is not an equation" in str(ex):
                     try:
                         self.ensures_lean = translate_expr(self.where_text)
-                    except ExprError:
+                    except ExprError as ex:
+                        if "unfloored real division" in str(ex):
+                            return self.problem(str(ex))
                         self.ensures_lean_raw = self.where_text.strip()
                     self.where_eqs = []
                 else:
@@ -3903,10 +3906,11 @@ _MACRO_STOPLIST = {
     "shl", "shr", "min", "max", "gcd", "sqrt", "Fbm", "SpecHist2",
     "SpecIter", "intRange", "iterates", "fact", "ilog2", "ilog10",
     "hornerP", "hornerQ", "nexpCalc", "nexpM", "nexpK", "Tok",
-    "exp", "cosh", "sinh", "atan", "atan_ratio", "atanh",
-    "atanh_ratio", "ln", "log10", "log2", "pi", "cbrt", "floor",
+    "exp", "cosh", "sinh", "atan", "atanh",
+    "ln", "log10", "log2", "pi", "cbrt", "floor",
     "IOAction", "List", "Int", "Nat", "Stack", "Oracle", "In", "Defs",
     "Spec", "True", "False", "hw", "qq", "defs", "rest", "tail", "o",
+    "cast",
     # Lean keywords appearing in translated expressions; the macro's
     # syntax-level ident collection never sees these as idents.
     "if", "then", "else", "fun", "let", "match", "with", "by",

@@ -1,4 +1,5 @@
 import Fbm.Interp
+import Fbm.Arith
 import Lean
 
 /- Phase 6 composition lemmas (Nov 21, 2026):
@@ -2983,6 +2984,10 @@ def FbmVerify.defaultRuleset : Array Name :=
     `Nat.cast_add, `Nat.cast_mul, `abs_nonneg, `ite_not,
     `mul_ite, `int_pow_two, `MulZeroClass.mul_zero, `Nat.zero_le,
     `Int.ofNat_toNat,
+    -- Effect-language division: `/` is real division and truncation is
+    -- `⌊·⌋₀`, so every sealed proof composing the primitive needs the
+    -- truncating-integer bridge.
+    `tdiv_real_floor,
     -- Stage 1 (if-then post reconciliation): sealed `hpost`
     -- goals reduce `if B = B then …` after `split` + hypothesis
     -- rewriting; without these the ruleset cannot finish.

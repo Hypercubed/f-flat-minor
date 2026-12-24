@@ -4,4 +4,4 @@
 __t: tuck % dup [ __t ] ? ; /* @effect __t: A B == gcd(A,B) 0 requires 0 <= A ∧ 0 <= B @assume remainder-decrease needs well-founded induction beyond N-1/R.length patterns (same as gcd) */
 
 gcd: abs swap abs swap dup [ __t ] ? drop ; /* @effect gcd: A B == gcd(A,B) @assume remainder-decrease needs well-founded induction beyond N-1/R.length patterns */
-lcm: dup2 gcd / * ; /* @effect lcm: A B == A*(B/gcd(A,B)) requires gcd(A,B) != 0 */
+lcm: dup2 gcd / * ; /* @effect lcm: A B == A*(⌊B/gcd(A,B)⌋₀) requires gcd(A,B) != 0 */

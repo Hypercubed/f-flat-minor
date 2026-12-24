@@ -66,9 +66,9 @@ import Mathlib.Analysis.SpecialFunctions.Artanh
    `⌊e⌋` (floor toward -inf) is reserved. -/
 /-- Truncation at spec level: takes the toward-zero truncation of
     a Real spec value to `Int` (floor of the magnitude, sign applied
-    after: `⌊r⌋₀ = ⌊r⌋` for `0 ≤ r`, `-⌊-r⌋` otherwise). The nine
+    after: `⌊r⌋₀ = ⌊r⌋` for `0 ≤ r`, `-⌊-r⌋` otherwise). The real
     transcendental spec functions (`exp`, `cosh`, `sinh`, `atan`,
-    `atan_ratio`, `atanh`, `atanh_ratio`, `ln`, `log10`) are
+    `atanh`, `ln`, `log10`) are
     `Real`-valued (option A), so a scaled effect like
     `⌊10^N * exp(X)⌋₀` truncates the real scaled value — this is what
     makes `nexp(1, 1) = 27` expressible (`10 * e` is `27.18…` as a
@@ -118,10 +118,8 @@ def gcd (a b : Int) : Int := (Nat.gcd a.natAbs b.natAbs : Int)
     (`Artanh`: `artanh x = log √((1 + x) / (1 - x))`); `ln` is `Real.log`
     (natural log, `Log.Basic`); `log10` is change-of-base
     `Real.log x / Real.log 10` (avoids a `Log.Base` import — see
-    design.md §2.1). Ratio forms take the ratio as two arguments:
-    `atan_ratio(U, V)` is `arctan(u/v)` as a REAL division (writing
-    `atan(U / V)` would be integer `tdiv`, which truncates and is the
-    wrong statement); division by zero is Real's junk value (`0`) and
+    design.md §2.1). Ratio inputs take the ratio directly: `atan(U / V)` is real division
+    with `Int` operands coerced to `Real`; division by zero is Real's junk value (`0`) and
     the words' zero/denominator dispatch (`__den_zero`, `_atan__scaled`
     etc.) is stated separately at the effect level. Zero property axioms
     had accumulated against the placeholders these replace (all
@@ -130,10 +128,8 @@ def gcd (a b : Int) : Int := (Nat.gcd a.natAbs b.natAbs : Int)
 noncomputable def exp (x : Int) : Real := Real.exp (x : Real)
 noncomputable def cosh (x : Int) : Real := Real.cosh (x : Real)
 noncomputable def sinh (x : Int) : Real := Real.sinh (x : Real)
-noncomputable def atan (x : Int) : Real := Real.arctan (x : Real)
-noncomputable def atan_ratio (u v : Int) : Real := Real.arctan ((u : Real) / (v : Real))
-noncomputable def atanh (x : Int) : Real := Real.artanh (x : Real)
-noncomputable def atanh_ratio (u v : Int) : Real := Real.artanh ((u : Real) / (v : Real))
+noncomputable def atan (x : Real) : Real := Real.arctan x
+noncomputable def atanh (x : Real) : Real := Real.artanh x
 noncomputable def ln (x : Int) : Real := Real.log (x : Real)
 noncomputable def log10 (x : Int) : Real := Real.log (x : Real) / Real.log 10
 noncomputable def log2 (x : Int) : Real := Real.log (x : Real) / Real.log 2
@@ -907,6 +903,58 @@ theorem tdiv_eq_trunc_div (a b : Int) (hb : 0 < b) :
       have hR : (((-a / b) * b : Int) : Real) ≤ ((-a : Int) : Real) := by
         exact_mod_cast Int.ediv_mul_le (b := b) (-a) (by omega)
       push_cast at hR; push_cast; nlinarith [hR]
+
+/-- `tdiv a b = ⌊a / b⌋₀` for every nonzero denominator: the effect
+language spells `/` as real division and truncation as `⌊·⌋₀`, so the
+primitive's truncating integer division must equal the toward-zero
+truncation of the real quotient. -/
+@[simp] theorem tdiv_real_floor (a b : Int) :
+    tdiv a b = ⌊(a : Real) / (b : Real)⌋₀ := by
+  by_cases hbz : b = 0
+  · subst hbz
+    unfold tdiv
+    simp
+  · have hb : b ≠ 0 := hbz
+    by_cases hbp : 0 < b
+    · exact tdiv_eq_trunc_div a b hbp
+    · have hbn : b < 0 := by omega
+      have ht : tdiv a b = - tdiv a (-b) := by
+        have hb0 : b ≠ 0 := by omega
+        have hmod : tmod a b = tmod a (-b) := by
+          unfold tmod
+          simp only [Int.natAbs_neg]
+        unfold tdiv
+        simp only [hb0, ite_false]
+        have hb0n : (-b) ≠ 0 := by omega
+        simp only [hb0n, ite_false]
+        rw [hmod, Int.ediv_neg]
+        ring
+      have hs := tdiv_eq_trunc_div a (-b) (by omega : 0 < -b)
+      rw [ht, hs]
+      have hfn : ∀ r : Real, Fbm.floor (-r) = - Fbm.floor r := by
+        intro r
+        by_cases hz : r = 0
+        · subst hz
+          unfold Fbm.floor
+          simp
+        · unfold Fbm.floor
+          by_cases hr : 0 ≤ r
+          · have hrp : 0 < r := lt_of_le_of_ne hr (Ne.symm hz)
+            have hnn : ¬ (0 ≤ -r) := by linarith
+            rw [if_pos hr, if_neg hnn]
+            ring
+          · have hr' : r < 0 := by linarith
+            have hp : 0 ≤ -r := by linarith
+            rw [if_neg hr, if_pos hp]
+            ring
+      have e1 : -⌊((a : Real) / (((-b : Int) : Real)))⌋₀
+          = ⌊-((a : Real) / (((-b : Int) : Real)))⌋₀ := (hfn _).symm
+      rw [e1]
+      have heq : -((a : Real) / (((-b : Int) : Real))) = (a : Real) / (b : Real) := by
+        have hbR : (b : Real) ≠ 0 := by exact_mod_cast (by omega : b ≠ 0)
+        push_cast
+        field_simp
+      rw [heq]
 
 /-- `⌊Fbm.log2 |X|⌋₀ = Nat.log2 X.natAbs`. -/
 theorem floor_log2_natAbs (X : Int) :
