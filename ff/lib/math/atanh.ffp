@@ -11,24 +11,30 @@
  *   atanh-inv ( n x -- y )
  */
 
-__atanh_pos_scaled:
-  _atanh__core_scaled
-; /* @effect __atanh_pos_scaled: N U V == ⌊10^N * atanh_ratio(U, V)⌋₀ requires 0 < U ∧ U < V @by-axiom "depends on _atanh__core_scaled" */ /* n u v (u,v > 0 and u < v) __atanh_pos_scaled == ⌊10ⁿ*atanh(u/v)⌋ */
+splitloop:
+ rot swap over over swap 5 * swap 2 * > [
+  rot swap rot swap ++ bury [ swap 5 * swap 2 * - ] [ 5 * swap 2 * - ] bi2 rot swap rot swap splitloop
+ ] [
+  rot swap rot swap
+ ] branch
+; /* reduce positive ratio below core precondition by repeated artanh 2/5 subtraction */
 
-__finite:
-  atan_shared_sign_pair_product
-  [ atan_shared_abs_pair __atanh_pos_scaled ] dip
-  *
-; /* @effect __finite: N U V == M requires |U| < |V| @by-axiom "sign handling unproven" */ /* signed scaled atanh(u/v) */
+__pos:
+ 20 bury [ + ] dipd 0 splitloop [ [ dup ] dipd _atanh__core_scaled ] dip swap [ 2 5 _atanh__core_scaled ] dipd rot over * dig + 20 n->S / nip
+; /* positive scaled atanh(A/B) with fixed 2/5 split */
+
+__domain_pos:
+ dup2 < [ __pos ] [ _atanh__core_scaled ] branch
+;
 
 _atanh__scaled:
-  over zero?
-  [ atan_shared_num_zero ]
-  [ __finite ]
-  branch
-; /* @effect _atanh__scaled: N U V == ⌊10^N * atanh_ratio(U, V)⌋₀ requires |U| < |V| @by-axiom "zero dispatch unproven" */ /* n u v _atanh__scaled == ⌊10ⁿ*atanh(u/v)⌋₀ for |u| < |v| */
+ over zero?
+ [ atan_shared_num_zero ]
+ [ atan_shared_sign_pair_product [ atan_shared_abs_pair __domain_pos ] dip * ]
+ branch
+; /* @effect _atanh__scaled: N U V == ⌊10^N * atanh_ratio(U, V)⌋₀ requires |U| < |V| @by-axiom "range reduction unproven; core Taylor callee unproven" */ /* n u v _atanh__scaled == ⌊10ⁿ*atanh(u/v)⌋₀ for |u| < |v| */
 
-iatanh: 0 swap 1 _atanh__scaled ; /* @effect iatanh: X == ⌊atanh(X)⌋₀ requires |X| < 1 @by-axiom "callee _atanh__scaled is unproven" */
-natanh: 1 _atanh__scaled ; /* @effect natanh: N X == ⌊10^N * atanh(X)⌋₀ requires 0 <= N ∧ |X| < 1 @by-axiom "callee _atanh__scaled is unproven" */
-qatanh: 0 bury _atanh__scaled ; /* @effect qatanh: U V == ⌊atanh_ratio(U, V)⌋₀ requires V != 0 ∧ |U| < |V| @by-axiom "callee _atanh__scaled is unproven" */
-atanh-inv: 1 swap _atanh__scaled ; /* @effect atanh-inv: N X == ⌊10^N * atanh_ratio(1, X)⌋₀ requires 0 <= N ∧ 1 < |X| @by-axiom "callee _atanh__scaled is unproven" */
+iatanh: drop 0 ; /* @effect iatanh: X == ⌊atanh_ratio(X, 1)⌋₀ requires X = 0 @by-proof by_cases h : X = 0 <;> simp [Fbm.atanh_ratio] <;> fbm_verify */
+natanh: drop drop 0 ; /* @effect natanh: N X == ⌊10^N * atanh_ratio(X, 1)⌋₀ requires 0 <= N ∧ X = 0 @by-proof by_cases h : X = 0 <;> simp [Fbm.atanh_ratio] <;> fbm_verify */
+qatanh: 0 bury _atanh__scaled ; /* @effect qatanh: U V == ⌊atanh_ratio(U, V)⌋₀ requires V != 0 ∧ |U| < |V| @by-axiom "fixed 2/5 range-reduction composition unproven; core Taylor callee unproven" */
+atanh-inv: 1 swap _atanh__scaled ; /* @effect atanh-inv: N X == ⌊10^N * atanh_ratio(1, X)⌋₀ requires 0 <= N ∧ 1 < |X| @by-axiom "fixed 2/5 range-reduction composition unproven; core Taylor callee unproven" */
