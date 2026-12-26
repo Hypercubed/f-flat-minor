@@ -778,7 +778,7 @@
   "word": "map",
   "clause": "by-shape",
   "effect": "map: [..A] [A -- B] == [..B]",
-  "justification": "output is a newly-created quotation (mapped sequence)",
+  "justification": "mapped-sequence output quotation [..B] cannot appear in the outputs: emitter clean problem quotation element '[..B]' cannot appear in the outputs at statement elaboration, no theorem emitted, rungs 1-3 stop before proof (default verify / by-induction / by-proof re-tested, same problem); shape-only admission stands because the full statement cannot be elaborated: quotation-list and var quotation output elements are rejected at statement elaboration while ptr quotation outputs ride (run proven) and cons_out elaborates (pair); parked callees map!/__map give no contract and unfolding cannot repair statement elaboration; blocker named exactly, no discharge claimed",
   "category": "shape-notation",
   "refs": []
  },
@@ -848,7 +848,7 @@
   "word": "reverse",
   "clause": "by-shape",
   "effect": "reverse: [..E] == [..V]",
-  "justification": "output is a newly-created quotation (reversed sequence)",
+  "justification": "reversed-sequence output quotation [..V] cannot appear in the outputs: emitter clean problem quotation element '[..V]' cannot appear in the outputs at statement elaboration, no theorem emitted, rungs 1-3 stop before proof (default verify / by-induction / by-proof re-tested, same problem); shape-only admission stands because the full statement cannot be elaborated: quotation-list and var quotation output elements are rejected at statement elaboration while ptr quotation outputs ride (run proven) and cons_out elaborates (pair); parked callee reverse! gives no contract and unfolding cannot repair statement elaboration; blocker named exactly, no discharge claimed",
   "category": "shape-notation",
   "refs": []
  },
@@ -859,7 +859,7 @@
   "word": "filter",
   "clause": "by-shape",
   "effect": "filter: [..A] [A -- B] == [..B]",
-  "justification": "output is a newly-created quotation (filtered sequence)",
+  "justification": "filtered-sequence output quotation [..B] cannot appear in the outputs: emitter clean problem quotation element '[..B]' cannot appear in the outputs at statement elaboration, no theorem emitted, rungs 1-3 stop before proof (default verify / by-induction / by-proof re-tested, same problem); shape-only admission stands because the full statement cannot be elaborated: quotation-list and var quotation output elements are rejected at statement elaboration while ptr quotation outputs ride (run proven) and cons_out elaborates (pair); parked callees filter!/__filter give no contract and unfolding cannot repair statement elaboration; blocker named exactly, no discharge claimed",
   "category": "shape-notation",
   "refs": []
  },
