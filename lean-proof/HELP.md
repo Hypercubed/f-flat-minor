@@ -452,7 +452,7 @@ generator changes — the `@lean`-theorem hook fits the
 existing `tryArithUnfold` pattern instead.
 
 Proof clauses (v37, at the tail of an `@effect`, at most one of
-the five — `@by-proof`, `@by-induction`, `@by-axiom`, `@assume`,
+the four — `@by-proof`, `@by-induction`, `@by-axiom`,
 `@by-shape`; `sorry`/`admit`/`axiom`/`sorryAx`/`native_decide` and kin
 rejected up front, comments masked):
 `@by-proof <tactic>` replaces the `fbm_verify [...]` proof
@@ -543,7 +543,8 @@ or state the accumulator updates in the clause, then re-add
 `@effect __tail_loop: ... @by-induction countdown by 2 on ODD`. Single-line rule: `;` separates tactics, but a
 `by <tac>` block absorbs a following `;` into itself —
 parenthesise it (`:= (by omega); fbm_verify ...`).
-`@assume <justification>` records the word as an assumed lemma:
+`@by-axiom "<justification>"` records the word as an assumed
+lemma:
 the generator emits its `Spec` statement as a Lean `axiom`
 (statement-identical to the theorem it would have proven, with
 a `-- ASSUMED: <justification>` comment above it) instead of a
@@ -551,9 +552,10 @@ a `-- ASSUMED: <justification>` comment above it) instead of a
 callers compose over the assumed lemma by `whnf` unfolding
 exactly as if it were proven (their `fbm_verify` list is their
 own `Prog` only, so nothing names `<word>_effect`). The
-justification is mandatory (empty `@assume` is a parse error); mixing `@assume` and proven clauses on one word
+justification is mandatory (empty `@by-axiom` is a parse
+error); mixing `@by-axiom` and proven clauses on one word
 is an error (the axiom and theorem would collide). Lifecycle:
-assume now → prove later → delete the clause; everything
+admit now → prove later → delete the clause; everything
 downstream recompiles unchanged when the assumption is
 discharged. Audit with `grep axiom` (open assumptions in
 generated Lean — Python path only) alongside `grep ASSUMED`
@@ -562,8 +564,6 @@ generated Lean — Python path only) alongside `grep ASSUMED`
 an axiom only at elaboration, so `grep axiom` alone misses the
 macro path while both emission paths coexist);
 open assumptions are declared debt at archive review, not done.
-First users: `gcd` (assumed remainder-decrease) with `lcm`
-proved over it.
 
 Standing rule (lean-effect-macro 2.1c): the `fbm_effect` macro
 must never see F♭m syntax — the emitter passes pre-translated
@@ -640,7 +640,7 @@ itself is gone (thin-generator 1.3; see `@by-induction` above):
   fbm_effect <word>_effect <word>Prog [lit...]
     [requires (<cond>)] [ensures (<cond>)]
     [error | exact | io | exit] [with (<binders>...)]
-    [@by-proof (<tac>) | @by-induction <pat> | @by-axiom "<just>" | @assume "<just>" | @by-shape "<just>"]
+    [@by-proof (<tac>) | @by-induction <pat> | @by-axiom "<just>" | @by-shape "<just>"]
     : <ins> == <outs>
 
 `requires` and `with` binders that are manifestly unsatisfiable
@@ -653,7 +653,7 @@ frame the rest, `∅` the empty stack, `[Q => ...]` quotation
 slots (code vars ride UPPERCASE). `requires` carries the
 pre-translated `cond_lean`; `where` equations arrive already
 substituted into the outputs (never as `ensures`). Quotation
-shapes take no proof clause except `@by-axiom` / `@assume`
+shapes take no proof clause except `@by-axiom`
 (emitted as an axiom for per-file verification's imported
 words) and no `ensures`. Examples: `drop`
 (`: ... A == ...`), `clr` (`exact : ... == ∅`), `rand`
@@ -1049,7 +1049,7 @@ stripped clause is a bare identifier naming a proof macro
 defined in the same file, that macro is invoked instead
 (see Proof macros below);
 `@by-induction <pattern>` — the macro runs the induction
-skeleton the word names; `@by-axiom` / `@assume` — the
+skeleton the word names; `@by-axiom` — the
 statement is admitted and reported as `ok` with a `# ASSUMED:`
 diagnostic naming the justification. `@by-axiom` statements are
 fine: they let work continue on other lib words and come back to
@@ -1175,7 +1175,7 @@ segment.
 Proof ladder per segment: no clause is default automation (`fbm_verify`
 with direct-callee effect theorems, arithmetic/rewriting closers,
 snapshot facts as hypotheses) at plain-`@effect` strength. A snapshot
-proof clause (`@by-proof`, `@by-induction`, `@by-axiom`, `@assume`,
+proof clause (`@by-proof`, `@by-induction`, `@by-axiom`,
 `@by-shape`) covers the segment ending at that snapshot, with the same
 payload and justification rules as on `@effect`. With snapshots present,
 a proof clause on the `@effect` covers only the final segment (final-

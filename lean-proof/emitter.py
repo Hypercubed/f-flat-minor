@@ -1219,7 +1219,7 @@ class Snapshot:
         self.ensures = None        # proposition text, or None
         self.decreases = None      # measure expression text, or None
         self.rulesets = []         # @ruleset NAME clauses, in order
-        self.clause_kind = None    # by-proof/by-induction/assume/by-shape
+        self.clause_kind = None    # by-proof/by-induction/by-axiom/by-shape
         self.clause = None         # clause payload text
         self.clause_macro = False  # by-proof payload is a proof macro
         self.placement = None
@@ -1240,7 +1240,7 @@ def _snapshot_clause_split(body):
     if by_ind is not None:
         return core, "by-induction", by_ind
     if assume is not None:
-        return core, "assume", assume
+        return core, "by-axiom", assume
     if by_shape is not None:
         return core, "by-shape", by_shape
     return core, None, None
@@ -4337,7 +4337,7 @@ def _clause_of_effect(ctx):
     if ctx.by_induction is not None:
         return "by-induction", ctx.by_induction, False
     if ctx.by_assume is not None:
-        return "assume", ctx.by_assume, False
+        return "by-axiom", ctx.by_assume, False
     if ctx.by_shape is not None:
         return "by-shape", ctx.by_shape, False
     return None, None, False
@@ -4567,7 +4567,7 @@ def _make_segment_synth(ctx, seg, plan):
         [term for _name, term in seg.ensures_entries])
     by_proof = seg.clause if seg.clause_kind == "by-proof" else None
     by_ind = seg.clause if seg.clause_kind == "by-induction" else None
-    by_assume = seg.clause if seg.clause_kind == "assume" else None
+    by_assume = seg.clause if seg.clause_kind == "by-axiom" else None
     by_shape = seg.clause if seg.clause_kind == "by-shape" else None
     if seg.generated_proof is not None:
         by_proof = seg.generated_proof
@@ -4918,7 +4918,7 @@ def _raw_segment_lines(ctx, seg):
     post = f"(fun s' q' acts' d' => {post_body})"
     ty = f"{head} ({seg.prog_app}) {pre} {post}"
     lines = []
-    if seg.clause_kind in ("assume", "by-shape"):
+    if seg.clause_kind in ("by-axiom", "by-shape"):
         lines.append(f"-- ASSUMED: {seg.clause}")
         lines.append(_seg_doc(ctx, seg))
         lines.append(
@@ -5711,7 +5711,7 @@ def _emit_snapshot_segments(ctx, snaps, text, prog_emitted):
     # Admitted segments and taint labels.
     assumed_labels = []
     for seg in _all_segs(plan):
-        if seg.clause_kind in ("assume", "by-shape"):
+        if seg.clause_kind in ("by-axiom", "by-shape"):
             seg.admitted = seg.clause
             if seg.ending is not None:
                 label = seg.ending.label
@@ -5832,8 +5832,8 @@ def _compute_allowance(gen, defs, def_files, owner, own_word, own_prog,
     exception), direct callees' effect theorems (including callees
     reached inside unfolded private helpers and quotation
     literals, and imported axioms in per-file mode), then the
-    declared rulesets' lemmas. An admitted (`@by-axiom`/`@by-shape`/
-    `@assume`) private word's theorem is never included, for any
+    declared rulesets' lemmas. An admitted (`@by-axiom`/`@by-shape`)
+    private word's theorem is never included, for any
     caller: `admitted_private` names those words (private-effect-
     policy task 3.1), so the caller unfolds the private body under
     the same-file allowance or fails. The default ruleset is not listed:
@@ -5856,7 +5856,7 @@ def _compute_allowance(gen, defs, def_files, owner, own_word, own_prog,
     def add_callee_effects(word):
         if word.startswith("_") and word in admitted_private:
             # private-effect-policy task 3.1: an admitted
-            # (@by-axiom/@by-shape/@assume) private word's theorem
+            # (@by-axiom/@by-shape) private word's theorem
             # is never offered to any caller. The caller unfolds
             # the private body under the same-file allowance or
             # fails, surfacing the dependence for disposition.
@@ -6744,7 +6744,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     prog_emitted = set()
     ctxs = []
     # private-effect-policy task 3.1: words whose emitted theorem is
-    # an admission -- an effect clause @by-axiom/@assume/@by-shape, or
+    # an admission -- an effect clause @by-axiom/@by-shape, or
     # an admitted (@by-axiom/@by-shape) snapshot segment tainting it.
     # Their theorems are never offered to callers when private.
     admitted_words = {}
@@ -6814,7 +6814,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         ctx.is_assumed = assumed_here
         ctxs.append(ctx)
         seg_admit = any(
-            seg.clause_kind in ("assume", "by-shape")
+            seg.clause_kind in ("by-axiom", "by-shape")
             for seg in snap_by_word.get(name) or [])
         if seg_admit:
             admitted_words[name] = True
