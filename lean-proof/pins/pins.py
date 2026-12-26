@@ -88,6 +88,11 @@ snapshot.ff — snapshot segment obligations (snapshot task 4.3):
       emitted. Emitter-level (check.py aborts on generator
       problems).
 
+  private-admission-force-unfold.ff — private-effect-policy
+      task 3.1: an admitted private word's theorem is never offered
+      to callers; `w_unfold` still proves sealed by unfolding
+      admitted private `_h`, `w_compose` over admitted recursive
+      `_r` loses its only route and fails sealed naming `_x5frProg`.
   sealed-ruleset.ff — sealed-definitions stage 2: inferred
       allowances (own Prog, same-file private helper unfolded,
       public callee reached inside it composed through its effect)
@@ -660,6 +665,55 @@ def main():
     if out.count("not ok") != 1:
         failures.append("sealed-ruleset: cubew2 must be the only "
                         f"sealed failure\\n{out}")
+
+    # private-effect-policy task 3.1: an admitted private word's
+    # theorem is never offered to any caller. `w_unfold` closes by
+    # unfolding admitted private `_h` (same-file allowance) and must
+    # still prove sealed; `w_compose` over admitted recursive `_r`
+    # loses its only route (composing `_r_effect`) and must fail
+    # sealed naming `_x5frProg`, ambiently everything proves.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "private-admission-force-unfold.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT,
+        env=dict(os.environ, FBM_SEALING_ENFORCE="1"))
+    lean = proc.stdout
+    allow_lists = re.findall(r"allow \[([^\]]*)\]", lean)
+    for banned in ("_x5fh_effect", "_x5fr_effect"):
+        for al in allow_lists:
+            if banned in al.split(","):
+                failures.append(
+                    "private-admission-force-unfold: admitted private "
+                    f"theorem {banned} offered in allow [{al}]\n{lean}")
+    for needle in ("allow [w__unfoldProg, _x5fhProg]",
+                   "allow [w__composeProg]"):
+        if needle not in lean:
+            failures.append("private-admission-force-unfold: missing "
+                            f"{needle!r}\n{lean}")
+    rc, out = run_pin("private-admission-force-unfold.ff")
+    if rc != 0 or "not ok" in out:
+        failures.append("private-admission-force-unfold: ambient run "
+                        f"must fully prove (rc {rc})\n{out}")
+    proc = subprocess.run(
+        [*CHECK, str(HERE / "private-admission-force-unfold.ff")],
+        capture_output=True, text=True, cwd=ROOT,
+        env=dict(os.environ, FBM_SEALING_ENFORCE="1"))
+    out = proc.stdout + proc.stderr
+    if proc.returncode == 0:
+        failures.append("private-admission-force-unfold: sealed run "
+                        f"must fail on w_compose\n{out}")
+    if not has_ok(out, "w_unfold"):
+        failures.append("private-admission-force-unfold: w_unfold must "
+                        f"prove sealed by unfolding\n{out}")
+    if "not ok 4 - w_compose:" not in out:
+        failures.append("private-admission-force-unfold: w_compose "
+                        f"must fail sealed without _r_effect\n{out}")
+    if "_x5frProg may not be unfolded" not in out:
+        failures.append("private-admission-force-unfold: failure must "
+                        f"name the sealed definition\n{out}")
+    if out.count("not ok") != 1:
+        failures.append("private-admission-force-unfold: w_compose "
+                        f"must be the only sealed failure\n{out}")
 
     # Sealed-ruleset parse problems (emitter-level).
     proc = subprocess.run(
