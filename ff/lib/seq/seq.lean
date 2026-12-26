@@ -222,6 +222,30 @@ theorem reduceFn_add {defs : Defs} (x : Int) (xs : Stack) :
     Fbm.reduceFn [Tok.add] defs (x :: xs) = List.sum (x :: xs) :=
   Fbm.reduceFn_eq_of_spec (reduceFn_add_wit (defs := defs) x xs)
 
+@[simp] theorem reduceFn_mul_wit {defs : Defs} : ∀ (x : Int) (xs : Stack),
+    Fbm.reduceSpec [Tok.mul] defs (x :: xs) (List.prod (x :: xs)) := by
+  intro x xs
+  induction xs generalizing x with
+  | nil =>
+    have h1 : List.prod (x :: []) = x := by simp
+    rw [h1]
+    exact Fbm.reduceSpec.single x
+  | cons w ws' ih =>
+    have hstep : Spec [Tok.mul]
+      (fun st qu _ _ acts d => st = x :: w :: [] ∧ qu = [] ∧ acts = [] ∧ d = defs)
+      (fun s' q' acts' d' => s' = (w * x) :: [] ∧ q' = [] ∧ acts' = [] ∧ d' = defs) :=
+      Spec.mul (A := w) (B := x) (R := []) (qq := []) (acts := []) (defs := defs)
+    have hprod : List.prod (x :: w :: ws') = List.prod ((w * x) :: ws') := by
+      simp [List.prod_cons]
+      ring
+    rw [hprod]
+    refine Fbm.reduceSpec.step (x := x) (y := w) (xy := w * x) (rest := ws') (c := List.prod ((w * x) :: ws')) hstep ?_
+    exact ih (w * x)
+
+theorem reduceFn_mul {defs : Defs} (x : Int) (xs : Stack) :
+    Fbm.reduceFn [Tok.mul] defs (x :: xs) = List.prod (x :: xs) :=
+  Fbm.reduceFn_eq_of_spec (reduceFn_mul_wit (defs := defs) x xs)
+
 macro "reduce_r_proof2" : tactic => `(tactic| fbm_unscoped (
   have key : ∀ (m : Nat) (E : Stack), List.length E = m -> 2 <= m ->
     SpecExact (reduce__r_x21Prog lit0 lit1 lit2)
@@ -391,3 +415,51 @@ theorem foldrFn_eq_reduce {qb : List Tok} {defs : Defs} {xs : Stack} {z : Int} :
         have wr := Classical.choose_spec hr
         exact absurd ⟨Classical.choose hr, by simp only [Fbm.foldrSpec]; exact wr⟩ hfnex
       · rfl
+
+theorem foldrFn_add {defs : Defs} (xs : Stack) (z : Int) :
+    Fbm.foldrFn [Tok.add] defs xs z = List.sum xs + z := by
+  rw [foldrFn_eq_reduce]
+  cases xs with
+  | nil =>
+    simp only [List.nil_append]
+    rw [Fbm.reduceFn_singleton]
+    simp
+  | cons x xs' =>
+    have hred : Fbm.reduceFn [Tok.add] defs (x :: (xs' ++ [z])) =
+        List.sum (x :: (xs' ++ [z])) :=
+      reduceFn_add x (xs' ++ [z])
+    rw [List.cons_append, hred]
+    have hz : List.sum (xs' ++ [z]) = List.sum xs' + z := by
+      simp [List.sum_append]
+    simp only [List.sum_cons]
+    rw [hz]
+    ring
+
+theorem foldrFn_mul {defs : Defs} (xs : Stack) (z : Int) :
+    Fbm.foldrFn [Tok.mul] defs xs z = List.prod xs * z := by
+  rw [foldrFn_eq_reduce]
+  cases xs with
+  | nil =>
+    simp only [List.nil_append]
+    rw [Fbm.reduceFn_singleton]
+    simp
+  | cons x xs' =>
+    have hred : Fbm.reduceFn [Tok.mul] defs (x :: (xs' ++ [z])) =
+        List.prod (x :: (xs' ++ [z])) :=
+      reduceFn_mul x (xs' ++ [z])
+    rw [List.cons_append, hred]
+    have hz : List.prod (xs' ++ [z]) = List.prod xs' * z := by
+      simp [List.prod_append]
+    simp only [List.prod_cons]
+    rw [hz]
+    ring
+
+theorem foldrFn_add_zero {defs : Defs} (xs : Stack) :
+    Fbm.foldrFn [Tok.add] defs xs 0 = List.sum xs := by
+  rw [foldrFn_add]
+  simp
+
+theorem foldrFn_mul_one {defs : Defs} (xs : Stack) :
+    Fbm.foldrFn [Tok.mul] defs xs 1 = List.prod xs := by
+  rw [foldrFn_mul]
+  simp
