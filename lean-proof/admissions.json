@@ -309,32 +309,6 @@
   ]
  },
  {
-  "id": "ADM-030",
-  "file": "ff/lib/math/gcd.ffp",
-  "line": 3,
-  "word": "__t",
-  "clause": "assume",
-  "effect": "__t: A B == gcd(A,B) 0 requires 0 <= A ∧ 0 <= B",
-  "justification": "remainder-decrease needs well-founded induction beyond N-1/R.length patterns (same as gcd)",
-  "category": "induction-pattern",
-  "refs": [
-   "gcd"
-  ]
- },
- {
-  "id": "ADM-031",
-  "file": "ff/lib/math/gcd.ffp",
-  "line": 5,
-  "word": "gcd",
-  "clause": "assume",
-  "effect": "gcd: A B == gcd(A,B)",
-  "justification": "remainder-decrease needs well-founded induction beyond N-1/R.length patterns",
-  "category": "callee-unproven",
-  "refs": [
-   "__t"
-  ]
- },
- {
   "id": "ADM-033",
   "file": "ff/lib/math/log.ffp",
   "line": 10,

@@ -44,8 +44,8 @@
   "assumed": 75
  },
  "ff/lib/math/gcd.ffp": {
-  "proven": 1,
-  "assumed": 68
+  "proven": 3,
+  "assumed": 66
  },
  "ff/lib/math/log.ffp": {
   "proven": 2,
