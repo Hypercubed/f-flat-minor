@@ -1,7 +1,7 @@
 .import ./pred.ffp
 
 /* Test if value is a factor of 2 or 3 */
-__simple-composite?: [ 2 divisor? ] [ 3 divisor? ] or_else ;
+__simple-composite?: dup 2 divisor? swap 3 divisor? or ; /* @effect __simple-composite?: N == F ensures F = if (N%2)=0 then 1 else if (N%3)=0 then 1 else 0 */
 
 /*
  * Miller-Rabin helpers copied from the experimental primality test.
@@ -12,11 +12,11 @@ __(factor_by_2):
   over 1 & zero?
   [ [ 1 >> ] dip ++ __(factor_by_2) ]
   ? ;
-__factor_by_2: 0 __(factor_by_2) ; /* n -> d s */
+__factor_by_2: 0 __(factor_by_2) ; /* @effect __factor_by_2: N == D S @by-axiom "recursive factor-out loop; __(factor_by_2) is a parenthesized internal word with no effect" */
 
-__nrand: over - rand + ;
+__nrand: over - rand + ; /* @effect __nrand: LO HI == R @by-shape "inlines rand oracle primitive; IO word inside a defined word" */
 
-__(powmod_loop): /* acc a d -> acc, with n on queue */
+__(powmod_loop):
   dup zero?
   [drop2]
   [
@@ -24,11 +24,11 @@ __(powmod_loop): /* acc a d -> acc, with n on queue */
     swap dup *  q> dup q< % swap 1 >>
     __(powmod_loop)
   ]
-  branch ; .unsafe
+  branch ; .unsafe /* @effect __(powmod_loop): ACC A D == ACC2 @by-axiom "modular exponentiation loop step; n lives on the queue (unmodeled); zero branch returns the accumulator unreduced, valid under __powmod domain excluding zero-exponent modulus ±1; result not provable" */
 
 __powmod:
   rot [ swap 1 rot __(powmod_loop) ] dip swap
-;  /* n d a -> n a^d%n */
+;  /* @effect __powmod: N D A == N R requires 0 <= D ∧ N != 0 ∧ (D != 0 ∨ N*N != 1) ensures R = (A^D)%N @by-axiom "modular exponentiation loop; callee __(powmod_loop) admitted (loop step unproven)" */
 
 __(inner_witness_loop): /* s n x -> */
   dup2 swap %  /* s n x x%n */
@@ -41,13 +41,13 @@ __(inner_witness_loop): /* s n x -> */
   ]
   branch ;
 
-__inner_witness: /* s n x -> */
+__inner_witness:
   rot -- dup
   zero?
   [true]
   [ rot __(inner_witness_loop) ]
   branch
-;
+; /* @effect __inner_witness: S N X == B @by-axiom "recursive witness loop; __(inner_witness_loop) is a parenthesized internal word with no effect" */
 
 /* returns true if composite, false if maybe prime */
 __witness_seed: /* n __witness_seed == s n a^d%n */
@@ -55,44 +55,44 @@ __witness_seed: /* n __witness_seed == s n a^d%n */
   dig 2 swap __nrand /* n d s a */
   [bury] dip /* s n d a */
   __powmod
-;
+; /* @effect __witness_seed: N == S N R @by-shape "inlines rand oracle via __nrand; IO word inside a defined word" */
 
 __witness_trivial?: /* s n x __witness_trivial? == s n x b */
   dup [ 1 = ] [ over -- = ] or_else
-;
+; /* @effect __witness_trivial?: S N X == S N X B @by-shape "or_else form restored from main; dup/or rewrite dropped X and broke prime?; fbm_verify stalls on split goals" */
 
-__witness_composite: /* s n x __witness_composite == b */
+__witness_composite:
   __(inner_witness_loop) nip nip nip
-;
+; /* @effect __witness_composite: S N X == B @by-axiom "__(inner_witness_loop) is a parenthesized internal word; composite flag not provable" */
 
-__witness_probable: /* s n x __witness_probable == false */
+__witness_probable:
   drop2 drop false
-;
+; /* @effect __witness_probable: S N X == 0 */
 
-__witness_loop: /* n -> n */
+__witness_loop:
   __witness_seed
   __witness_trivial?
   [ __witness_probable ]
   [ __witness_composite ]
-  branch ;
+  branch ; /* @effect __witness_loop: N == B @by-axiom "probabilistic Miller-Rabin round stays admitted; oracle-visibility blocker: rand oracle inlined via __nrand inside __witness_seed chain (IO word inside defined word); callees __witness_seed/__witness_composite unproven; no deterministic contract claimed" */
 
-__witness_loop2: [__witness_loop] dup or_else ;
+__witness_loop2: [__witness_loop] dup or_else ; /* @effect __witness_loop2: N == B @by-axiom "probabilistic second Miller-Rabin round stays admitted; oracle-visibility blocker: rand oracle inlined via __nrand inside __witness_seed chain (IO word inside defined word); __witness_loop callee unproven; no deterministic contract claimed" */
 
 /* Exact odd-divisor trial loop.
    Keep this independent from public next-prime/prime? to avoid recursive
    Miller-Rabin work while confirming a probable prime. */
 __(trial): dup2 [ dup * > ] [ % 0 > ] bi2 and [ 2 + __(trial) ] ? ;
-__trial: 5 __(trial) dup * < ;
+__trial: 5 __(trial) dup * < ; /* @effect __trial: N == B ensures (B != 0) ↔ ∀ (d : Int), 5 <= d ∧ d % 2 = 1 ∧ d*d <= N → tmod N d != 0 @by-axiom "trial-division loop hand induction stalled: bi2 quotation-slot composition loops fbm_verify (iteration limit) and quotation specs are not automated; admitted with exact no-odd-divisor contract, blocker named" */
 
-__(next): dup prime? not [ 2 + __(next) ] ? ;
-__next: dup 2 < [ drop 2 ] [ 1 + dup even? + __(next) ] branch ;
+__(next): dup prime? not [ 2 + __(next) ] ? ; /* @effect __(next): N == M @by-axiom "recursive next-prime search stays admitted; blocker: prime? callee unproven-blocked (sealed maybe__prime_x3fProg unfold / admitted-effect compose), trial loop stalled; no verdict claimed" */
+__next: dup 2 < [ drop 2 ] [ 1 + dup even? + __(next) ] branch ; /* @effect __next: N == M @by-axiom "recursive next-prime search stays admitted; blocker: callee __(next) unproven because prime? composition blocked (sealed maybe__prime_x3fProg unfold / admitted-effect compose), trial loop stalled; no verdict claimed" */
 
 /* Probabilistic Miller-Rabin screen.
    false means definitely composite; true means probably prime. */
 maybe_prime?: dup 4 <
   [ 1 > ]
   [ [__simple-composite?] [__witness_loop2] or_else not ]
-  branch ;
+  branch ; /* @effect maybe_prime?: N == B ensures B != 0 ∨ ¬ Nat.Prime N.toNat @by-axiom "probabilistic one-sided Miller-Rabin screen; oracle-visibility blocker: rand oracle inlined via __nrand inside witness chain (IO word inside defined word); Miller-Rabin soundness absent from Mathlib; contract one-sided false->composite only, no deterministic true direction claimed" */
 
 /* Exact primality test: use maybe_prime? as a fast screen, then confirm. */
 prime?: 
@@ -100,11 +100,11 @@ prime?:
   [__trial]
   [ drop false ]
   branch
-;
+; /* @effect prime?: N == B requires 0 <= N ensures (B != 0) ↔ Nat.Prime N.toNat @by-axiom "prime? composition blocked: sealed file ff/lib/math/primes.ffp forbids unfolding admitted callee maybe__prime_x3fProg mid-chain and its effect theorem maybe__prime_x3f_effect is admitted-not-closed (allowance must list it and the effect must close); existential ensures postcondition on admitted callees not automatically composable; trial loop hand induction stalled separately; exact iff spec stated, blocker named" */
 
 next-prime: 
   dup 2 < [ drop 2 ]
   [__next]
-  branch ;
+  branch ; /* @effect next-prime: N == M @by-axiom "next-prime stays admitted; blocker: callee __next unproven because prime? composition blocked (sealed maybe__prime_x3fProg unfold / admitted-effect compose), trial loop stalled; exact next-prime spec not claimed, blocker named" */
 
-th-prime: 0 swap [next-prime] swap times ;
+th-prime: 0 swap [next-prime] swap times ; /* @effect th-prime: N == M requires 1 <= N @by-axiom "th-prime stays admitted; blocker: next-prime callee chain unproven-blocked (prime? composition blocked), nth Nat.Prime(N-1) spec exists but unwired; blocker named" */

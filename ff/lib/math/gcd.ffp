@@ -1,6 +1,7 @@
 .import ../core/core.ff
+.import ./arith.ffp
 
-__t: tuck % dup [ __t ] ? ;
+__t: tuck % dup [ __t ] ? ; /* @effect __t: A B == gcd(A,B) 0 requires 0 <= A ∧ 0 < B @by-proof gcd_t_proof */ /* remainder-decrease hand induction: strongRecOn on natAbs(A)+2*natAbs(B), cond arms via cond_nonzero_head/cond_zero_head with the recursive call spec composed from ih (gcd.lean sidecar) */
 
-gcd: dup [ __t ] ? drop ;
-lcm: dup2 gcd / * ;
+gcd: abs swap abs swap dup [ __t ] ? drop ; /* @effect gcd: A B == gcd(A,B) @by-proof gcd_proof */
+lcm: dup2 gcd / * abs ; /* @effect lcm: A B == lcm(A,B) requires gcd(A,B) != 0 @by-proof lcm_proof */ /* positive least common multiple via Fbm.lcm model */

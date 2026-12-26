@@ -2,10 +2,10 @@
 
 /* Logarithm and combinatorics */
 
-!: dup [ dup -- ! * ] [ drop 1 ] branch ; /* n ! == n! */
-nck: dup2 - ! swap ! * [ ! ] dip / ; /* n k nck == C(n,k) */
+!: dup [ dup -- ! * ] [ drop 1 ] branch ; /* @effect !: N == fact(N) requires 0 <= N @by-induction N - 1 */
+nck: dup2 - ! swap ! * [ ! ] dip / ; /* @effect nck: N K == ⌊fact(N)/(fact(K)*fact(N-K))⌋₀ requires 0 <= K ∧ K <= N @ruleset fact_ne_zero_rules */ /* n k nck == C(n,k) */
 
 /* Knuth operators */
 
-^^: -- dup [ [ dup ] swap times [ ^ ] ] dip times ;
-^^^: -- dup [ [ dup ] swap times [ ^^ ] ] dip times ;
+^^: dup zero? [ drop2 1 ] [ -- dup [ [ dup ] swap times [ ^ ] ] dip times ] branch ; /* @effect ^^: A B == T requires 0 <= A ∧ 0 <= B @by-shape "nested-times composer change open; hyperoperation spelling unimplemented" */
+^^^: dup zero? [ drop2 1 ] [ -- dup [ [ dup ] swap times [ ^^ ] ] dip times ] branch ; /* @effect ^^^: A B == P requires 0 <= A ∧ 0 <= B @by-shape "nested-times composer change open; hyperoperation spelling unimplemented" */

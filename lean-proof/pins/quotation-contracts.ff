@@ -1,0 +1,53 @@
+/* Quotation body-contract pins (quotation-body-contracts
+   tasks 4.1/2.1): a stack-form quotation slot emits the
+   bound-rest `hbody` (named rests bound, only the queue
+   quantified), so frame-preserving and concrete-quotation
+   callers compose through the combinators sealed instead of
+   peeling them. Before the bound-rest translation the emitted
+   hypothesis quantified over fresh input/output stacks and was
+   unsatisfiable for every body, so `sipw`/`biw` could only
+   prove ambiently by peeling `slipw`. `cdw` is the induction
+   regression: a recursive word whose body branches must still
+   prove by peeling inside the induction skeleton, where
+   auto-applying the now-applyable `branch` effects strands
+   the recursive literal body (the `!`/`__horner` timeout
+   shape). Ambiently and sealed, every word proves. */
+
+swapdw: q< swap q> ; /* @effect swapdw: A B C == B A C */
+
+dupdw: q< dup q> ; /* @effect dupdw: A B == A A B */
+
+overw: dupdw swap ; /* @effect overw: A B == A B A */
+
+digw: swapdw swap ; /* @effect digw: A B C == B C A */
+
+buryw: swap swapdw ; /* @effect buryw: A B C == C A B */
+
+rotw: buryw swap ; /* @effect rotw: A B C == C B A */
+
+slipw: q< eval q> ; /* @effect slipw: ..R [..R -- ..S] B == ..S B */
+
+dipw: swap slipw ; /* @effect dipw: ..R A [..R -- ..S] == ..S A */
+
+sipw: overw slipw ; /* @effect sipw: ..R A [..R A -- ..S] == ..S A */
+
+sipdw: [sipw] dipw ; /* @effect sipdw: ..R A [..R A -- ..S] C == ..S A C */
+
+biw: sipdw digw slipw swap ; /* @effect biw: ..R A [A -- C] [A -- D] == ..R C D */
+
+usew: sipw ; /* @effect usew: ..R A [..R A -- ..S] == ..S A */
+
+dupdipw: [dup] dipw ; /* @effect dupdipw: A B == A A B */
+
+choose: rotw [ swap ] ? drop ; /* @effect choose: F A B == X ensures X = if F != 0 then A else B */
+
+branch: choose eval ; /* @effect branch: ..R F [..R -- ..S] [..R -- ..T] == ..S requires F != 0 */ /* @effect branch: ..R F [..R -- ..S] [..R -- ..T] == ..T requires F == 0 */
+
+decw: 1 - ; /* @effect decw: N == N-1 */
+
+cdw: dup [ decw cdw ] [ drop ] branch ; /* @effect cdw: N == requires 0 <= N @by-induction N - 1 */
+
+/* Binder-capture regression: a rest named `s'` must not be
+   captured by the generated output lambda binder, which would
+   emit `s' = s'` and drop the output-rest constraint. */
+collw: q< eval q> ; /* @effect collw: ..R [..R -- ..s'] B == ..s' B */

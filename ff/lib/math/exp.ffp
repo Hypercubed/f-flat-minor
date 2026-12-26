@@ -4,135 +4,160 @@
 .import ./precision.ffp
 .import ./arith.ffp
 
-__n: 150 ; /* fixed digits used by the fast iexp special case */
-__e: 2718281828459045235360287471352662497757247093699959574966967627724076630353547594571382178525166427427466391932003059921817413596629043572900334295260 ; /* ⌊e*10^__n⌋ */
-__terms: 20 + n->K ; /* n __terms == ceil(6*(n+20)/5)+10 */
+__n: 150 ; /* @effect __n: == 150 */ /* fixed digits used by the fast iexp special case */
+__e: 2718281828459045235360287471352662497757247093699959574966967627724076630353547594571382178525166427427466391932003059921817413596629043572900334295260 ; /* @effect __e: == 2718281828459045235360287471352662497757247093699959574966967627724076630353547594571382178525166427427466391932003059921817413596629043572900334295260 */ /* ⌊e*10^__n⌋ */
+__terms: 20 + n->K ; /* @effect __terms: N == ⌊(6*(N+20)+4)/5⌋₀+10 */ /* n __terms == ceil(6*(n+20)/5)+10 */
 
-/*
- * This helper assumes primitive integer division truncates toward zero.
- * Negative odd values need one extra decrement to behave like ⌊x/2⌋.
- */
-__floor_half:
-  dup 0 < [
-  dup 2 / [
-    2 %
-    nz?
-  ] dip ] dip
-  dig
-  and
-  [--] ?
-; /* x __floor_half == ⌊x/2⌋ */
-
-/*
- * Repeatedly halve u/v until |u| <= v, returning the halving count m.
- * This keeps the exponential series in the stable |x| <= 1 regime.
- */
-__reduce:
-  q<
-  over abs over >
-  [ dup 2 * nip q> ++ __reduce ]
-  [ q> ]
-  branch
-; .unsafe /* u v m __reduce == u' v' m' */
-
-/* Reduce p/q by gcd so repeated squaring stays manageable. */
-__frac_reduce:
-  dup2 gcd
-  dup q<
-  dupd / nip
-  q> swapd /
-  swap
-; /* p q __frac_reduce == p' q' */
-
-__square_step:
-  dup * q<
-  dup * q>
-  __frac_reduce
-; /* p q __square_step == p' q' */
-
-__square_loop:
-  dup
-  [ -- bury __square_step dig __square_loop ]
-  [ drop ]
-  branch
-; /* p q m __square_loop == p' q' */
-
-/*
- * Queue layout during the series loop is rem? u v, with v at the top.
- * The step itself only mutates p q t k on the data stack.
- */
-__series_step:
-  dup
-  q> dup [ *
-  swap [
-  swap dup [
-  swap dup [
-  dig [
-  dig * +
-  ] dip ] dip *
-  ] dip ] dip ] dip q> dup q< swap q< swap [*]
-  dip ++
-; .unsafe /* p q t k __series_step == p' q' t' k' */
-
-__series_loop:
-  dup
-  [
-    --
-    q> q> dig [
-    [__series_step] dipd
-    ] dip bury q< q<
-    __series_loop
-  ]
-  [drop]
-  branch
-; .unsafe /* p q t k rem __series_loop == p q t k */
-
-__series:
-  rot
-  dup [ swap [
-  swap [ 1 1 rot 1 ] dip
-  __series_loop
-  drop2
-  ] dip ] dip drop2
-; /* u v K __series == p q */
-
-__parts:
-  [ __terms ] dipd
-  rot [ swap
-  0 __reduce
-  ] dip
-  swap [
-  __series
-  ] dip
-  __square_loop
-; /* n u v __parts == p q */
+/* Binary log, H3 fallback (a copy of `ilb`'s body/effect): `nexp` uses
+ * `__log2(|X|) + 1` for the halving count instead of the plan's
+ * `__halvecount` word, which was verified to compute ⌊log2⌋, not ⌈log2⌉.
+ * The extra halving for powers of 2 is harmless. Proven in-file via
+ * @by-induction N >> 1 (Phase 2, 2026-12-08): the floor-log helpers
+ * (`shr_toNat`/`shr_nonneg`, `floor_log2_base/step`) live in
+ * `Fbm.Arith` — the single source of truth shared with `log.ffp` —
+ * so the >>1 arm's hardcoded helper names resolve with no duplication. */
+__log2: dup 1 > [ 1 >> __log2 ++ ] [ drop 0 ] branch ; /* @effect __log2: N == ⌊log2(N)⌋₀ requires 0 <= N @by-induction N >> 1 */
 
 /*
  * fixed-precision fast path for floored exponentials
+ * Exact for 0 <= X < 340 (150-digit __e first drifts by -1 at X = 340).
  */
+
 iexp:
   dup __e swap ^
   swap __n *
   n->S /
-; /* x iexp == ⌊eˣ⌋ */
+; /* @effect iexp: X == Y requires 0 <= X ∧ X < 340 ensures Y = ⌊exp(X)⌋₀ @by-proof iexp_proof */ /* x iexp == ⌊eˣ⌋ (exact for 0 <= x < 340; __e drifts by -1 at x = 340) */
+
+/*
+ * Horner-form Taylor series loop (countdown exp, Phase 1).
+ * State (bottom -> top): U V P Q N. One step (countdown value N):
+ *   P' = V*N*Q + U*P, Q' = V*N*Q, N' = N - 1.
+ * Base (N = 0): return U V P Q. Starting from P = Q = 1, after K
+ * steps P/Q = Σ_{j=0}^{K} (U/V)^j/j! (the Taylor partial sum).
+ * The queue is LIFO (q< pushes, q> pops the most recently pushed
+ * value — see engine.ts queuePush/queuePop): the step stashes N, Q, P
+ * in the queue, duplicates U, V for preservation, and pulls values
+ * back in reverse order. Queue-using shuffles (dup2/dig/rot) are safe
+ * with a non-empty queue under LIFO. Verified numerically (652-case
+ * grid: 0 mismatches vs the old `nexp`) and proven in probe
+ * /tmp/p1_horner.ffp via @by-induction N - 1 (Phase 3 flips the clause).
+ */
+__horner: dup [ dup q< q< q< q< dup2 q> q> q> rot q< dig * swap * dup q> swap q< dig * + q> q> -- __horner ] [ drop ] branch ; /* @effect __horner: U V P Q N == U V hornerP(U,V,P,Q,N) hornerQ(V,Q,N) requires 0 <= N @by-induction N - 1 */
+
+/*
+ * Squaring loop (countdown exp, Phase 1). State (P Q N); step
+ * P' = P*P, Q' = Q*Q, N' = N - 1; output (P^(2^N), Q^(2^N)).
+ * No `gcd` (exact squaring needs no reduction). Proven in probe
+ * /tmp/p0g_shift.ffp via @by-induction N - 1 (proven in-file, Phase 4, 2026-12-07).
+ */
+__square_loop2: dup [ q< dup * swap dup * swap q> -- __square_loop2 ] [ drop ] branch ; /* @effect __square_loop2: P Q N == P^(1<<N) Q^(1<<N) requires 0 <= N @by-induction N - 1 */
+
+/*
+ * Squared Horner rational (cosh/sinh helper). Takes (V K M X), runs
+ * `__horner` for the K-term Taylor partial sum P/Q = Σ_{j≤K} (X/V)^j/j!
+ * at V = 2^M, then `__square_loop2` M times, returning (Q^(2^M), P^(2^M))
+ * — denominator first, so `ncosh`/`nsinh` can add/subtract the two
+ * numerators directly. X is LAST so the caller can keep (V K M) on the
+ * stack and push X (or -X) on top for each of the two calls. The two
+ * callers share V/K/M (only X differs), so this factors the Horner+square
+ * core out of both. Proven shape: Q = (hornerQ(V,1,K))^(1<<M),
+ * P = (hornerP(X,V,1,1,K))^(1<<M).
+ */
+__exp_sq: rot swap q< swap rot swap 1 1 rot __horner q> __square_loop2 q< q< drop2 q> q> swap ; /* @effect __exp_sq: V K M X == (hornerQ(V,1,K))^(1<<M) (hornerP(X,V,1,1,K))^(1<<M) requires 0 <= K ∧ 0 <= M */
+
+/*
+ * Countdown exp (Phase 1 restructure): halve X to |X| <= 1 (m halvings
+ * via __log2), Taylor series via __horner, square back m times, scale.
+ * Old words (__reduce/__series/__square_loop/__parts, __frac_reduce,
+ * __square_step, __series_step, __series_loop, __floor_half) deleted
+ * 2026-12-07 (Phase 6 pulled forward) to free heartbeats for __horner.
+ * Term count (2026-12-08 fix): K = N + 2*|X| + 40, growing with |X|
+ * as well as N. The old K = (6*(N+20)+4)/5+10 depended on N only, so
+ * the word was WRONG for large |X| at fixed N: (N=0, X=100) was off
+ * by -27, (N=0, X=1000) wildly wrong — the Taylor error is amplified
+ * by the 2^m squarings. With K = N + 2|X| + 40, (K+1)! >= 10^K
+ * (induction) dominates 10^N * exp(X) * 2^m, so the remainder after
+ * squaring stays below 1 ulp at scale 10^N. The standalone `__terms`
+ * word below still states the old N-only formula and is no longer
+ * used by `nexp` (the count is computed inline).
+ */
+/* Calculator-grade nexp composition. fbm_verify cannot peel this
+   word: its program is a long left-nested append chain and head
+   unification whnf-unfolds the whole chain at every step
+   (deterministic timeout at 200000 heartbeats, and at 1600000 in
+   a diagnostic run). So the proof normalizes the append chain
+   once, then peels primitives by hand and composes the proven
+   __log2 / __horner / __square_loop2 specs (plus abs / rot / dig /
+   p/q*S segment specs) at their call points, splitting on the
+   branch flag. The final pure goal is the bridge equation
+   nexpCalc_eq_tdiv with hM / hK identifying the program's m and K
+   with the model's. */
 
 nexp:
   swap dup q< swap
-  1 __parts
+  dup abs dup 1 > [ __log2 ++ ] [ drop 0 ] branch
+  dup q<
+  rot 40 + swap dup abs 2 * dig + rot
+  2 swap ^
+  swap rot 1 1 rot
+  __horner
+  q>
+  __square_loop2
+  q< q< drop2 q> q>
   q> p/q*S
-; /* n x nexp == ⌊10ⁿ*eˣ⌋ */
+; /* @effect nexp: N X == Y requires 0 <= N ensures |Y - ⌊10^N * exp(X)⌋₀| <= 1 @by-proof nexp_proof */ /* calculator-grade: within 1 ulp of the truncated true value, exact floor not claimed */
 
-ncosh:
-  [ nexp ] [ -1 * nexp ] bi2
-  +
-  2 /
-; /* n x ncosh == ⌊(nexp(n,x)+nexp(n,-x))/2⌋ */
+/*
+ * Cosh/sinh pair (own-series fix, 2026-12-12). The old `ncosh`/`nsinh`
+ * averaged two FLOORED `nexp` terms, which loses <1 per floor and is
+ * wrong by exactly 1 ~50% of the time (audit: ncosh(5,1)=154307 vs true
+ * 154308; nsinh(1,1)=12 vs true 11). This computes the even/odd Taylor
+ * partial sums as EXACT rationals and floors ONCE at the end.
+ *   cosh(x) = (exp(x)+exp(-x))/2, sinh(x) = (exp(x)-exp(-x))/2.
+ * Each exp is the `nexp` rational: halve X m times (|X|<=1), K-term
+ * Horner series via `__exp_sq` (K = N+2|X|+40, same bound as `nexp`),
+ * square back m times. `__cosh_pair` returns (Q2 P+ P- N) where
+ * Q2 = 2*Q_sq, P+ = P+_sq, P- = P-_sq; `ncosh` adds the numerators,
+ * `nsinh` subtracts them, then `p/q*S` floors once at scale 10^N.
+ * `__cosh_pair`, `ncosh`, `nsinh`, `icosh`, and `isinh` are proven:
+ * `ncosh`/`nsinh` are proven within 1 ulp of the truncated true scaled
+ * value (exact floor not claimed; compute at N+1 and drop the last digit
+ * for N digits in practice), and `icosh`/`isinh` compose those contracts
+ * at N = 0.
+ */
 
-nsinh:
-  [ nexp ] [ -1 * nexp ] bi2
-  -
-  __floor_half
-; /* n x nsinh == ⌊(nexp(n,x)-nexp(n,-x))/2⌋ */
+__cosh_pair:
+  swap dup q< swap
+  dup2 q< q<
+  dup abs dup 1 > [ __log2 ++ ] [ drop 0 ] branch
+  rot 40 + swap dup abs 2 * dig + rot
+  dup 2 swap ^
+  dig q< swap q< swap q< q< q> q> q> q>
+  __exp_sq
+  q> q>
+  -1 *
+  dup abs dup 1 > [ __log2 ++ ] [ drop 0 ] branch
+  rot 40 + swap dup abs 2 * dig + rot
+  dup 2 swap ^
+  dig q< swap q< swap q< q< q> q> q> q>
+  __exp_sq
+  rot swap drop swap
+  q>
+  q< q< q< 2 * q> q> q>
+; /* @effect __cosh_pair: N X == 2*(hornerQ(1<<nexpM(X),1,nexpK(N,X)))^(1<<nexpM(X)) (hornerP(X,1<<nexpM(X),1,1,nexpK(N,X)))^(1<<nexpM(X)) (hornerP(-1*X,1<<nexpM(X),1,1,nexpK(N,X)))^(1<<nexpM(X)) N requires 0 <= N @by-proof cosh_pair_proof */
 
-icosh: 0 swap ncosh ; /* x icosh == ⌊cosh(x)⌋ via first-pass nexp wrapper */
-isinh: 0 swap nsinh ; /* x isinh == ⌊sinh(x)⌋ via first-pass nexp wrapper */
+/* Calculator-grade ncosh/nsinh compositions. Like nexp_proof, each proof
+   peels __cosh_pair using fbm_peel, invokes the proven __log2 and __exp_sq
+   contracts for X and -1*X, and closes via ncoshCalc_eq_tdiv/nsinhCalc_eq_tdiv
+   plus ncosh_off_by_one/nsinh_off_by_one. Exact floor is not claimed: the
+   returned value is proven within 1 ulp of the truncated true scaled value
+   (compute at N+1 and drop the last digit for N digits in practice). */
+
+ncosh: __cosh_pair rot swap + rot swap p/q*S ; /* @effect ncosh: N X == Y requires 0 <= N ensures |Y - ⌊10^N * cosh(X)⌋₀| <= 1 @by-proof ncosh_proof */ /* calculator-grade: within 1 ulp of the truncated true value, exact floor not claimed */
+
+nsinh: __cosh_pair rot swap - rot swap p/q*S ; /* @effect nsinh: N X == Y requires 0 <= N ensures |Y - ⌊10^N * sinh(X)⌋₀| <= 1 @by-proof nsinh_proof */ /* calculator-grade: within 1 ulp of the truncated true value, exact floor not claimed */
+
+icosh: 0 swap ncosh ; /* @effect icosh: X == Y ensures |Y - ⌊cosh(X)⌋₀| <= 1 @by-proof icosh_proof */ /* calculator-grade wrapper around ncosh */
+
+isinh: 0 swap nsinh ; /* @effect isinh: X == Y ensures |Y - ⌊sinh(X)⌋₀| <= 1 @by-proof isinh_proof */ /* calculator-grade wrapper around nsinh */

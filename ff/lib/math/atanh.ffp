@@ -5,30 +5,32 @@
  * Artanh utilities using precision helpers and rational Taylor parts.
  *
  * Words:
- *   iatanh    ( x -- y )
- *   natanh    ( n x -- y )
  *   qatanh    ( u v -- y )
  *   atanh-inv ( n x -- y )
  */
 
-__atanh_pos_scaled:
-  _atanh__core_scaled
-; /* n u v (u,v > 0 and u < v) __atanh_pos_scaled == ⌊10ⁿ*atanh(u/v)⌋ */
+_atanh__splitloop:
+ rot swap over over swap 5 * swap 2 * > [
+  rot swap rot swap ++ bury [ swap 5 * swap 2 * - ] [ 5 * swap 2 * - ] bi2 rot swap rot swap _atanh__splitloop
+ ] [
+  rot swap rot swap
+ ] branch
+; /* reduce positive ratio below core precondition by repeated artanh 2/5 subtraction */
 
-__finite:
-  atan_shared_sign_pair_product
-  [ atan_shared_abs_pair __atanh_pos_scaled ] dip
-  *
-; /* n u v (u,v != 0) __finite == signed scaled atanh(u/v) */
+__pos:
+ 20 bury [ + ] dipd 0 _atanh__splitloop [ [ dup ] dipd _atanh__core_scaled ] dip swap [ 2 5 _atanh__core_scaled ] dipd rot over * dig + 20 n->S / nip
+; /* positive scaled atanh(A/B) with fixed 2/5 split */
+
+__domain_pos:
+ dup2 < [ __pos ] [ _atanh__core_scaled ] branch
+;
 
 _atanh__scaled:
-  over zero?
-  [ atan_shared_num_zero ]
-  [ __finite ]
-  branch
-; /* n u v _atanh__scaled == ⌊10ⁿ*atanh(u/v)⌋₀ for |u| < |v| */
+ over zero?
+ [ atan_shared_num_zero ]
+ [ atan_shared_sign_pair_product [ atan_shared_abs_pair __domain_pos ] dip * ]
+ branch
+; /* @effect _atanh__scaled: N U V == ⌊10^N * atanh(U/V)⌋₀ requires |U| < |V| @by-axiom "range reduction unproven; core Taylor callee unproven" */ /* n u v _atanh__scaled == ⌊10ⁿ*atanh(u/v)⌋₀ for |u| < |v| */
 
-iatanh: 0 swap 1 _atanh__scaled ; /* x iatanh == ⌊atanh(x)⌋₀ */
-natanh: 1 _atanh__scaled ; /* n x natanh == ⌊10ⁿ*atanh(x)⌋₀ */
-qatanh: 0 bury _atanh__scaled ; /* u v qatanh == ⌊atanh(u/v)⌋₀ */
-atanh-inv: 1 swap _atanh__scaled ; /* n x atanh-inv == ⌊10ⁿ*atanh(1/x)⌋₀ */
+qatanh: 0 bury _atanh__scaled ; /* @effect qatanh: U V == ⌊atanh(U/V)⌋₀ requires V != 0 ∧ |U| < |V| @by-axiom "fixed 2/5 range-reduction composition unproven; core Taylor callee unproven" */
+atanh-inv: 1 swap _atanh__scaled ; /* @effect atanh-inv: N X == ⌊10^N * atanh(1/X)⌋₀ requires 0 <= N ∧ 1 < |X| @by-axiom "fixed 2/5 range-reduction composition unproven; core Taylor callee unproven" */

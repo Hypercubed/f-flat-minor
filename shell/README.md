@@ -12,6 +12,7 @@ This directory contains shell script helpers to simplify running, preprocessing,
   - [`ff execute` / `ff-execute.sh`](#ff-execute--ff-executesh)
   - [`ff interpret` / `ff-interpret.sh`](#ff-interpret--ff-interpretsh)
   - [`ff preprocess` / `ff-preprocess.sh`](#ff-preprocess--ff-preprocesssh)
+  - [`ff prove` / `ff-prove.sh`](#ff-prove--ff-provesh)
   - [`ff pack` / `ff-pack.sh`](#ff-pack--ff-packsh)
   - [Common Utilities (`_ff-common.sh`)](#common-utilities-_ff-commonsh)
 - [Troubleshooting & Environment Variables](#troubleshooting--environment-variables)
@@ -201,6 +202,13 @@ Resolves macros, imports, and other preprocessor directives in a `.ff` or `.ffp`
 - `--quiet`: Disables execution tracing output.
 - `--help` / `-h`: Display command usage details.
 
+#### No-mise fallback
+`bun`/`node` backends run via `mise exec` when mise is installed,
+otherwise the bare tool on PATH (`_ff-common.sh` falls back
+automatically; the `node` fallback uses `--experimental-strip-types`).
+Boxes with only a system node and no mise — e.g. the lean-proof
+chomp tasks — work without configuration.
+
 #### Examples
 ```bash
 # Preprocess with default Bun preprocessor
@@ -208,6 +216,38 @@ Resolves macros, imports, and other preprocessor directives in a `.ff` or `.ffp`
 
 # Preprocess with Deno
 ./shell/ff preprocess --pp deno ff/hello.ffp > expanded.ff
+```
+
+---
+
+### `ff prove` / `ff-prove.sh`
+
+Verifies one `.ff` or `.ffp` file via Lean (per-file unit of verification). Flattens the file with `shell/ff-preprocess.sh`, then runs `lean-proof/check.py --stdin --prove-file` on it: only that file's words are proven, imported words' effects are axioms (see `lean-proof/README.md`).
+
+#### Usage
+```bash
+./shell/ff-prove.sh [--quiet] [--pp <preprocessor>] <file.ff|file.ffp>
+# Or via the unified entry point:
+./shell/ff prove [--quiet] [--pp <preprocessor>] <file.ff|file.ffp>
+```
+
+#### Flags
+- `--pp <preprocessor>`: Select the preprocessor engine (default: `node`). Options: `go`, `deno`, `bun`, `node`.
+- `--quiet`: Disables execution tracing output.
+- `--help` / `-h`: Display command usage details.
+
+#### Notes
+- Accepts repo-relative paths from any working directory; both pipeline stages use the resolved absolute path so preprocessor boundary marks and `--prove-file` always agree.
+- `stdout` is pure TAP version 13 (one test per emitted theorem), so `prove --exec` can consume it; traces go to `stderr`.
+- Requires built Lean oleans (`lake build` in `lean-proof/`).
+
+#### Examples
+```bash
+# Verify one file (default node preprocessor)
+./shell/ff prove ff/__tests__/primitives.test.ffp
+
+# Quiet run suitable for prove --exec
+./shell/ff prove --quiet --pp node ff/lib/core/core.ff
 ```
 
 ---

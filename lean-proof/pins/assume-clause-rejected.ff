@@ -1,0 +1,12 @@
+/* Pin: the legacy assume clause is eliminated (private-effect
+   policy). An effect and a snapshot segment using it are clean
+   problems naming `@by-axiom` as the only full-statement admission
+   spelling, with no theorem emitted for either word; the
+   `@by-axiom` control still emits its admission. Emitter-level
+   pin. Expected: 2 problems, 1 axiom. */
+
+badw: dup ; /* @effect badw: A == A A @assume "legacy spelling" */
+
+snapw: dup /* @snapshot A A @assume "legacy segment" */ drop ; /* @effect snapw: A == A */
+
+controlw: dup ; /* @effect controlw: A == A A @by-axiom "control admission" */

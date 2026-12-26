@@ -1,0 +1,86 @@
+{
+ "ff/__tests__/primitives.test.ffp": {
+  "proven": 34,
+  "assumed": 54
+ },
+ "ff/lib/core/core.ff": {
+  "proven": 54,
+  "assumed": 0
+ },
+ "ff/lib/math/ack.ffp": {
+  "proven": 4,
+  "assumed": 63
+ },
+ "ff/lib/math/arith.ffp": {
+  "proven": 7,
+  "assumed": 59
+ },
+ "ff/lib/math/atan-core.ffp": {
+  "proven": 2,
+  "assumed": 87
+ },
+ "ff/lib/math/atan-shared.ffp": {
+  "proven": 12,
+  "assumed": 72
+ },
+ "ff/lib/math/atan.ffp": {
+  "proven": 1,
+  "assumed": 102
+ },
+ "ff/lib/math/atanh-core.ffp": {
+  "proven": 1,
+  "assumed": 87
+ },
+ "ff/lib/math/atanh.ffp": {
+  "proven": 0,
+  "assumed": 91
+ },
+ "ff/lib/math/cbrt.ffp": {
+  "proven": 4,
+  "assumed": 66
+ },
+ "ff/lib/math/exp.ffp": {
+  "proven": 14,
+  "assumed": 75
+ },
+ "ff/lib/math/gcd.ffp": {
+  "proven": 3,
+  "assumed": 66
+ },
+ "ff/lib/math/log.ffp": {
+  "proven": 2,
+  "assumed": 93
+ },
+ "ff/lib/math/num.ffp": {
+  "proven": 2,
+  "assumed": 56
+ },
+ "ff/lib/math/pi.ffp": {
+  "proven": 1,
+  "assumed": 92
+ },
+ "ff/lib/math/precision.ffp": {
+  "proven": 6,
+  "assumed": 66
+ },
+ "ff/lib/math/pred.ffp": {
+  "proven": 5,
+  "assumed": 54
+ },
+ "ff/lib/math/primes.ffp": {
+  "proven": 2,
+  "assumed": 76
+ },
+ "ff/lib/math/print.ffp": {
+  "proven": 1,
+  "assumed": 81
+ },
+ "ff/lib/math/sqrt.ffp": {
+  "proven": 6,
+  "assumed": 72
+ },
+ "ff/lib/seq/seq.ffp": {
+  "proven": 4,
+  "assumed": 75
+ }
+}

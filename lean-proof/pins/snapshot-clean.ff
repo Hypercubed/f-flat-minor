@@ -1,0 +1,11 @@
+/* Snapshot clean-problem pins (snapshot task 4.3): a snapshot
+   inside a data-only quotation, an unbound snapshot name, and a
+   named snapshot (names removed 2026-12-20) are clean problems
+   naming the placement/name, with no theorem emitted for any of
+   the words. Emitter-level pin. */
+
+dataw: [ 1 /* @snapshot N */ ] drop ; /* @effect dataw: N == N */
+
+unboundw: swap /* @snapshot B Z */ swap ; /* @effect unboundw: A B == A B */
+
+namedw: swap /* @snapshot swapped: B A */ swap ; /* @effect namedw: A B == A B */

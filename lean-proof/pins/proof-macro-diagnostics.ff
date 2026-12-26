@@ -1,0 +1,12 @@
+/* Proof-macro diagnostics pin: a duplicate proof-macro definition
+   and a defined-but-unused proof macro must both be reported as
+   emitter problems (naming the macro and, for the duplicate, both
+   definition lines), and the reference to the ambiguous macro must
+   emit no theorem. Expected exit code 1. */
+
+/* @lean
+macro "dup_proof" : tactic => `(tactic| fbm_unscoped ( fbm_verify ))
+macro "dup_proof" : tactic => `(tactic| fbm_unscoped ( fbm_verify ))
+macro "unused_proof" : tactic => `(tactic| fbm_unscoped ( fbm_verify ))
+*/
+inc: 1 + ; /* @effect inc: X == Y ensures Y = X + 1 @by-proof dup_proof */

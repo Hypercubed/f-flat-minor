@@ -1,0 +1,7 @@
+/* Pin (sorryax hole C1/C2 via @lean): a cheat theorem proved by
+   sorryAx inside @lean, referenced from @by-proof, must be refused
+   naming the @lean block; the false effect emits no theorem. */
+/* @lean
+theorem cheat {α : Prop} : α := sorryAx _ false
+*/
+bad7: swap drop ; /* @effect bad7: A B == C ensures C = A @by-proof exact cheat */

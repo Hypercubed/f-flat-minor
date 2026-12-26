@@ -1,0 +1,59 @@
+/* Sealed-definitions stage 3 pins (task 4.3): enforcement
+   behaviour under FBM_SEALING_ENFORCE=1 (or a sealing config
+   entry marking this file enforced). Ambiently every word
+   proves. Sealed: `bury` and `midw` prove — `midw` composes
+   the eval-free shuffle `bury` through its effect theorem
+   mid-chain (after `swap`), with no transparent-vocabulary
+   exemption; `incw`/`helperw` prove under their allowances. `useinc`
+   must FAIL sealed naming `helperwProg`: its effect needs more
+   than `helperw`'s contract states (a conditional `M > N` does not give
+   unconditional `M = N + 1`), and the only ambient proof peels the public
+   callee `helperw` token by token — undeclared public-callee
+   unfolding, refused rather than silently allowed. The fix
+   the failure points at is a stronger `helperw` effect, not an
+   exception clause (design D8). `aliasinc` is the
+   alias-shaped variant (its whole body is the callee call):
+   sealed it must likewise fail naming `incwProg`, not slip
+   through by delta-unfolding its own alias. Error effects
+   (CodeRabbit review of PR #89): `errcaller` aliases the
+   unannotated `badmod` (`%`) and must FAIL sealed naming
+   `badmodProg` — the primitive `SpecErr.mod_err` leaf must not
+   peel through both aliases; `directmod` (direct primitive
+   body) and `usegood` (composing `goodmod`'s error contract
+   from its allowance) prove sealed. Expected sealed exit
+   code 1 — `useinc`, `aliasinc`, `errcaller`, and
+   `prefixbad` intentionally fail. `prefixw`/`prefixbad` are
+   the token-prefix shapes (sealed migration exp/core): a
+   public callee after own primitive tokens must compose
+   through its effect (`prefixw` proves sealed), and when the
+   contract is insufficient the sealed proof must fail naming
+   the callee instead of peeling it — before prefix-aware
+   decomposition the token peeling reached the callee first
+   and head-lemma unification unfolded it, so neither
+   composition nor the sealed check ever saw it. */
+
+bury: swap q< swap q> ; /* @effect bury: A B C == C A B */
+
+midw: swap bury ; /* @effect midw: A B C == B A C */
+
+incw: 1 + ; /* @effect incw: N == M when N > 0 ensures M > N */
+
+helperw: incw ; /* @effect helperw: N == M when N > 0 ensures M > N */
+
+useinc: helperw 0 + ; /* @effect useinc: N == M ensures M = N + 1 */
+
+aliasinc: incw ; /* @effect aliasinc: N == M ensures M = N + 1 */
+
+badmod: % ;
+
+errcaller: badmod ; /* @effect errcaller: A B == ERROR when B = 0 */
+
+directmod: % ; /* @effect directmod: A B == ERROR when B = 0 */
+
+goodmod: % ; /* @effect goodmod: A B == ERROR when B = 0 */
+
+usegood: goodmod ; /* @effect usegood: A B == ERROR when B = 0 */
+
+prefixw: swap swap bury ; /* @effect prefixw: A B C == C A B */
+
+prefixbad: 0 + helperw 0 + ; /* @effect prefixbad: N == M ensures M = N + 1 */
