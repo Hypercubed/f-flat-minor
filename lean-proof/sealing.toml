@@ -155,4 +155,6 @@ debt = 2
 [[file]]
 path = "ff/lib/seq/seq.ffp"
 mode = "audit"
-debt = 5
+debt = 9
+
+# batch-fold2 fold-chain discharge 2026-12-26: measured audit debt 9 (was 5) after reduce!/reduce_r! hand-induction proofs; leaks are sealed-Prog peels (loopProg/timesProg/branchProg shuffles) forced by the fold-op quotation slot that times/loop/branch effect theorems cannot compose; measured leak, recorded not silenced.
