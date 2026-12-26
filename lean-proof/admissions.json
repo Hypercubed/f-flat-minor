@@ -61,17 +61,6 @@
   ]
  },
  {
-  "id": "ADM-006",
-  "file": "ff/lib/math/atan-core.ffp",
-  "line": 13,
-  "word": "__u2_newp",
-  "clause": "by-axiom",
-  "effect": "__u2_newp: U2 P Q O V2 == U2 P2 V2 ensures P2 = Q*V2-P*(O*U2)",
-  "justification": "nested dip/dig quot: checker makes no progress (fbm_verify stuck); traced P2 = Q*V2-P*O*U2 matches tailP",
-  "category": "prover-gap",
-  "refs": []
- },
- {
   "id": "ADM-007",
   "file": "ff/lib/math/atan-core.ffp",
   "line": 31,
@@ -216,17 +205,6 @@
   "refs": [
    "_atan__scaled"
   ]
- },
- {
-  "id": "ADM-019",
-  "file": "ff/lib/math/atanh-core.ffp",
-  "line": 16,
-  "word": "__u2_newp",
-  "clause": "by-axiom",
-  "effect": "__u2_newp: U2 P Q O V2 == U2 P2 V2 ensures P2 = Q*V2+P*(O*U2)",
-  "justification": "nested dip/dig quot: checker makes no progress (fbm_verify stuck); traced P2 = Q*V2+P*O*U2 matches tailP",
-  "category": "prover-gap",
-  "refs": []
  },
  {
   "id": "ADM-020",
