@@ -513,7 +513,7 @@
   "word": "__witness_loop",
   "clause": "by-axiom",
   "effect": "__witness_loop: N == B",
-  "justification": "__witness_seed/__witness_composite callees are unproven; probabilistic Miller-Rabin round",
+  "justification": "probabilistic Miller-Rabin round stays admitted; oracle-visibility blocker: rand oracle inlined via __nrand inside __witness_seed chain (IO word inside defined word); callees __witness_seed/__witness_composite unproven; no deterministic contract claimed",
   "category": "callee-unproven",
   "refs": [
    "__witness_composite",
@@ -527,7 +527,7 @@
   "word": "__witness_loop2",
   "clause": "by-axiom",
   "effect": "__witness_loop2: N == B",
-  "justification": "probabilistic second Miller-Rabin round; __witness_loop callee is unproven",
+  "justification": "probabilistic second Miller-Rabin round stays admitted; oracle-visibility blocker: rand oracle inlined via __nrand inside __witness_seed chain (IO word inside defined word); __witness_loop callee unproven; no deterministic contract claimed",
   "category": "callee-unproven",
   "refs": [
    "__witness_loop"
@@ -539,8 +539,8 @@
   "line": 85,
   "word": "__trial",
   "clause": "by-axiom",
-  "effect": "__trial: N == B",
-  "justification": "trial division loop; __(trial) is a parenthesized internal word with no effect",
+  "effect": "__trial: N == B ensures (B != 0) ↔ ∀ (d : Int), 5 <= d ∧ d % 2 = 1 ∧ d*d <= N → tmod N d != 0",
+  "justification": "trial-division loop hand induction stalled: bi2 quotation-slot composition loops fbm_verify (iteration limit) and quotation specs are not automated; admitted with exact no-odd-divisor contract, blocker named",
   "category": "callee-unannotated",
   "refs": [
    "__(trial)"
@@ -553,7 +553,7 @@
   "word": "__(next)",
   "clause": "by-axiom",
   "effect": "__(next): N == M",
-  "justification": "recursive next-prime search; prime? callee is unproven",
+  "justification": "recursive next-prime search stays admitted; blocker: prime? callee unproven-blocked (sealed maybe__prime_x3fProg unfold / admitted-effect compose), trial loop stalled; no verdict claimed",
   "category": "callee-unproven",
   "refs": [
    "prime?"
@@ -566,7 +566,7 @@
   "word": "__next",
   "clause": "by-axiom",
   "effect": "__next: N == M",
-  "justification": "recursive next-prime search; callee __(next) admitted",
+  "justification": "recursive next-prime search stays admitted; blocker: callee __(next) unproven because prime? composition blocked (sealed maybe__prime_x3fProg unfold / admitted-effect compose), trial loop stalled; no verdict claimed",
   "category": "callee-unproven",
   "refs": [
    "__(next)"
@@ -578,8 +578,8 @@
   "line": 95,
   "word": "maybe_prime?",
   "clause": "by-axiom",
-  "effect": "maybe_prime?: N == B",
-  "justification": "probabilistic one-sided Miller-Rabin screen; Nat.Prime exists but contract is one-sided; proof blocked on IO-oracle witness chain and Miller-Rabin soundness absent from Mathlib",
+  "effect": "maybe_prime?: N == B ensures B != 0 ∨ ¬ Nat.Prime N.toNat",
+  "justification": "probabilistic one-sided Miller-Rabin screen; oracle-visibility blocker: rand oracle inlined via __nrand inside witness chain (IO word inside defined word); Miller-Rabin soundness absent from Mathlib; contract one-sided false->composite only, no deterministic true direction claimed",
   "category": "spec-missing",
   "refs": [
    "primality"
@@ -591,8 +591,8 @@
   "line": 103,
   "word": "prime?",
   "clause": "by-axiom",
-  "effect": "prime?: N == B",
-  "justification": "exact primality via probabilistic screen plus trial division; Nat.Prime exists and statement closable by wiring; proof blocked on screen IO-oracle chain, unannotated __(trial) loop, trial completeness, Miller-Rabin soundness",
+  "effect": "prime?: N == B requires 0 <= N ensures (B != 0) ↔ Nat.Prime N.toNat",
+  "justification": "prime? composition blocked: sealed file ff/lib/math/primes.ffp forbids unfolding admitted callee maybe__prime_x3fProg mid-chain and its effect theorem maybe__prime_x3f_effect is admitted-not-closed (allowance must list it and the effect must close); existential ensures postcondition on admitted callees not automatically composable; trial loop hand induction stalled separately; exact iff spec stated, blocker named",
   "category": "spec-missing",
   "refs": [
    "primality"
@@ -605,7 +605,7 @@
   "word": "next-prime",
   "clause": "by-axiom",
   "effect": "next-prime: N == M",
-  "justification": "next prime; __next callee is unproven",
+  "justification": "next-prime stays admitted; blocker: callee __next unproven because prime? composition blocked (sealed maybe__prime_x3fProg unfold / admitted-effect compose), trial loop stalled; exact next-prime spec not claimed, blocker named",
   "category": "callee-unproven",
   "refs": [
    "__next"
@@ -618,7 +618,7 @@
   "word": "th-prime",
   "clause": "by-axiom",
   "effect": "th-prime: N == M requires 1 <= N",
-  "justification": "Nth prime spec nth Nat.Prime(N-1) exists; proof blocked on next-prime callee chain",
+  "justification": "th-prime stays admitted; blocker: next-prime callee chain unproven-blocked (prime? composition blocked), nth Nat.Prime(N-1) spec exists but unwired; blocker named",
   "category": "callee-unproven",
   "refs": [
    "next-prime"
