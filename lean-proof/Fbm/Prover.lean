@@ -883,6 +883,17 @@ theorem SpecExact.push {n : Int} {R qq : Stack} {acts : List IOAction} {defs : D
   exact ⟨1, n :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
     by intro inp1 orc1; simp [execQ, step]⟩
 
+theorem SpecExact.sub {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    SpecExact [Tok.sub]
+    (fun s q _ _ acts' d => s = B :: A :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    (fun s' q' acts' d' => s' = (A - B) :: R ∧ q' = qq ∧
+      acts' = acts ∧ d' = defs) := by
+  intro qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨1, (A - B) :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step]⟩
+
 theorem SpecExact.eq {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
     SpecExact [Tok.eq]
     (fun s q _ _ acts' d => s = B :: A :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
@@ -1379,6 +1390,86 @@ theorem SpecExact.push_head {n : Int} {rest : List Tok} {R qq : Stack}
     SpecExact ([Tok.push n] ++ rest)
       (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs) post :=
   SpecExact.seq SpecExact.push h
+
+theorem SpecExact.sub_head {A B : Int} {rest : List Tok} {R qq : Stack}
+    {acts : List IOAction} {defs : Defs} {post}
+    (h : SpecExact rest
+      (fun s q _ _ a d => s = (A - B) :: R ∧ q = qq ∧ a = acts ∧ d = defs) post) :
+    SpecExact ([Tok.sub] ++ rest)
+      (fun s q _ _ a d => s = B :: A :: R ∧ q = qq ∧ a = acts ∧ d = defs) post :=
+  SpecExact.seq SpecExact.sub h
+
+theorem SpecExact.dup {A : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    SpecExact [Tok.dup]
+    (fun s q _ _ acts' d => s = A :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    (fun s' q' acts' d' => s' = A :: A :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨1, A :: A :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step]⟩
+
+theorem SpecExact.drop {A : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    SpecExact [Tok.drop]
+    (fun s q _ _ acts' d => s = A :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    (fun s' q' acts' d' => s' = R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨1, R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step]⟩
+
+theorem SpecExact.add {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    SpecExact [Tok.add]
+    (fun s q _ _ acts' d => s = B :: A :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    (fun s' q' acts' d' => s' = (A + B) :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨1, (A + B) :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step]⟩
+
+theorem SpecExact.mul {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    SpecExact [Tok.mul]
+    (fun s q _ _ acts' d => s = B :: A :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    (fun s' q' acts' d' => s' = (A * B) :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨1, (A * B) :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step]⟩
+
+theorem SpecExact.dup_head {A : Int} {rest : List Tok} {R qq : Stack}
+    {acts : List IOAction} {defs : Defs} {post}
+    (h : SpecExact rest
+      (fun s q _ _ a d => s = A :: A :: R ∧ q = qq ∧ a = acts ∧ d = defs) post) :
+    SpecExact ([Tok.dup] ++ rest)
+      (fun s q _ _ a d => s = A :: R ∧ q = qq ∧ a = acts ∧ d = defs) post :=
+  SpecExact.seq SpecExact.dup h
+
+theorem SpecExact.drop_head {A : Int} {rest : List Tok} {R qq : Stack}
+    {acts : List IOAction} {defs : Defs} {post}
+    (h : SpecExact rest
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs) post) :
+    SpecExact ([Tok.drop] ++ rest)
+      (fun s q _ _ a d => s = A :: R ∧ q = qq ∧ a = acts ∧ d = defs) post :=
+  SpecExact.seq SpecExact.drop h
+
+theorem SpecExact.add_head {A B : Int} {rest : List Tok} {R qq : Stack}
+    {acts : List IOAction} {defs : Defs} {post}
+    (h : SpecExact rest
+      (fun s q _ _ a d => s = (A + B) :: R ∧ q = qq ∧ a = acts ∧ d = defs) post) :
+    SpecExact ([Tok.add] ++ rest)
+      (fun s q _ _ a d => s = B :: A :: R ∧ q = qq ∧ a = acts ∧ d = defs) post :=
+  SpecExact.seq SpecExact.add h
+
+theorem SpecExact.mul_head {A B : Int} {rest : List Tok} {R qq : Stack}
+    {acts : List IOAction} {defs : Defs} {post}
+    (h : SpecExact rest
+      (fun s q _ _ a d => s = (A * B) :: R ∧ q = qq ∧ a = acts ∧ d = defs) post) :
+    SpecExact ([Tok.mul] ++ rest)
+      (fun s q _ _ a d => s = B :: A :: R ∧ q = qq ∧ a = acts ∧ d = defs) post :=
+  SpecExact.seq SpecExact.mul h
 
 theorem SpecExact.eq_head {A B : Int} {rest : List Tok} {R qq : Stack}
     {acts : List IOAction} {defs : Defs} {post}
@@ -3416,7 +3507,7 @@ def FbmPeel.run : TacticM Unit := do
       | `Tok.mul => peelPrim (← `(tactic| apply Spec.mul_head))
       | `Tok.nop => peelPrim (← `(tactic| apply Spec.nop_head))
       | `Tok.add => peelPrim (← `(tactic| apply Spec.add_head))
-      | `Tok.sub => peelPrim (← `(tactic| apply Spec.sub_head))
+      | `Tok.sub => peelPrim (← `(tactic| first | apply Spec.sub_head | apply SpecExact.sub_head))
       | `Tok.land => peelPrim (← `(tactic| apply Spec.land_head))
       | `Tok.lor => peelPrim (← `(tactic| apply Spec.lor_head))
       | `Tok.lnot => peelPrim (← `(tactic| apply Spec.lnot_head))
@@ -4337,6 +4428,10 @@ def FbmVerify.runInner (_deps : Array Term)
   let exitTac ← `(tactic| apply SpecExit.exit)
   let pushTac ← `(tactic| apply Spec.push_head)
   let dupTac ← `(tactic| apply Spec.dup_head)
+  let exactDupTac ← `(tactic| apply SpecExact.dup_head)
+  let exactDropTac ← `(tactic| apply SpecExact.drop_head)
+  let exactAddTac ← `(tactic| apply SpecExact.add_head)
+  let exactMulTac ← `(tactic| apply SpecExact.mul_head)
   let swapTac ← `(tactic| apply Spec.swap_head)
   let dropTac ← `(tactic| apply Spec.drop_head)
   let qpushTac ← `(tactic| apply Spec.qpush_head)
@@ -4348,6 +4443,7 @@ def FbmVerify.runInner (_deps : Array Term)
   let nopTac ← `(tactic| apply Spec.nop_head)
   let addTac ← `(tactic| apply Spec.add_head)
   let subTac ← `(tactic| apply Spec.sub_head)
+  let exactSubTac ← `(tactic| apply SpecExact.sub_head)
   let landTac ← `(tactic| apply Spec.land_head)
   let lorTac ← `(tactic| apply Spec.lor_head)
   let lnotTac ← `(tactic| apply Spec.lnot_head)
@@ -4552,11 +4648,15 @@ def FbmVerify.runInner (_deps : Array Term)
     | `Tok.push =>
         if ← FbmVerify.tryApply pushTac then return true
         if ← FbmVerify.tryApply exactPushTac then return true
-    | `Tok.dup => if ← FbmVerify.tryApply dupTac then return true
+    | `Tok.dup =>
+        if ← FbmVerify.tryApply dupTac then return true
+        if ← FbmVerify.tryApply exactDupTac then return true
     | `Tok.swap =>
         if ← FbmVerify.tryApply swapTac then return true
         if ← FbmVerify.tryApply exactSwapTac then return true
-    | `Tok.drop => if ← FbmVerify.tryApply dropTac then return true
+    | `Tok.drop =>
+        if ← FbmVerify.tryApply dropTac then return true
+        if ← FbmVerify.tryApply exactDropTac then return true
     | `Tok.qpush =>
         if ← FbmVerify.tryApply qpushTac then return true
         if ← FbmVerify.tryApply exactQpushTac then return true
@@ -4577,10 +4677,16 @@ def FbmVerify.runInner (_deps : Array Term)
     | `Tok.clock => if ← FbmVerify.tryApply ioClockTac then return true
     | `Tok.rand => if ← FbmVerify.tryApply ioRandTac then return true
     | `Tok.exit => if ← FbmVerify.tryApply exitTac then return true
-    | `Tok.mul => if ← FbmVerify.tryApply mulTac then return true
+    | `Tok.mul =>
+        if ← FbmVerify.tryApply mulTac then return true
+        if ← FbmVerify.tryApply exactMulTac then return true
     | `Tok.nop => if ← FbmVerify.tryApply nopTac then return true
-    | `Tok.add => if ← FbmVerify.tryApply addTac then return true
-    | `Tok.sub => if ← FbmVerify.tryApply subTac then return true
+    | `Tok.add =>
+        if ← FbmVerify.tryApply addTac then return true
+        if ← FbmVerify.tryApply exactAddTac then return true
+    | `Tok.sub =>
+        if ← FbmVerify.tryApply subTac then return true
+        if ← FbmVerify.tryApply exactSubTac then return true
     | `Tok.land => if ← FbmVerify.tryApply landTac then return true
     | `Tok.lor => if ← FbmVerify.tryApply lorTac then return true
     | `Tok.lnot => if ← FbmVerify.tryApply lnotTac then return true
