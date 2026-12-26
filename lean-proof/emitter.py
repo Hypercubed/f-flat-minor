@@ -6815,7 +6815,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         ctxs.append(ctx)
         seg_admit = any(
             seg.clause_kind in ("assume", "by-shape")
-            for seg in (ctx.snapshots or []))
+            for seg in snap_by_word.get(name) or [])
         if seg_admit:
             admitted_words[name] = True
 
