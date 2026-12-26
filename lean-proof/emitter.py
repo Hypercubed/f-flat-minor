@@ -917,14 +917,22 @@ def _check_lean_safe(body, where):
 
 def _split_proof_clauses(body):
     """Split trailing `@by-proof` / `@by-induction` / `@by-axiom` /
-    `@assume` / `@by-shape` off an `@effect` body. Returns
+    `@by-shape` off an `@effect` body. Returns
     `(core, by_proof, by_induction, assume, by_shape)`. At most one clause.
     `@by-shape` is a shape-only axiom: it is NOT folded into `assume`
-    (the emitter generates a bare declaration for it)."""
+    (the emitter generates a bare declaration for it). The `@assume`
+    spelling is eliminated (private-effect policy): every `@assume`
+    clause is rejected here naming `@by-axiom` as the only
+    full-statement admission spelling."""
     marks = [(m.start(), m.end(), m.group(1))
              for m in re.finditer(r"\s@(by-proof|by-induction|assume|by-axiom|by-shape)\b", body)]
     if not marks:
         return body, None, None, None, None
+    for _s, _e, kind in marks:
+        if kind == "assume":
+            raise ValueError(
+                "@assume is eliminated: @by-axiom \"<justification>\" is "
+                "the only full-statement admission spelling")
     marks.sort()
     core = body[:marks[0][0]].strip()
     clauses = {}
@@ -937,16 +945,12 @@ def _split_proof_clauses(body):
             raise ValueError(f"duplicate @{kind} clause")
         clauses[kind] = text
     if len(clauses) > 1:
-        raise ValueError("at most one of @by-proof / @by-induction / @by-axiom / @assume / @by-shape per @effect")
+        raise ValueError("at most one of @by-proof / @by-induction / @by-axiom / @by-shape per @effect")
     by_proof = clauses.get("by-proof")
     by_ind = clauses.get("by-induction")
-    assume = clauses.get("assume")
     by_axiom = clauses.get("by-axiom")
     by_shape = clauses.get("by-shape")
-    if assume is not None and by_axiom is not None:
-        raise ValueError("at most one of @by-axiom / @assume per @effect")
-    if by_axiom is not None:
-        assume = by_axiom
+    assume = by_axiom
     if by_proof is not None:
         by_proof = re.sub(r"\s*\n\s*", " ", by_proof)
     if by_ind is not None:
@@ -960,11 +964,11 @@ def _split_proof_clauses(body):
     if by_ind is not None:
         _check_lean_safe(by_ind, "@by-induction clause")
     if assume is not None:
-        _check_lean_safe(assume, "@assume / @by-axiom clause")
+        _check_lean_safe(assume, "@by-axiom clause")
     if by_shape is not None:
         _check_lean_safe(by_shape, "@by-shape clause")
     if not core:
-        raise ValueError("@effect has no effect before @by-proof / @by-induction / @by-axiom / @assume / @by-shape")
+        raise ValueError("@effect has no effect before @by-proof / @by-induction / @by-axiom / @by-shape")
     return core, by_proof, by_ind, assume, by_shape
 
 
@@ -2756,7 +2760,7 @@ class Effect:
                         for t in flat))
         # IO inside a defined word is refused (the trace is not computed)
         # -- but only for words that are actually proved. An assumed
-        # word (@by-axiom / @assume) emits an axiom, so no trace is
+        # word (@by-axiom) emits an axiom, so no trace is
         # ever computed for it; the IO rule would only block the
         # shape the callers need.
         io_used = [t for t in prog if isinstance(t, str) and t in IO_PRIMS]
@@ -6559,7 +6563,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         in_elems, out_elems, cond, where_text, else_error = parsed
         if else_error and (by_proof is not None or by_ind is not None
                            or by_assume is not None or by_shape is not None):
-            msg = "@by-proof / @by-induction / @assume / @by-shape cannot be combined with `else ERROR`"
+            msg = "@by-proof / @by-induction / @by-axiom / @by-shape cannot be combined with `else ERROR`"
             problems.append(f"{word} (line {src_line}): {msg}")
             out_lines.append(
                 f"-- {lean_name(word)}: no theorem emitted (src {src_path}:{src_line}): {msg}")
@@ -6664,10 +6668,10 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                 f"defined but never used")
 
     for name in list(effects):
-        has_assume = any(t[7] is not None or t[8] is not None for t in effects[name])
+        has_admitted = any(t[7] is not None or t[8] is not None for t in effects[name])
         has_proven = any(t[7] is None and t[8] is None for t in effects[name])
-        if has_assume and has_proven and len(effects[name]) > 1:
-            msg = f"{name}: cannot mix @assume / @by-shape and proven clauses on one word"
+        if has_admitted and has_proven and len(effects[name]) > 1:
+            msg = f"{name}: cannot mix @by-axiom / @by-shape and proven clauses on one word"
             problems.append(msg)
             out_lines.append(f"-- {lean_name(name)}: no theorem emitted: {msg}")
             out_lines.append("")
@@ -7004,7 +7008,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             continue
         out_lines.append("")
         # An axiom is anything without a proof: a source `@by-axiom` /
-        # `@assume` / `@by-shape` clause, or a word imported from another
+        # `@by-shape` clause, or a word imported from another
         # file in prove-file mode. A snapshotted word with an admitted
         # segment counts assumed once, however many segments admitted.
         if ctx.by_assume is not None or ctx.by_shape is not None \
