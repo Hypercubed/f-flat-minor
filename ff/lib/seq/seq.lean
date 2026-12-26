@@ -391,3 +391,84 @@ theorem foldrFn_eq_reduce {qb : List Tok} {defs : Defs} {xs : Stack} {z : Int} :
         have wr := Classical.choose_spec hr
         exact absurd ⟨Classical.choose hr, by simp only [Fbm.foldrSpec]; exact wr⟩ hfnex
       · rfl
+
+macro "foldr_proof" : tactic => `(tactic| fbm_unscoped (
+  have hlen : (Z :: QB :: E).length = E.length + 2 := by simp
+  by_cases hE : E = []
+  · subst hE
+    have hf0 : (if ((Z :: QB :: [] : Stack).length : Int) > 2 then (1:Int) else 0) = 0 := by simp
+    refine SpecExact.depth_head ?_
+    refine SpecExact.push_head (n := 2) ?_
+    refine SpecExact.gt_head ?_
+    refine SpecExact.push_head (n := lit0) ?_
+    refine SpecExact.push_head (n := lit1) ?_
+    refine SpecExact.swap_head ?_
+    refine SpecExact.qpush_head ?_
+    refine SpecExact.swap_head ?_
+    refine SpecExact.qpull_head ?_
+    refine SpecExact.swap_head ?_
+    refine SpecExact.push_head (n := lit2) ?_
+    refine SpecExact.cond_zero_head (qv := lit2) hf0 ?_
+    refine SpecExact.drop_head (A := lit0) ?_
+    have hnip : SpecExact nipProg
+      (fun s q _ _ acts d => s = Z :: QB :: [] ∧ q = qq ∧ acts = [] ∧ d = defs)
+      (fun s' q' acts' d' => s' = Z :: [] ∧ q' = qq ∧ acts' = [] ∧ d' = defs) :=
+      Spec.toExact (nip_effect defs QB Z [] qq)
+    refine SpecExact.eval_head hlookupLit1 hnip ?_
+    apply SpecExact.nil_close
+    intro s q inp orc acts d hpre
+    obtain ⟨hs, hq, ha, hd⟩ := hpre
+    have hz : Fbm.foldrFn B_body defs [] Z = Z := Fbm.foldrFn_nil B_body defs Z
+    refine ⟨?_, hq, ha, hd⟩
+    rw [hz]
+    exact hs
+  · obtain ⟨x, xs, hEx⟩ : ∃ x xs, E = x :: xs := by
+      cases E with
+      | nil => exact absurd rfl hE
+      | cons a b => exact ⟨a, b, rfl⟩
+    subst hEx
+    have hF1 : ((if ((Z :: QB :: x :: xs).length : Int) > 2 then (1:Int) else 0)) = 1 := by
+      have h2 : (Z :: QB :: x :: xs).length = xs.length + 3 := by simp
+      simp [h2]
+      omega
+    have hF1ne : ((if ((Z :: QB :: x :: xs).length : Int) > 2 then (1:Int) else 0)) ≠ 0 := by rw [hF1]; norm_num
+    refine SpecExact.depth_head ?_
+    refine SpecExact.push_head (n := 2) ?_
+    refine SpecExact.gt_head ?_
+    refine SpecExact.push_head (n := lit0) ?_
+    refine SpecExact.push_head (n := lit1) ?_
+    refine SpecExact.swap_head ?_
+    refine SpecExact.qpush_head ?_
+    refine SpecExact.swap_head ?_
+    refine SpecExact.qpull_head ?_
+    refine SpecExact.swap_head ?_
+    refine SpecExact.push_head (n := lit2) ?_
+    refine SpecExact.cond_nonzero_head (qv := lit2) hF1ne hlookupLit2 (SpecExact.swap (X := lit1) (Y := lit0) (R := Z :: QB :: x :: xs) (qq := qq)) ?_
+    refine SpecExact.drop_head (A := lit1) ?_
+    have hreq : 2 <= ((x :: xs ++ [Z]).length : Int) := by simp; omega
+    have hreduce : SpecExact (reduce__r_x21Prog reduce__r_x21_lit0 reduce__r_x21_lit1 reduce__r_x21_lit2)
+      (fun s q _ _ acts d => s = QB :: (x :: xs ++ [Z]) ∧ q = qq ∧ acts = [] ∧ d = defs)
+      (fun s' q' acts' d' => s' = [Fbm.reduceFn B_body defs (x :: xs ++ [Z])] ∧ q' = qq ∧ acts' = [] ∧ d' = defs) :=
+      reduce__r_x21_effect defs QB (x :: xs ++ [Z]) hreq qq self_reduce__r_x21 reduce__r_x21_lit0 reduce__r_x21_lit1 reduce__r_x21_lit2 B_body hself_reduce__r_x21 hlookupreduce__r_x21Lit0 hlookupreduce__r_x21Lit1 hlookupreduce__r_x21Lit2 hlookupQB hbodyB
+    have hpushtop : SpecExact (pushtopProg pushtop_lit0 pushtop_lit1)
+      (fun s q _ _ acts d => s = Z :: QB :: x :: xs ∧ q = qq ∧ acts = [] ∧ d = defs)
+      (fun s' q' acts' d' => s' = (QB :: x :: xs) ++ [Z] ∧ q' = qq ∧ acts' = [] ∧ d' = defs) :=
+      pushtop_effect defs Z (QB :: x :: xs) qq self_pushtop pushtop_lit0 pushtop_lit1 hself_pushtop hlookuppushtopLit0 hlookuppushtopLit1
+    have hmid : SpecExact [Tok.call self_reduce__r_x21]
+      (fun s q _ _ acts d => s = QB :: (x :: xs ++ [Z]) ∧ q = qq ∧ acts = [] ∧ d = defs)
+      (fun s' q' acts' d' => s' = [Fbm.reduceFn B_body defs (x :: xs ++ [Z])] ∧ q' = qq ∧ acts' = [] ∧ d' = defs) :=
+      SpecExact.call hself_reduce__r_x21 hreduce
+    have hbody0 : SpecExact ([Tok.call self_pushtop] ++ [Tok.call self_reduce__r_x21])
+      (fun s q _ _ acts d => s = Z :: QB :: x :: xs ∧ q = qq ∧ acts = [] ∧ d = defs)
+      (fun s' q' acts' d' => s' = [Fbm.reduceFn B_body defs (x :: xs ++ [Z])] ∧ q' = qq ∧ acts' = [] ∧ d' = defs) := by
+      refine SpecExact.call_head hself_pushtop hpushtop ?_
+      refine SpecExact.conseq hmid (fun s q inp orc acts defs hpre => hpre) (fun s' q' acts' d' h => h)
+    refine SpecExact.eval_head hlookupLit0 hbody0 ?_
+    apply SpecExact.nil_close
+    intro s q inp orc acts d hpre
+    obtain ⟨hs, hq, ha, hd⟩ := hpre
+    have hbr : Fbm.foldrFn B_body defs (x :: xs) Z = Fbm.reduceFn B_body defs (x :: xs ++ [Z]) := foldrFn_eq_reduce (qb := B_body) (defs := defs) (xs := x :: xs) (z := Z)
+    refine ⟨?_, hq, ha, hd⟩
+    rw [hbr]
+    exact hs
+))

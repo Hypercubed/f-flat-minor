@@ -737,17 +737,6 @@
   ]
  },
  {
-  "id": "ADM-074",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 18,
-  "word": "foldr!",
-  "clause": "by-axiom",
-  "effect": "foldr!: ..E [A B -- C] Z == foldr([A B -- C], ..E, Z)",
-  "justification": "branch/pushtop arm composition stalled after callee reduce_r! proven; split-arm composition over pushtop requires not automated",
-  "category": "prover-gap",
-  "refs": []
- },
- {
   "id": "ADM-076",
   "file": "ff/lib/seq/seq.ffp",
   "line": 20,
@@ -822,11 +811,9 @@
   "word": "foldr",
   "clause": "by-axiom",
   "effect": "foldr: [..A] Z [A B -- C] == foldr([A B -- C], ..A, Z)",
-  "justification": "foldr! callee is unproven",
-  "category": "callee-unproven",
-  "refs": [
-   "foldr!"
-  ]
+  "justification": "foldr! callee proven; foldr word head Spec cannot compose exact callee framed; prover-gap",
+  "category": "prover-gap",
+  "refs": []
  },
  {
   "id": "ADM-083",
@@ -881,11 +868,9 @@
   "word": "product!",
   "clause": "by-axiom",
   "effect": "product!: ..E == product(..E)",
-  "justification": "foldr! callee unproven; missing foldrFn-mul bridge new machinery",
-  "category": "callee-unproven",
-  "refs": [
-   "foldr!"
-  ]
+  "justification": "foldr! callee proven; missing foldrFn-mul bridge new machinery",
+  "category": "prover-gap",
+  "refs": []
  },
  {
   "id": "ADM-088",
