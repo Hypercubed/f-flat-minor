@@ -12,7 +12,7 @@ map!: depth 1 > [ __map eval ] [drop] branch ; /* -effect map!: ..A [A -- B] == 
 reduce!: depth 2 - times ; /* @effect reduce!: ..E [A B -- C] == reduce([A B -- C], ..E) requires 1 <= #E @by-proof reduce_proof */
 head!: [drop] reduce! ; /* -effect head!: H ..T == H (PARKED: tail elements cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
 tail!: reverse! drop reverse! ; /* -effect tail!: H ..T == ..T (PARKED: tail elements cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
-last!: [clr] dip ; /* @effect last!: ..E L == L @by-axiom "frame-clearing composition is not automated" */
+last!: [clr] dip ; /* @effect last!: ..E L == L */
 
 reduce_r!: depth 3 <= [ eval ] [ dup slip reduce_r! ] branch ; /* @effect reduce_r!: ..E [A B -- C] == reduce([A B -- C], ..E) requires 2 <= #E @by-proof reduce_r_proof2 */
 foldr!: depth 2 > [ pushtop reduce_r! ] [nip] branch ;  /* @effect foldr!: ..E [A B -- C] Z == foldr([A B -- C], ..E, Z) @by-axiom "branch/pushtop arm composition stalled after callee reduce_r! proven; split-arm composition over pushtop requires not automated" */

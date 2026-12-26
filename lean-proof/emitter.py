@@ -2743,6 +2743,14 @@ class Effect:
         self.head = ("SpecExact" if any(
             t in ("clr", "depth", ".", "getc", "rand", "clock", "exit")
             for t in flat) else "Spec")
+        def _flatt(x):
+            out=[]
+            for y in x:
+                if isinstance(y,(list,tuple)): out.extend(_flatt(y))
+                else: out.append(y)
+            return out
+        self._quote_clr = ("clr" in _flatt(raw_lits))
+        self._flat = flat
         # (2.1c-B3) Stack-observing words (flat program observes the
         # stack via `depth`, no proof clause, no cond/where/slots):
         # they keep comparison outputs inline (no C-lift) and take
@@ -3785,6 +3793,8 @@ class Effect:
         elif self.is_error:
             parts.append("error")
         elif self.by_induction is not None and self.head == "SpecExact":
+            parts.append("exact")
+        elif (self._quote_clr and "q<" in self._flat and "eval" in self._flat and not self.by_shape):
             parts.append("exact")
         elif (self._stackobs or any(getattr(sl, "is_fold_op", False) for sl in self.slots)) and self.head == "SpecExact":
             # (2.1c-B3) `empty?` observes the stack via `depth`:
