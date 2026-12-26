@@ -105,6 +105,12 @@ namespace Fbm
     is an opaque spec function for assumed/proved lemmas, not
     computed by `step`. -/
 def gcd (a b : Int) : Int := (Nat.gcd a.natAbs b.natAbs : Int)
+
+/-- Least common multiple on Int (F♭m `lcm(A,B)` in effects).
+    Positive least common multiple via the gcd product formula
+    |A*B/gcd(A,B)|; gcd divides B so the truncating division is exact.
+    Not `@[simp]`: opaque spec function for proved lemmas. -/
+def lcm (a b : Int) : Int := |a * tdiv b (gcd a b)|
 /-- Real spec definitions for the nine transcendental words (option A,
     2026-12-05; user-approved). Each names the textbook value from
     known-good mathematics (Mathlib's `Real` functions), independent of

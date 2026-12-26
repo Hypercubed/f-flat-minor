@@ -174,3 +174,8 @@ macro "gcd_proof" : tactic => `(tactic| fbm_unscoped (
     refine Spec.drop_head ?_
     exact @Spec.nil (s0 := (if A < 0 then -1*A else A) :: rest) (q0 := qq) (a0 := []) (d0 := defs)
 ))
+
+macro "lcm_proof" : tactic => `(tactic| fbm_unscoped (
+  unfold Fbm.lcm
+  fbm_verify_sealed [dup2_effect, gcd_effect, abs_effect, fbm_abs_ite, fbm_abs_mul_rev]
+))

@@ -69,6 +69,7 @@ _BINPREC = {"^": 80, "*": 70, "/": 70, "%": 70, "&": 70, "&&&": 70,
 _CMP_OPS = {"=", "==", "!=", "<", "<=", ">", ">="}
 
 _FBM_SPECS = {"gcd": ("Fbm.gcd", 2),
+              "lcm": ("Fbm.lcm", 2),
               "sqrt": ("Fbm.sqrt", 1),
               "exp": ("Fbm.exp", 1),
               "cosh": ("Fbm.cosh", 1),
