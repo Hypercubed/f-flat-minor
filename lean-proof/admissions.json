@@ -864,17 +864,6 @@
   "refs": []
  },
  {
-  "id": "ADM-086",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 39,
-  "word": "sum!",
-  "clause": "by-axiom",
-  "effect": "sum!: ..E == sum(..E) requires 1 <= #E",
-  "justification": "reduce! callee proven; sum! word head Spec cannot compose exact callee framed; prover-gap",
-  "category": "prover-gap",
-  "refs": []
- },
- {
   "id": "ADM-087",
   "file": "ff/lib/seq/seq.ffp",
   "line": 40,

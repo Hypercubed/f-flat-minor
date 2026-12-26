@@ -1214,8 +1214,12 @@ effect is reported as today.
 Primitives-only flags: the `exact` / `io` / `exit` kind flags
 exist only for primitives (`clr`, `depth`, `.`, `getc`, `rand`,
 `clock`, `exit`, `putc`, `putn`, `?`, `eval`, `cons`) — the
-words Interp.lean fixes. Lib-defined words take no flag, by
-name or by shape, and no per-word exception: the `__closer`
+words Interp.lean fixes — plus two shape-driven lib-word cases:
+a fold-operator quotation slot (reduce!/reduce_r!) and a
+whole-stack effect whose input wrote the rest without the output
+doing so (sum!; the rest goes in and does not come back out, so
+the statement is exact whatever the own flat tokens say). Lib
+words take no flag by name, and no per-word exception: the `__closer`
 Spec-theorem fallback that once routed one word around a macro
 timeout was removed 2026-11-30 (it named a lib word, which is
 exactly what this checker must not do), and `__closer` is

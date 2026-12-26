@@ -391,3 +391,17 @@ theorem foldrFn_eq_reduce {qb : List Tok} {defs : Defs} {xs : Stack} {z : Int} :
         have wr := Classical.choose_spec hr
         exact absurd ⟨Classical.choose hr, by simp only [Fbm.foldrSpec]; exact wr⟩ hfnex
       · rfl
+
+macro "sum_proof" : tactic => `(tactic| fbm_unscoped (
+  cases E with
+  | nil => exact absurd hw (by simp)
+  | cons x xs =>
+    refine SpecExact.push_head (n := lit0) ?_
+    refine SpecExact.call hself_reduce_x21 ?_
+    have hcal := reduce_x21_effect defs lit0 (x :: xs) (by simp) qq self__x5floop self_loop self_reduce_x21 self_times _x5floop_lit0 _x5floop_lit1 [Tok.add] hself__x5floop hself_loop hself_reduce_x21 hself_times hlookup_x5floopLit0 hlookup_x5floopLit1 hlookupLit0 (fun A B R0 qq0 => ⟨A + B, Spec.add (R := R0) (qq := qq0)⟩)
+    refine SpecExact.conseq hcal (fun s q inp orc acts defs hpre => hpre) ?_
+    intro s' q' acts' d' hpost
+    obtain ⟨hs, hq, ha, hd⟩ := hpost
+    rw [reduceFn_add x xs] at hs
+    exact ⟨hs, hq, ha, hd⟩
+))

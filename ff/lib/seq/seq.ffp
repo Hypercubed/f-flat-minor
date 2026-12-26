@@ -36,7 +36,7 @@ foldl: [ swap foldl! ] cons cons compose in eval ; /* @effect foldl: [..A] Z [A 
 reverse: [reverse!] compose in ; /* @effect reverse: [..E] == [..V] @by-shape "output is a newly-created quotation (reversed sequence)" */
 filter: [filter!] cons compose in ; /* @effect filter: [..A] [A -- B] == [..B] @by-shape "output is a newly-created quotation (filtered sequence)" */
 
-sum!: [+] reduce! ;  /* @effect sum!: ..E == sum(..E) requires 1 <= #E @by-axiom "reduce! callee proven; sum! word head Spec cannot compose exact callee framed; prover-gap" */
+sum!: [+] reduce! ;  /* @effect sum!: ..E == sum(..E) requires 1 <= #E @by-proof sum_proof */
 product!: [*] 1 foldr! ; /* @effect product!: ..E == product(..E) @by-axiom "foldr! callee unproven; missing foldrFn-mul bridge new machinery" */
 
 sum: 0 [+] foldr ; /* @effect sum: [..A] == sum(..A) @by-axiom "foldr callee unproven; missing foldrFn-add bridge new machinery" */
