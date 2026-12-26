@@ -724,19 +724,6 @@
   ]
  },
  {
-  "id": "ADM-071",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 15,
-  "word": "last!",
-  "clause": "by-axiom",
-  "effect": "last!: ..E L == L",
-  "justification": "frame-clearing composition is not automated",
-  "category": "prover-gap",
-  "refs": [
-   "not"
-  ]
- },
- {
   "id": "ADM-074",
   "file": "ff/lib/seq/seq.ffp",
   "line": 18,

@@ -155,7 +155,7 @@ debt = 5
 [[file]]
 path = "ff/lib/seq/seq.ffp"
 mode = "audit"
-debt = 9
+debt = 11
 
 # batch-fold2 fold-chain discharge 2026-12-26: measured audit debt 9 (was 5) after reduce!/reduce_r! hand-induction proofs; leaks are sealed-Prog peels (loopProg/timesProg/branchProg shuffles) forced by the fold-op quotation slot that times/loop/branch effect theorems cannot compose; measured leak, recorded not silenced.
 
@@ -165,3 +165,5 @@ debt = 9
 # __next model-refs isqrt via the isqrt_step_int bridge, isqrtrem pre-existing
 # tuckProg/over_effect unchanged. Recorded, not silenced; baseline raised to match
 # the measured leak until the joint proof is reworked to compose only direct callees.
+
+# seq last! discharge 2026-12-26: @by-axiom ADM-071 removed, default proof under the exact flag; measured audit debt rose 9 -> 11 (last! peels dipProg/slipProg: composing dip_effect/slip_effect framed slot contracts cannot host the frame-wiping [clr] body truthfully, so the peel is the honest proof); baseline raised to match the measured leak, recorded not silenced.
