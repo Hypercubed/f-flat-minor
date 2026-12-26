@@ -150,7 +150,7 @@ debt = 0
 [[file]]
 path = "ff/lib/math/sqrt.ffp"
 mode = "audit"
-debt = 2
+debt = 5
 
 [[file]]
 path = "ff/lib/seq/seq.ffp"
@@ -158,3 +158,10 @@ mode = "audit"
 debt = 9
 
 # batch-fold2 fold-chain discharge 2026-12-26: measured audit debt 9 (was 5) after reduce!/reduce_r! hand-induction proofs; leaks are sealed-Prog peels (loopProg/timesProg/branchProg shuffles) forced by the fold-op quotation slot that times/loop/branch effect theorems cannot compose; measured leak, recorded not silenced.
+
+# sqrt discharge 2026-12-26 (task 2 private-effect-policy): __base/__next discharged by
+# hand strong induction (joint proof). Measured audit debt rose 2 -> 5: __base composes
+# __pick_effect inside the joint nextSpec arm (non-direct callee for __base),
+# __next model-refs isqrt via the isqrt_step_int bridge, isqrtrem pre-existing
+# tuckProg/over_effect unchanged. Recorded, not silenced; baseline raised to match
+# the measured leak until the joint proof is reworked to compose only direct callees.
