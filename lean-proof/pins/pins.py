@@ -88,6 +88,10 @@ snapshot.ff — snapshot segment obligations (snapshot task 4.3):
       emitted. Emitter-level (check.py aborts on generator
       problems).
 
+  assume-clause-rejected.ff — the legacy assume clause is
+      eliminated: an effect and a snapshot segment using it are
+      clean problems naming `@by-axiom`, no theorem emitted for
+      either word, `@by-axiom` control still emits. Emitter-level.
   private-admission-force-unfold.ff — private-effect-policy
       task 3.1: an admitted private word's theorem is never offered
       to callers; `w_unfold` still proves sealed by unfolding
@@ -714,6 +718,29 @@ def main():
     if out.count("not ok") != 1:
         failures.append("private-admission-force-unfold: w_compose "
                         f"must be the only sealed failure\n{out}")
+
+    # Legacy assume clause eliminated (private-effect-policy
+    # task 4.1): effect and snapshot uses are clean problems naming
+    # `@by-axiom`, no theorem for either word, control emits.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "assume-clause-rejected.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    out = proc.stdout + proc.stderr
+    # 2 problems on stderr; the effect one also rides stdout.
+    if out.count("is eliminated: @by-axiom") != 3:
+        failures.append("assume-clause-rejected: expected exactly "
+                        f"the effect and snapshot rejections\n{out}")
+    for word in ("badw_effect", "snapw_effect"):
+        if word in proc.stdout:
+            failures.append(f"assume-clause-rejected: {word} "
+                            f"emitted despite rejection\n{out}")
+    if "fbm_effect controlw_effect controlwProg" not in proc.stdout:
+        failures.append("assume-clause-rejected: @by-axiom control "
+                        f"did not emit\n{out}")
+    if "0 theorem(s), 1 axiom(s), 2 problem(s)" not in out:
+        failures.append("assume-clause-rejected: expected 0 "
+                        f"theorems, 1 axiom, 2 problems\n{out}")
 
     # Sealed-ruleset parse problems (emitter-level).
     proc = subprocess.run(
@@ -1526,7 +1553,8 @@ def main():
           "sidecar import/rename/edit/unsafe/broken/outside/"
           "dup-macro/unused-macro/load/transitive-unsafe pins ok; "
           "sorryax-clause/lean-cheat/lean-recover/snapshot-compose "
-          "refused or failed with attribution, control green")
+          "refused or failed with attribution, control green; "
+          "legacy assume clause rejected on effect and snapshot")
     return 0
 
 
@@ -1536,7 +1564,7 @@ def main():
 
 # ---------------------------------------------------------------------------
 # Admission ledger (backlog item 1): cap admitted effects (@by-axiom /
-# @assume / @by-shape) in lean-proof/admissions.json with machine-checkable
+# @by-shape) in lean-proof/admissions.json with machine-checkable
 # justifications. Every admission in ff/ must have exactly one ledger entry
 # (word + clause + justification + effect text), every ledger entry must be
 # live, and each entry's category carries a machine check where one exists.
@@ -1568,7 +1596,7 @@ def scan_admissions():
         rel = str(p.relative_to(ROOT.parent))
         for m in re.finditer(r"/\*\s*@effect(.*?)\*/", t, re.S):
             body = m.group(1)
-            cm = re.search(r"\s@(by-axiom|assume|by-shape)\b", body)
+            cm = re.search(r"\s@(by-axiom|by-shape)\b", body)
             if not cm:
                 continue
             clause = cm.group(1)
@@ -1592,7 +1620,7 @@ def _scan_all_effects():
         rel = str(p.relative_to(ROOT.parent))
         for m in re.finditer(r"/\*\s*@effect(.*?)\*/", t, re.S):
             body = m.group(1)
-            cm = re.search(r"\s@(by-proof|by-induction|assume|by-axiom"
+            cm = re.search(r"\s@(by-proof|by-induction|by-axiom"
                            r"|by-shape)\b", body)
             core_raw = (body[:cm.start()] if cm else body).strip()
             word, core = _effect_word(core_raw)

@@ -37,7 +37,7 @@ every declaration the emitter emitted elaborated without error or
 warning on stdout. It does NOT mean every emitted theorem is
 proved:
 
-- An admitted effect (`@by-axiom` / `@assume` / `@by-shape`) is
+- An admitted effect (`@by-axiom` / `@by-shape`) is
   emitted as an axiom and passes silently — exit 0, no error, and
   the same unconditional `fbm_effect <word>: done` info line a
   proved theorem prints (EffectMacro.lean), so proved and admitted
@@ -56,7 +56,7 @@ For a proof verdict use check.py's TAP (below): PASS there means
 every emitted theorem proved **or admitted with its assumption
 named**, no generator problems, complete axiom closures, sealing
 debt at or below baseline. `# proven N, assumed M` counts exactly
-that: N declarations proved, M admitted (`@by-axiom`/`@assume`
+that: N declarations proved, M admitted (`@by-axiom`
 words and imported words in a per-file run are assumed; a
 `@by-shape` shape-only axiom counts as assumed too; snapshot
 segment obligations are listed in TAP but excluded from both

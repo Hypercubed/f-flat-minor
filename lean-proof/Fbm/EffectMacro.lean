@@ -1,7 +1,7 @@
 -- Fbm.EffectMacro: `fbm_effect` (generic synthesis for 2.1a shapes:
 -- straight-line + requires/ensures + IO; 2.1b quotation synthesis for
 -- eval / cond / cons / fun slots; 2.1c-i spliced `@by-proof` tactics;
--- 2.1c-ii `@by-axiom` / `@assume` axiom emission; one by-name branch
+-- 2.1c-ii `@by-axiom` axiom emission; one by-name branch
 -- remains for `@by-induction`, landing in 2.1c-iii/iv).
 import Fbm.Prover
 
@@ -29,7 +29,7 @@ syntax (name := fbmEffect) "fbm_effect " ident term
   (" requires " term)? (" ensures " term)?
   (" error" <|> " exact" <|> " io" <|> " exit")?
   (" with " bracketedBinder*)?
-  ((" @by-proof " tacticSeq) <|> (" @by-induction " term) <|> (" @by-axiom " str) <|> (" @assume " str) <|> (" @by-shape " str))?
+  ((" @by-proof " tacticSeq) <|> (" @by-induction " term) <|> (" @by-axiom " str) <|> (" @by-shape " str))?
   " : " fbmStack " == " fbmStack
   -- Sealed-definitions probe (task 1.2): trailing allowance, the
   -- flat name list `fbm_verify_sealed` partitions by environment
@@ -83,7 +83,7 @@ def FbmEff.getFlag (opt : Syntax) : CommandElabM (Option String) := do
 
 /-- Proof-clause kind + payload (`stx.getArg 7`). The clause group is
     one optional alternative (`@by-proof` / `@by-induction` /
-    `@by-axiom` / `@assume` / `@by-shape`); the keyword atom sits at the top level
+    `@by-axiom` / `@by-shape`); the keyword atom sits at the top level
     of the alternative with the payload beside it. Only top-level
     children are inspected (tactic bodies contain their own atoms).
     Sorry/admit/axiom safety rides in `emitter.py` (`_check_lean_safe`
@@ -512,9 +512,9 @@ def FbmEff.unsatReason (hyp : String) : Option String :=
     imported words, which are proven in their own file's run). -/
 def FbmEff.elabQuotDecl (thm : TSyntax `ident)
     (bnds : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (ty : Term)
-    (assume? : Option Syntax) (allow? : Option (Array Name) := none) :
+    (axiom? : Option Syntax) (allow? : Option (Array Name) := none) :
     CommandElabM Unit := do
-  match assume? with
+  match axiom? with
   | some _ =>
     -- Unused-hyp binders never occur in an axiom body; silence the
     -- linter for the axiom only (mirrors the generic axiom branch).
@@ -530,12 +530,12 @@ def FbmEff.elabQuotDecl (thm : TSyntax `ident)
 /-- Quotation synthesis (2.1b): eval / cond-run / cond-discard / cons /
     fun shapes. Statements mirror the Python `_emit_spec_quot`
     theorems exactly; proof is bare `fbm_verify`, or an `axiom` under
-    `@by-axiom` / `@assume` (per-file verification's imported words).
+    `@by-axiom` (per-file verification's imported words).
     Slot layouts are validated exactly (top position, rest matching);
     anything else is a clean macro error. -/
 def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     (inSide outSide : FbmEff.Side)
-    (proof? : Option Syntax := none) (assume? : Option Syntax := none)
+    (proof? : Option Syntax := none) (axiom? : Option Syntax := none)
     (allow? : Option (Array Name) := none) : CommandElabM Unit := do
   let thm : TSyntax `ident := ⟨thmStx⟩
   let prog : Term := ⟨progStx⟩
@@ -554,7 +554,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     if let some bt := FbmEff.binderType n then
       if let some why := FbmEff.unsatReason (bt.reprint.getD "") then
         throwError m!"fbm_effect: binder hypothesis is manifestly unsatisfiable ({why}); a vacuous hypothesis can never count as proven"
-  -- Only `@by-axiom` / `@assume` may ride a quotation shape (as an
+  -- Only `@by-axiom` may ride a quotation shape (as an
   -- axiom, proved in the word's own file); a tactic proof has nothing
   -- to splice into or guide here.
   if proof?.isSome then
@@ -662,7 +662,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
       let post ← `(term| fun s' q' acts' d' =>
         s' = $rT ∧ q' = $qqR ∧ acts' = [] ∧ d' = $defsR)
       let ty ← `(term| Spec ($prog) $pre $post)
-      FbmEff.elabQuotDecl thm bnds ty assume? allow?
+      FbmEff.elabQuotDecl thm bnds ty axiom? allow?
       return
     bnds := bnds.push
       (← `(bracketedBinder| ($hlookI : lookup $defsR $qR = some $bR)))
@@ -680,7 +680,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     let post ← `(term| fun s' q' acts' d' =>
       s' = $sT ∧ q' = $qqR ∧ acts' = [] ∧ d' = $defsR)
     let ty ← `(term| Spec ($prog) $pre $post)
-    FbmEff.elabQuotDecl thm bnds ty assume? allow?
+    FbmEff.elabQuotDecl thm bnds ty axiom? allow?
     return
   if tag == "cons" then
     let aName ← match
@@ -729,7 +729,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     let post ← `(term| fun s' q' acts' d' =>
       s' = ($lenT) :: $rT ∧ q' = $qqR ∧ acts' = [] ∧ d' = $dExt)
     let ty ← `(term| Spec ($prog) $pre $post)
-    FbmEff.elabQuotDecl thm bnds ty assume? allow?
+    FbmEff.elabQuotDecl thm bnds ty axiom? allow?
     return
   if tag == "fun" then
     let sIn := inSide.slots[0]!
@@ -788,7 +788,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     let post ← `(term| fun s' q' acts' d' =>
       s' = $inStack ∧ q' = $qqR ∧ acts' = [] ∧ d' = $defsR)
     let ty ← `(term| Spec ($prog) $pre $post)
-    FbmEff.elabQuotDecl thm bnds ty assume? allow?
+    FbmEff.elabQuotDecl thm bnds ty axiom? allow?
     return
   throwError m!"fbm_effect: unsupported quotation shape for {prim}"
 
@@ -855,7 +855,7 @@ def FbmEff.verbatimOut (outSide : FbmEff.Side) (restName : Name) : Option Term :
     Emits a `Spec` / `SpecErr` / `SpecExact` / `SpecIO` / `SpecExit`
     theorem proved by bare `fbm_verify`. -/
 def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
-    (proof? : Option Syntax := none) (assume? : Option Syntax := none)
+    (proof? : Option Syntax := none) (axiom? : Option Syntax := none)
     (allow? : Option (Array Name) := none) : CommandElabM Unit := do
   let thm : TSyntax `ident := ⟨thmStx⟩
   let prog : Term := ⟨progStx⟩
@@ -885,10 +885,10 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
   -- synthesis; the straight-line rest rules below do not apply
   -- (input and output rests differ by design).
   if !inSide.slots.isEmpty || !outSide.slots.isEmpty then
-    FbmEff.elabQuot stx thmStx progStx inSide outSide proof? assume? allow?
+    FbmEff.elabQuot stx thmStx progStx inSide outSide proof? axiom? allow?
     return
 
-  -- `@by-axiom` / `@assume` here also serves per-file verification's
+  -- `@by-axiom` here also serves per-file verification's
   -- imported words: an axiom states the *same* declaration its own
   -- file proves, so `ensures` and every kind flag (exact/io/exit) are
   -- allowed -- they shape the statement type below, and there are no
@@ -1142,11 +1142,11 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
   -- `fbm_verify` (the tactic resolves callees itself via whnf + auto-apply).
   -- Proof body: spliced `@by-proof` tactic sequence (2.1c-i) or bare
   -- `fbm_verify` (the tactic resolves callees itself via whnf + auto-apply).
-  -- With `assume?` (2.1c-ii) there is no proof: the identical statement
+  -- With `axiom?` (2.1c-ii) there is no proof: the identical statement
   -- emits as an `axiom` (the justification lives in the generator's
   -- `-- ASSUMED:` source comment, which `check.py` reads; the macro
   -- never sees it).
-  match assume? with
+  match axiom? with
   | some _ =>
     if proof?.isSome then
       throwError m!"fbm_effect: @by-proof and @by-axiom cannot combine"
@@ -1531,14 +1531,12 @@ def elabFbmEffect : CommandElab := fun stx => do
   | some ("@by-proof", tac) => FbmEff.elabGeneric stx thmStx progStx (proof? := some tac)
   | some ("@by-induction", pat) => FbmEff.elabInduction stx thmStx progStx pat
   | some ("@by-axiom", just) =>
-    FbmEff.elabGeneric stx thmStx progStx (assume? := some just)
-  | some ("@assume", just) =>
-    FbmEff.elabGeneric stx thmStx progStx (assume? := some just)
+    FbmEff.elabGeneric stx thmStx progStx (axiom? := some just)
   | some ("@by-shape", just) =>
     -- Shape-only axiom: same as @by-axiom (no proof, no ensures, no
     -- flag). The emitter generates a bare declaration with no
     -- callee hypotheses, so the statement is just the stack shape.
-    FbmEff.elabGeneric stx thmStx progStx (assume? := some just)
+    FbmEff.elabGeneric stx thmStx progStx (axiom? := some just)
   | some (k, _) => throwError m!"fbm_effect: unknown proof clause {k}"
   logInfo m!"fbm_effect {thmName}: done"
 

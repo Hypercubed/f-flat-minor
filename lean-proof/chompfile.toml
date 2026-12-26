@@ -146,6 +146,7 @@ deps = [
   './pins/pins.py',
   './pins/gate-count-expectations.json',
   './pins/sugar-explicit.ff',
+  './pins/assume-clause-rejected.ff',
   './pins/caught-false.ff',
   './pins/proof-macro.ff',
   './pins/proof-macro-diagnostics.ff',

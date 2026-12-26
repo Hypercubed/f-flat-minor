@@ -640,7 +640,7 @@ The system SHALL treat primed variables (`guess'`) in a snapshot picture as fres
 
 ### Requirement: Per-segment proof ladder and default automation
 
-The system SHALL prove a segment with no proof clause by default automation at plain-`@effect` strength (`fbm_verify` over direct-callee effect theorems with arithmetic and rewriting closers and snapshot facts as hypotheses). A snapshot SHALL accept `@by-proof`, `@by-induction`, `@by-axiom`, `@assume`, or `@by-shape` covering its segment with the same payload and justification rules as on `@effect`. When snapshots are present, a proof clause on the `@effect` SHALL cover only the final segment (final-segment rule, decided 2026-12-19), with no whole-word bypass; words without snapshots SHALL keep whole-word clause meaning. An admitted segment SHALL taint the composed final effect as assumed, with the segment named in the report.
+The system SHALL prove a segment with no proof clause by default automation at plain-`@effect` strength (`fbm_verify` over direct-callee effect theorems with arithmetic and rewriting closers and snapshot facts as hypotheses). A snapshot SHALL accept `@by-proof`, `@by-induction`, `@by-axiom`, or `@by-shape` covering its segment with the same payload and justification rules as on `@effect`. When snapshots are present, a proof clause on the `@effect` SHALL cover only the final segment (final-segment rule, decided 2026-12-19), with no whole-word bypass; words without snapshots SHALL keep whole-word clause meaning. An admitted segment SHALL taint the composed final effect as assumed, with the segment named in the report.
 
 #### Scenario: Segment hand proof stays local
 
