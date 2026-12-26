@@ -61,17 +61,6 @@
   ]
  },
  {
-  "id": "ADM-006",
-  "file": "ff/lib/math/atan-core.ffp",
-  "line": 13,
-  "word": "__u2_newp",
-  "clause": "by-axiom",
-  "effect": "__u2_newp: U2 P Q O V2 == U2 P2 V2 ensures P2 = Q*V2-P*(O*U2)",
-  "justification": "nested dip/dig quot: checker makes no progress (fbm_verify stuck); traced P2 = Q*V2-P*O*U2 matches tailP",
-  "category": "prover-gap",
-  "refs": []
- },
- {
   "id": "ADM-007",
   "file": "ff/lib/math/atan-core.ffp",
   "line": 31,
@@ -216,17 +205,6 @@
   "refs": [
    "_atan__scaled"
   ]
- },
- {
-  "id": "ADM-019",
-  "file": "ff/lib/math/atanh-core.ffp",
-  "line": 16,
-  "word": "__u2_newp",
-  "clause": "by-axiom",
-  "effect": "__u2_newp: U2 P Q O V2 == U2 P2 V2 ensures P2 = Q*V2+P*(O*U2)",
-  "justification": "nested dip/dig quot: checker makes no progress (fbm_verify stuck); traced P2 = Q*V2+P*O*U2 matches tailP",
-  "category": "prover-gap",
-  "refs": []
  },
  {
   "id": "ADM-020",
@@ -535,7 +513,7 @@
   "line": 85,
   "word": "__trial",
   "clause": "by-axiom",
-  "effect": "__trial: N == B ensures (B != 0) ↔ ∀ (d : Int), 5 <= d ∧ d % 2 = 1 ∧ d*d <= N → tmod N d != 0",
+  "effect": "__trial: N == B ensures (B != 0) \u2194 \u2200 (d : Int), 5 <= d \u2227 d % 2 = 1 \u2227 d*d <= N \u2192 tmod N d != 0",
   "justification": "trial-division loop hand induction stalled: bi2 quotation-slot composition loops fbm_verify (iteration limit) and quotation specs are not automated; admitted with exact no-odd-divisor contract, blocker named",
   "category": "callee-unannotated",
   "refs": [
@@ -574,7 +552,7 @@
   "line": 95,
   "word": "maybe_prime?",
   "clause": "by-axiom",
-  "effect": "maybe_prime?: N == B ensures B != 0 ∨ ¬ Nat.Prime N.toNat",
+  "effect": "maybe_prime?: N == B ensures B != 0 \u2228 \u00ac Nat.Prime N.toNat",
   "justification": "probabilistic one-sided Miller-Rabin screen; oracle-visibility blocker: rand oracle inlined via __nrand inside witness chain (IO word inside defined word); Miller-Rabin soundness absent from Mathlib; contract one-sided false->composite only, no deterministic true direction claimed",
   "category": "spec-missing",
   "refs": [
@@ -587,7 +565,7 @@
   "line": 103,
   "word": "prime?",
   "clause": "by-axiom",
-  "effect": "prime?: N == B requires 0 <= N ensures (B != 0) ↔ Nat.Prime N.toNat",
+  "effect": "prime?: N == B requires 0 <= N ensures (B != 0) \u2194 Nat.Prime N.toNat",
   "justification": "prime? composition blocked: sealed file ff/lib/math/primes.ffp forbids unfolding admitted callee maybe__prime_x3fProg mid-chain and its effect theorem maybe__prime_x3f_effect is admitted-not-closed (allowance must list it and the effect must close); existential ensures postcondition on admitted callees not automatically composable; trial loop hand induction stalled separately; exact iff spec stated, blocker named",
   "category": "spec-missing",
   "refs": [
@@ -685,32 +663,6 @@
   "justification": "prints only; IO not modeled",
   "category": "io-oracle",
   "refs": []
- },
- {
-  "id": "ADM-063",
-  "file": "ff/lib/math/sqrt.ffp",
-  "line": 5,
-  "word": "__base",
-  "clause": "assume",
-  "effect": "__base: N == 2*\u230asqrt(N>>2)\u230b\u2080 requires 0 <= N",
-  "justification": "same n/4 strong induction as __next (mutual cluster: neither member proves without it)",
-  "category": "induction-pattern",
-  "refs": [
-   "__next"
-  ]
- },
- {
-  "id": "ADM-064",
-  "file": "ff/lib/math/sqrt.ffp",
-  "line": 21,
-  "word": "__next",
-  "clause": "assume",
-  "effect": "__next: N == \u230asqrt(N)\u230b\u2080 requires 0 <= N",
-  "justification": "strong induction on n with n/4 step beyond N-1/R.length patterns",
-  "category": "induction-pattern",
-  "refs": [
-   "n/4"
-  ]
  },
  {
   "id": "ADM-065",

@@ -917,14 +917,22 @@ def _check_lean_safe(body, where):
 
 def _split_proof_clauses(body):
     """Split trailing `@by-proof` / `@by-induction` / `@by-axiom` /
-    `@assume` / `@by-shape` off an `@effect` body. Returns
+    `@by-shape` off an `@effect` body. Returns
     `(core, by_proof, by_induction, assume, by_shape)`. At most one clause.
     `@by-shape` is a shape-only axiom: it is NOT folded into `assume`
-    (the emitter generates a bare declaration for it)."""
+    (the emitter generates a bare declaration for it). The `@assume`
+    spelling is eliminated (private-effect policy): every `@assume`
+    clause is rejected here naming `@by-axiom` as the only
+    full-statement admission spelling."""
     marks = [(m.start(), m.end(), m.group(1))
              for m in re.finditer(r"\s@(by-proof|by-induction|assume|by-axiom|by-shape)\b", body)]
     if not marks:
         return body, None, None, None, None
+    for _s, _e, kind in marks:
+        if kind == "assume":
+            raise ValueError(
+                "@assume is eliminated: @by-axiom \"<justification>\" is "
+                "the only full-statement admission spelling")
     marks.sort()
     core = body[:marks[0][0]].strip()
     clauses = {}
@@ -937,16 +945,12 @@ def _split_proof_clauses(body):
             raise ValueError(f"duplicate @{kind} clause")
         clauses[kind] = text
     if len(clauses) > 1:
-        raise ValueError("at most one of @by-proof / @by-induction / @by-axiom / @assume / @by-shape per @effect")
+        raise ValueError("at most one of @by-proof / @by-induction / @by-axiom / @by-shape per @effect")
     by_proof = clauses.get("by-proof")
     by_ind = clauses.get("by-induction")
-    assume = clauses.get("assume")
     by_axiom = clauses.get("by-axiom")
     by_shape = clauses.get("by-shape")
-    if assume is not None and by_axiom is not None:
-        raise ValueError("at most one of @by-axiom / @assume per @effect")
-    if by_axiom is not None:
-        assume = by_axiom
+    assume = by_axiom
     if by_proof is not None:
         by_proof = re.sub(r"\s*\n\s*", " ", by_proof)
     if by_ind is not None:
@@ -960,11 +964,11 @@ def _split_proof_clauses(body):
     if by_ind is not None:
         _check_lean_safe(by_ind, "@by-induction clause")
     if assume is not None:
-        _check_lean_safe(assume, "@assume / @by-axiom clause")
+        _check_lean_safe(assume, "@by-axiom clause")
     if by_shape is not None:
         _check_lean_safe(by_shape, "@by-shape clause")
     if not core:
-        raise ValueError("@effect has no effect before @by-proof / @by-induction / @by-axiom / @assume / @by-shape")
+        raise ValueError("@effect has no effect before @by-proof / @by-induction / @by-axiom / @by-shape")
     return core, by_proof, by_ind, assume, by_shape
 
 
@@ -2756,7 +2760,7 @@ class Effect:
                         for t in flat))
         # IO inside a defined word is refused (the trace is not computed)
         # -- but only for words that are actually proved. An assumed
-        # word (@by-axiom / @assume) emits an axiom, so no trace is
+        # word (@by-axiom) emits an axiom, so no trace is
         # ever computed for it; the IO rule would only block the
         # shape the callers need.
         io_used = [t for t in prog if isinstance(t, str) and t in IO_PRIMS]
@@ -4602,7 +4606,8 @@ def _make_segment_synth(ctx, seg, plan):
             gen, gen.defs, info["def_files"], info["owner"],
             word, seg.prog_name, seg.tokens, info["effect_thms"],
             info["declared_before"],
-            info["ruleset_lemmas"](seg.rulesets))
+            info["ruleset_lemmas"](seg.rulesets),
+            info.get("admitted_private") or frozenset())
     # Full prepare even for @by-shape segments: statement parts
     # (slots, cond, ensures) are needed for composition.
     synth.has_snapshots = True
@@ -5818,7 +5823,7 @@ def _ordered_callees(tokens, defs):
 
 def _compute_allowance(gen, defs, def_files, owner, own_word, own_prog,
                        tokens, effect_thms, declared_before,
-                       ruleset_lemmas):
+                       ruleset_lemmas, admitted_private=frozenset()):
     """The inferred allowance (design D2) as the flat name list the
     probe encoding carries: own `Prog` (or segment `Prog`),
     reachable same-file private helpers' `Prog` definitions
@@ -5827,7 +5832,11 @@ def _compute_allowance(gen, defs, def_files, owner, own_word, own_prog,
     exception), direct callees' effect theorems (including callees
     reached inside unfolded private helpers and quotation
     literals, and imported axioms in per-file mode), then the
-    declared rulesets' lemmas. The default ruleset is not listed:
+    declared rulesets' lemmas. An admitted (`@by-axiom`/`@by-shape`/
+    `@assume`) private word's theorem is never included, for any
+    caller: `admitted_private` names those words (private-effect-
+    policy task 3.1), so the caller unfolds the private body under
+    the same-file allowance or fails. The default ruleset is not listed:
     `fbm_verify_sealed` always adds `FbmVerify.defaultRuleset`.
 
     `owner` is the file defining the word/segment body (boundary
@@ -5845,6 +5854,13 @@ def _compute_allowance(gen, defs, def_files, owner, own_word, own_prog,
     visited_helpers = set()
 
     def add_callee_effects(word):
+        if word.startswith("_") and word in admitted_private:
+            # private-effect-policy task 3.1: an admitted
+            # (@by-axiom/@by-shape/@assume) private word's theorem
+            # is never offered to any caller. The caller unfolds
+            # the private body under the same-file allowance or
+            # fails, surfacing the dependence for disposition.
+            return
         for thm in effect_thms.get(word, []):
             if thm in declared_before and thm not in callees:
                 callees.append(thm)
@@ -5882,14 +5898,17 @@ def _compute_allowance(gen, defs, def_files, owner, own_word, own_prog,
 
 
 def _allowance_direct_words(gen, defs, def_files, owner, own_word,
-                            tokens):
+                            tokens, admitted_private=frozenset()):
     """Direct callees for audit classification, matching the
     allowance computation: top-level callees plus callees reached
     inside unfolded same-file private helpers (transitively,
     recursive-frontier helpers not unfolded). A callee composed
     through its effect from inside a private helper is direct,
     not leakage; the audit and the allowance must agree or an
-    enforced proof would measure as debt."""
+    enforced proof would measure as debt. An admitted private
+    callee drops out with its effect theorem (private-effect-policy
+    task 3.1), so composing through it measures as debt exactly
+    where the allowance forbids it."""
     out = []
     visited = set()
 
@@ -5897,7 +5916,9 @@ def _allowance_direct_words(gen, defs, def_files, owner, own_word,
         for callee in _ordered_callees(toks, defs):
             if callee == own_word:
                 continue
-            if callee not in out:
+            admitted_priv = (callee.startswith("_")
+                             and callee in admitted_private)
+            if not admitted_priv and callee not in out:
                 out.append(callee)
             if callee.startswith("_") \
                     and def_files.get(callee) == owner \
@@ -6204,7 +6225,8 @@ def _static_findings(ctxs, snap_by_word, macro_bodies, sealed):
 
 
 def _audit_lines(ctxs, defs, lean_blocks, sidecar_entries,
-                 segments, prove_path, snap_by_word):
+                 segments, prove_path, snap_by_word,
+                 admitted_private=frozenset()):
     """Audit commands + static findings for the proven theorems."""
     sealed = _sealed_static_names(defs, lean_blocks, sidecar_entries)
     lines = []
@@ -6216,6 +6238,9 @@ def _audit_lines(ctxs, defs, lean_blocks, sidecar_entries,
         if direct_words is None:
             direct_words = _direct_callees_of_tokens(
                 defs.get(ctx.name, []), defs)
+        direct_words = [
+            c for c in direct_words
+            if not (c.startswith("_") and c in admitted_private)]
         direct = sorted(
             lean_name(c) + "_effect" for c in direct_words)
         args = " ".join(f'"{d}"' for d in direct)
@@ -6538,7 +6563,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         in_elems, out_elems, cond, where_text, else_error = parsed
         if else_error and (by_proof is not None or by_ind is not None
                            or by_assume is not None or by_shape is not None):
-            msg = "@by-proof / @by-induction / @assume / @by-shape cannot be combined with `else ERROR`"
+            msg = "@by-proof / @by-induction / @by-axiom / @by-shape cannot be combined with `else ERROR`"
             problems.append(f"{word} (line {src_line}): {msg}")
             out_lines.append(
                 f"-- {lean_name(word)}: no theorem emitted (src {src_path}:{src_line}): {msg}")
@@ -6643,10 +6668,10 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                 f"defined but never used")
 
     for name in list(effects):
-        has_assume = any(t[7] is not None or t[8] is not None for t in effects[name])
+        has_admitted = any(t[7] is not None or t[8] is not None for t in effects[name])
         has_proven = any(t[7] is None and t[8] is None for t in effects[name])
-        if has_assume and has_proven and len(effects[name]) > 1:
-            msg = f"{name}: cannot mix @assume / @by-shape and proven clauses on one word"
+        if has_admitted and has_proven and len(effects[name]) > 1:
+            msg = f"{name}: cannot mix @by-axiom / @by-shape and proven clauses on one word"
             problems.append(msg)
             out_lines.append(f"-- {lean_name(name)}: no theorem emitted: {msg}")
             out_lines.append("")
@@ -6718,6 +6743,16 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
 
     prog_emitted = set()
     ctxs = []
+    # private-effect-policy task 3.1: words whose emitted theorem is
+    # an admission -- an effect clause @by-axiom/@assume/@by-shape, or
+    # an admitted (@by-axiom/@by-shape) snapshot segment tainting it.
+    # Their theorems are never offered to callers when private.
+    admitted_words = {}
+    for (_name, _idx, _n_eff, _owner, _in, _out, _cond, _where,
+         _body, _src_line, _full, _by_proof, _by_ind, by_assume, by_shape,
+         _rs) in entries:
+        if (by_assume is not None or by_shape is not None):
+            admitted_words[_name] = True
     for (name, idx, n_effects, owner, in_elems, out_elems, cond, where_text,
          effect_body, src_line, _full, by_proof, by_ind, by_assume, by_shape,
          rs_names) in entries:
@@ -6778,6 +6813,11 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             continue
         ctx.is_assumed = assumed_here
         ctxs.append(ctx)
+        seg_admit = any(
+            seg.clause_kind in ("assume", "by-shape")
+            for seg in snap_by_word.get(name) or [])
+        if seg_admit:
+            admitted_words[name] = True
 
     # Prog defs up front, in dependency order (callee before caller).
     order = []
@@ -6915,10 +6955,11 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             "effect_thms": effect_thms,
             "declared_before": set(declared_before),
             "ruleset_lemmas": ruleset_lemmas,
+            "admitted_private": admitted_words,
         }
         ctx.allowance_direct_words = _allowance_direct_words(
             gen, defs, def_files, body_owner, ctx.name,
-            defs.get(ctx.name, []))
+            defs.get(ctx.name, []), admitted_words)
         if enforce_emission and not ctx.snapshots \
                 and ctx.by_proof is None \
                 and ctx.by_induction is None \
@@ -6928,7 +6969,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                 gen, defs, def_files, body_owner, ctx.name,
                 f"{ctx.ln}Prog", defs.get(ctx.name, []),
                 effect_thms, declared_before,
-                ruleset_lemmas(ctx.rulesets))
+                ruleset_lemmas(ctx.rulesets), admitted_words)
         declared_before.add(f"{ctx.ln}_effect{ctx.suffix}")
     # Everything after this line is a declaration this pipeline emits
     # (one per annotated effect); everything before it -- header, pasted
@@ -6967,7 +7008,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             continue
         out_lines.append("")
         # An axiom is anything without a proof: a source `@by-axiom` /
-        # `@assume` / `@by-shape` clause, or a word imported from another
+        # `@by-shape` clause, or a word imported from another
         # file in prove-file mode. A snapshotted word with an admitted
         # segment counts assumed once, however many segments admitted.
         if ctx.by_assume is not None or ctx.by_shape is not None \
@@ -6979,7 +7020,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     if os.environ.get("FBM_SEALING_AUDIT") == "1":
         out_lines.extend(_audit_lines(
             proven_ctxs, defs, lean_blocks, sidecar_entries,
-            segments, prove_path, snap_by_word))
+            segments, prove_path, snap_by_word, admitted_words))
 
     output = "\n".join(out_lines)
     return output, problems, (proven, assumed)

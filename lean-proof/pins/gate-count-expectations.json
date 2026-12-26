@@ -16,8 +16,8 @@
   "assumed": 59
  },
  "ff/lib/math/atan-core.ffp": {
-  "proven": 1,
-  "assumed": 88
+  "proven": 2,
+  "assumed": 87
  },
  "ff/lib/math/atan-shared.ffp": {
   "proven": 12,
@@ -28,8 +28,8 @@
   "assumed": 102
  },
  "ff/lib/math/atanh-core.ffp": {
-  "proven": 0,
-  "assumed": 88
+  "proven": 1,
+  "assumed": 87
  },
  "ff/lib/math/atanh.ffp": {
   "proven": 0,
@@ -76,8 +76,8 @@
   "assumed": 81
  },
  "ff/lib/math/sqrt.ffp": {
-  "proven": 4,
-  "assumed": 74
+  "proven": 6,
+  "assumed": 72
  },
  "ff/lib/seq/seq.ffp": {
   "proven": 4,
