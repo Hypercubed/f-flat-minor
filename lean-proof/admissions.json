@@ -31,7 +31,7 @@
   "line": 17,
   "word": "__F",
   "clause": "by-shape",
-  "effect": "__F: M N == F requires 0 <= M ∧ M <= 5 ∧ 0 <= N",
+  "effect": "__F: M N == F requires 0 <= M \u2227 M <= 5 \u2227 0 <= N",
   "justification": "nested branch-of-literals on computed flags; no generator path for internal multi-way dispatch",
   "category": "shape-notation",
   "refs": []
@@ -99,7 +99,7 @@
   "line": 45,
   "word": "_atan__core_scaled",
   "clause": "by-axiom",
-  "effect": "_atan__core_scaled: N U V == ⌊10^N * atan(U/V)⌋₀ requires 0 <= U ∧ 0 < V ∧ 5*U <= 2*V ∧ 0 <= N",
+  "effect": "_atan__core_scaled: N U V == \u230a10^N * atan(U/V)\u230b\u2080 requires 0 <= U \u2227 0 < V \u2227 5*U <= 2*V \u2227 0 <= N",
   "justification": "term-count defect fixed; proof discharge blocked by parked tail-loop machinery",
   "category": "prover-gap",
   "refs": [
@@ -112,7 +112,7 @@
   "line": 20,
   "word": "__den_zero",
   "clause": "by-axiom",
-  "effect": "__den_zero: N U V == (if 0<U then 1 else if U<0 then -1 else 0)*(⌊(⌊10^N*pi⌋₀)/2⌋₀) requires 0 <= N",
+  "effect": "__den_zero: N U V == (if 0<U then 1 else if U<0 then -1 else 0)*(\u230a(\u230a10^N*pi\u230b\u2080)/2\u230b\u2080) requires 0 <= N",
   "justification": "sign of U times half of \u230a10^N\u00b7\u03c0\u230b via Fbm.pi by integer tdiv matching word body; sign and npi callees unproven",
   "category": "callee-unproven",
   "refs": [
@@ -125,7 +125,7 @@
   "line": 22,
   "word": "__quarter_pi",
   "clause": "by-axiom",
-  "effect": "__quarter_pi: N == ⌊(⌊10^N*pi⌋₀)/4⌋₀ requires 0 <= N",
+  "effect": "__quarter_pi: N == \u230a(\u230a10^N*pi\u230b\u2080)/4\u230b\u2080 requires 0 <= N",
   "justification": "quarter of \u230a10^N\u00b7\u03c0\u230b via Fbm.pi by integer tdiv matching word body half_pi then halve; half_pi callee unproven",
   "category": "callee-unproven",
   "refs": [
@@ -138,7 +138,7 @@
   "line": 48,
   "word": "__atan_pos_scaled",
   "clause": "by-axiom",
-  "effect": "__atan_pos_scaled: N U V == ⌊10^N * atan(U/V)⌋₀ requires 0 < U ∧ U < V",
+  "effect": "__atan_pos_scaled: N U V == \u230a10^N * atan(U/V)\u230b\u2080 requires 0 < U \u2227 U < V",
   "justification": "range-reduction identities closable by Mathlib arctan_add/arctan_inv_of_pos/arctan_one/arctan_neg; proof blocked on floor guard-digit composition exactness, fbm_verify whnf timeout, and unproven callee chain",
   "category": "math-unproven",
   "refs": []
@@ -160,7 +160,7 @@
   "line": 66,
   "word": "_atan__scaled",
   "clause": "by-axiom",
-  "effect": "_atan__scaled: N U V == ⌊10^N * atan(U/V)⌋₀ requires V != 0 ∨ U = 0",
+  "effect": "_atan__scaled: N U V == \u230a10^N * atan(U/V)\u230b\u2080 requires V != 0 \u2228 U = 0",
   "justification": "zero/denominator dispatch unproven",
   "category": "math-unproven",
   "refs": []
@@ -197,7 +197,7 @@
   "line": 70,
   "word": "qatan",
   "clause": "by-axiom",
-  "effect": "qatan: U V == ⌊atan(U/V)⌋₀ requires V != 0 ∨ U = 0",
+  "effect": "qatan: U V == \u230aatan(U/V)\u230b\u2080 requires V != 0 \u2228 U = 0",
   "justification": "callee _atan__scaled is unproven",
   "category": "callee-unproven",
   "refs": [
@@ -263,8 +263,6 @@
    "__parts"
   ]
  },
-
-
  {
   "id": "ADM-025",
   "file": "ff/lib/math/atanh.ffp",
@@ -278,8 +276,6 @@
    "_atanh__core_scaled"
   ]
  },
-
-
  {
   "id": "ADM-028",
   "file": "ff/lib/math/atanh.ffp",
@@ -343,7 +339,7 @@
   "line": 10,
   "word": "^^",
   "clause": "by-shape",
-  "effect": "^^: A B == T requires 0 <= A ∧ 0 <= B",
+  "effect": "^^: A B == T requires 0 <= A \u2227 0 <= B",
   "justification": "nested-times composer change open; hyperoperation spelling unimplemented",
   "category": "spec-missing",
   "refs": [
@@ -356,7 +352,7 @@
   "line": 11,
   "word": "^^^",
   "clause": "by-shape",
-  "effect": "^^^: A B == P requires 0 <= A ∧ 0 <= B",
+  "effect": "^^^: A B == P requires 0 <= A \u2227 0 <= B",
   "justification": "nested-times composer change open; hyperoperation spelling unimplemented",
   "category": "spec-missing",
   "refs": [
@@ -433,7 +429,7 @@
   "word": "__(powmod_loop)",
   "clause": "by-axiom",
   "effect": "__(powmod_loop): ACC A D == ACC2",
-  "justification": "modular exponentiation loop step; n lives on the queue (unmodeled); zero branch returns the accumulator unreduced, valid under __powmod domain excluding zero-exponent modulus ±1; result not provable",
+  "justification": "modular exponentiation loop step; n lives on the queue (unmodeled); zero branch returns the accumulator unreduced, valid under __powmod domain excluding zero-exponent modulus \u00b11; result not provable",
   "category": "queue-unmodeled",
   "refs": []
  },
@@ -443,7 +439,7 @@
   "line": 31,
   "word": "__powmod",
   "clause": "by-axiom",
-  "effect": "__powmod: N D A == N R requires 0 <= D ∧ N != 0 ∧ (D != 0 ∨ N*N != 1) ensures R = (A^D)%N",
+  "effect": "__powmod: N D A == N R requires 0 <= D \u2227 N != 0 \u2227 (D != 0 \u2228 N*N != 1) ensures R = (A^D)%N",
   "justification": "modular exponentiation loop; callee __(powmod_loop) admitted (loop step unproven)",
   "category": "callee-unproven",
   "refs": [
@@ -776,17 +772,6 @@
   ]
  },
  {
-  "id": "ADM-070",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 12,
-  "word": "reduce!",
-  "clause": "by-axiom",
-  "effect": "reduce!: ..E [A B -- C] == reduce([A B -- C], ..E) requires 1 <= #E",
-  "justification": "fold induction over the quotation body is not automated",
-  "category": "prover-gap",
-  "refs": []
- },
- {
   "id": "ADM-071",
   "file": "ff/lib/seq/seq.ffp",
   "line": 15,
@@ -800,28 +785,15 @@
   ]
  },
  {
-  "id": "ADM-073",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 17,
-  "word": "reduce_r!",
-  "clause": "by-axiom",
-  "effect": "reduce_r!: ..E [A B -- C] == reduce([A B -- C], ..E) requires 2 <= #E",
-  "justification": "reduce_r! self recursion is unproven",
-  "category": "self-recursion",
-  "refs": []
- },
- {
   "id": "ADM-074",
   "file": "ff/lib/seq/seq.ffp",
   "line": 18,
   "word": "foldr!",
   "clause": "by-axiom",
   "effect": "foldr!: ..E [A B -- C] Z == foldr([A B -- C], ..E, Z)",
-  "justification": "reduce_r! callee unproven; branch/pushtop composition over its requires not automated",
-  "category": "callee-unproven",
-  "refs": [
-   "reduce_r!"
-  ]
+  "justification": "branch/pushtop arm composition stalled after callee reduce_r! proven; split-arm composition over pushtop requires not automated",
+  "category": "prover-gap",
+  "refs": []
  },
  {
   "id": "ADM-076",
@@ -830,11 +802,9 @@
   "word": "reduce_l!",
   "clause": "by-axiom",
   "effect": "reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E",
-  "justification": "parked reverse! no contract; left fold composed through right-fold helper; reduce_r! callee unproven",
-  "category": "callee-unproven",
-  "refs": [
-   "reduce_r!"
-  ]
+  "justification": "parked reverse! no contract; left fold composed through right-fold helper; arm composition stalled",
+  "category": "prover-gap",
+  "refs": []
  },
  {
   "id": "ADM-077",
@@ -948,11 +918,9 @@
   "word": "sum!",
   "clause": "by-axiom",
   "effect": "sum!: ..E == sum(..E) requires 1 <= #E",
-  "justification": "reduce! callee unproven; root ADM-070 fold induction over quotation body not automated",
-  "category": "callee-unproven",
-  "refs": [
-   "reduce!"
-  ]
+  "justification": "reduce! callee proven; sum! word head Spec cannot compose exact callee framed; prover-gap",
+  "category": "prover-gap",
+  "refs": []
  },
  {
   "id": "ADM-087",
