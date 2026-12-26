@@ -1,0 +1,21 @@
+# Tasks: private-effect-policy
+
+## 1. Taint report
+
+- [ ] 1.1 Produce a `#print axioms` report per public word: clean vs modulo-admissions, with the admission set named for each tainted word. Record the baseline in the implementation PR body; clause counts are not accepted as evidence of proven-ness.
+
+## 2. Sqrt discharge
+
+- [ ] 2.1 Discharge `__base`/`__next` in `ff/lib/math/sqrt.ffp` by strong induction on n/4, porting the `lean-proof/outputs/Isqrt.lean` reference. Both `@assume` spellings disappear by proof, and `isqrt`/`isqrtrem`/`nsqrt` become genuinely proven or their remaining blocker is named exactly.
+
+## 3. Force-unfold rule
+
+- [ ] 3.1 Change emitter allowance inference so an admitted (`@by-axiom`/`@by-shape`) private word's theorem is never included in any caller's allowance. Callers unfold the private body or fail. Pin the rule: a public word composing through an admitted private helper no longer proves by that route, and the same word proving by unfolding still passes.
+- [ ] 3.2 Disposition every surfaced dependence in preference order: (a) discharge the private word, (b) downgrade the public word to `@by-axiom` naming the private blocker, (c) restructure (inline, move same-file, change algorithm). List each case and its disposition in the implementation PR body. Downgrades are relabeling, not new admissions.
+
+## 4. `@assume` elimination and guide policy
+
+- [ ] 4.1 Remove `@assume` from emitter acceptance, rejected with a clear error naming `@by-axiom` as the only admission spelling. Pin the rejection.
+- [ ] 4.2 Add the EFFECT-GUIDE policy section: every definition states an `@effect`, always written and elaborated; proving a private word's effect is optional and downstream-driven, discharged only when shown to help a downstream public definition; `@by-axiom` is the only admission spelling; public words must not silently rest on private admissions. Remove `@assume` references from the guide.
+- [ ] 4.3 Regen the admissions ledger; remove unused private admissions where ablation (removing the clause changes no public verdict) shows no consumer.
+- [ ] 4.4 Rerun the taint report: no public word's proof term depends on a private admission. Report admissions count before/after, gate result, and pins result in the implementation PR body.
