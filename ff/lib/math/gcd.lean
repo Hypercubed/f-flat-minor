@@ -70,6 +70,14 @@ theorem fbm_gcd_zero_right (X : Int) (h : 0 ≤ X) : Fbm.gcd X 0 = X := by
   simp only [Int.natAbs_zero]
   rw [e, e2]
 
+theorem fbm_abs_ite (x : Int) : |x| = if x < 0 then -x else x := by
+  by_cases h : x < 0
+  · rw [abs_of_neg h]; simp [h]
+  · have h2 : 0 ≤ x := by omega
+    rw [abs_of_nonneg h2]; simp [h]
+
+theorem fbm_abs_mul_rev (a b : Int) : |a| * |b| = |a * b| := by rw [abs_mul]
+
 macro "gcd_t_proof" : tactic => `(tactic| fbm_unscoped (
   have key : ∀ (m : Nat) (A B : Int) (qq : Stack), 0 ≤ A → 0 < B → (A.natAbs + 2*B.natAbs) = m →
     Spec (_x5f__tProg lit0)
