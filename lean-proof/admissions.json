@@ -730,22 +730,9 @@
   "word": "reduce_l!",
   "clause": "by-axiom",
   "effect": "reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E",
-  "justification": "reverse! callee proven; left fold composed through right-fold helper; arm composition stalled",
+  "justification": "compose callee inlined cons cons append two defs entries so effect post d=defs unreachable (Spec.cons post defs++bodies); compose_effect by-shape vacuous cannot pin composed quotation; head-callee automation stalls arm composition; hand composition stalls on defs falsehood; blocker exact no discharge claimed",
   "category": "prover-gap",
   "refs": []
- },
- {
-  "id": "ADM-077",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 21,
-  "word": "foldl!",
-  "clause": "by-axiom",
-  "effect": "foldl!: ..E [A B -- C] Z == foldl([A B -- C], ..E, Z)",
-  "justification": "reduce_l! callee unproven",
-  "category": "callee-unproven",
-  "refs": [
-   "reduce_l!"
-  ]
  },
  {
   "id": "ADM-078",
@@ -809,8 +796,8 @@
   "word": "foldl",
   "clause": "by-axiom",
   "effect": "foldl: [..A] Z [A B -- C] == foldl([A B -- C], ..A, Z)",
-  "justification": "foldl! callee is unproven",
-  "category": "callee-unproven",
+  "justification": "foldl! callee proven; foldl word head cons/compose conses grow defs beyond effect post d=defs; head Spec cannot compose exact callee framed; prover-gap",
+  "category": "prover-gap",
   "refs": [
    "foldl!"
   ]

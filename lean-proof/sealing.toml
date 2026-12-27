@@ -155,7 +155,9 @@ debt = 5
 [[file]]
 path = "ff/lib/seq/seq.ffp"
 mode = "audit"
-debt = 12
+debt = 13
+
+# seq-left foldl! discharge 2026-12-27: measured audit debt 13 (was 12) after foldl! hand branch-arm proof composing admitted reduce_l! callee axiom; leak is the branchProg peel forced by the pushtop arm composition (branch effect cannot compose the pushtop arm framed; pushtop is frame-sensitive); measured leak, recorded not silenced until the arm composes only direct callees.
 
 # batch-fold2 fold-chain discharge 2026-12-26: measured audit debt 9 (was 5) after reduce!/reduce_r! hand-induction proofs; leaks are sealed-Prog peels (loopProg/timesProg/branchProg shuffles) forced by the fold-op quotation slot that times/loop/branch effect theorems cannot compose; measured leak, recorded not silenced.
 
