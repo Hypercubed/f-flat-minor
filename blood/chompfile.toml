@@ -60,10 +60,18 @@ validation = 'none'
 display = 'status-only'
 run = '''
   if [ -f ${DEP%.*}.ffp ]; then
-    ../shell/ff-run.sh --quiet --run blood ${DEP%.*}.ffp | diff --ignore-trailing-space -q - > /dev/null 2>&1 $DEP && ${{CHECK}};
+    if ../shell/ff-run.sh --quiet --run blood ${DEP%.*}.ffp | diff --ignore-trailing-space -q - > /dev/null 2>&1 $DEP; then
+      ${{CHECK}};
+    else
+      exit 1;
+    fi
   fi
   if [ -f ${DEP%.*}.ff ]; then
-    cat ${DEP%.*}.ff | ${{BIN}} | diff --ignore-trailing-space -q - > /dev/null 2>&1 $DEP && ${{CHECK}};
+    if cat ${DEP%.*}.ff | ${{BIN}} | diff --ignore-trailing-space -q - > /dev/null 2>&1 $DEP; then
+      ${{CHECK}};
+    else
+      exit 1;
+    fi
   fi
 '''
 
