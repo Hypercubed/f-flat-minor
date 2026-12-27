@@ -28,6 +28,7 @@ Runners:
   go
   racket
   cpp
+  blood
 
 Preprocessors:
   go

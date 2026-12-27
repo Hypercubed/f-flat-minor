@@ -26,7 +26,7 @@ print_command() {
 
 is_runner() {
   case "${1-}" in
-    python|ruby|dart|deno|node|bun|go|racket|cpp) return 0 ;;
+    python|ruby|dart|deno|node|bun|go|racket|cpp|blood) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -97,6 +97,15 @@ ff_interpret() {
   case "$runner" in
     python)
       runner_cmd=(python3 "$REPO_ROOT/python/execute.py")
+      if [ "$input" = "-" ]; then
+        print_command "${runner_cmd[@]}"
+        exec "${runner_cmd[@]}"
+      fi
+      print_command cat "$input" "|" "${runner_cmd[@]}"
+      cat "$input" | "${runner_cmd[@]}"
+      ;;
+    blood)
+      runner_cmd=("$REPO_ROOT/blood/fbm")
       if [ "$input" = "-" ]; then
         print_command "${runner_cmd[@]}"
         exec "${runner_cmd[@]}"

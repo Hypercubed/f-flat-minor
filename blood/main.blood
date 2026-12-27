@@ -1,0 +1,789 @@
+// A basic F♭m (f-flat-minor) source interpreter, written in Blood.
+//
+// This is a port of the Python reference interpreter (`python/execute.py`).
+// It reads F♭m source from standard input and runs it on an integer stack.
+// Integers are arbitrary precision (`std.bigint.BigInt`).
+namespace fbm;
+
+/// One F♭m token: a big integer or a word/symbol.
+pub enum Tok {
+    Num(std.bigint.BigInt)
+    Sym(str)
+}
+
+/// The result of one interpreter run.
+pub struct Outcome {
+    pub output: str
+    pub ok: bool
+}
+
+/// Last system-op id (system ops are numbered 0..=SYSTEM_LAST, in the same
+/// order as the Python interpreter's `defineSystem` calls).
+priv const SYSTEM_LAST: u64 = 32
+
+/// Interpreter state: data stack, token queue, word table and definitions.
+pub struct Machine {
+    pub stack: Vec<std.bigint.BigInt>
+    pub queue: std.VecDeque<Tok>
+    pub ops: Map<str, std.bigint.BigInt>
+    pub defs: Map<std.bigint.BigInt, Vec<Tok>>
+    pub next_op: std.bigint.BigInt
+    pub out: std.bytes.Bytes
+    pub rng: u64
+    pub failed: bool
+}
+
+pub fn Machine.new() -> Machine {
+    let m = Machine {
+        stack: Vec.new<std.bigint.BigInt>(),
+        queue: std.VecDeque.new<Tok>(),
+        ops: Map.new<str, std.bigint.BigInt>(),
+        defs: Map.new<std.bigint.BigInt, Vec<Tok>>(),
+        next_op: std.bigint.BigInt.zero(),
+        out: std.bytes.Bytes.new(),
+        rng: 0x9E37_79B9_7F4A_7C15,
+        failed: false,
+    }
+    register_system_ops(mut m)
+    m
+}
+
+fn zero() -> std.bigint.BigInt {
+    std.bigint.BigInt.zero()
+}
+
+fn one() -> std.bigint.BigInt {
+    std.bigint.BigInt.one()
+}
+
+/// Returns `x` as a non-negative `u64`, or `None` when it does not fit.
+fn as_u64(x: std.bigint.BigInt) -> Option<u64> {
+    let v: u64 = x.to_u64_checked() catch { std.Overflow { .. } => return .None }
+    .Some(v)
+}
+
+/// Registers a system word name, keeping the Python interpreter's ids.
+fn register_system_ops(mut m: Machine) {
+    sys_name(mut m, "nop")
+    sys_name(mut m, "eval")
+    sys_name(mut m, "putc")
+    sys_name(mut m, "putn")
+    sys_name(mut m, "drop")
+    sys_name(mut m, "q<")
+    sys_name(mut m, "q>")
+    sys_name(mut m, "clock")
+    sys_name(mut m, "clr")
+    sys_name(mut m, "rand")
+    sys_name(mut m, "dup")
+    sys_name(mut m, "depth")
+    sys_name(mut m, "swap")
+    sys_name(mut m, "%")
+    sys_name(mut m, "(")
+    sys_name(mut m, ")")
+    sys_name(mut m, "*")
+    sys_name(mut m, "+")
+    sys_name(mut m, "cons")
+    sys_name(mut m, "-")
+    sys_name(mut m, ".")
+    sys_name(mut m, "/")
+    sys_name(mut m, ":")
+    sys_name(mut m, "<<")
+    sys_name(mut m, ">>")
+    sys_name(mut m, "<")
+    sys_name(mut m, "=")
+    sys_name(mut m, ">")
+    sys_name(mut m, "?")
+    sys_name(mut m, "^")
+    sys_name(mut m, "|")
+    sys_name(mut m, "&")
+    sys_name(mut m, "~")
+}
+
+fn sys_name(mut m: Machine, name: str) {
+    let id: std.bigint.BigInt = intern(mut m, name)
+    m.ops.insert(std.text.lower(name), id)
+}
+
+/// Gets the id for a word name, assigning the next free id when it is new.
+fn intern(mut m: Machine, name: str) -> std.bigint.BigInt {
+    let key: str = std.text.lower(name)
+    let existing: Option<std.bigint.BigInt> = m.ops.lookup(key)
+    match existing {
+        .Some(id) => id,
+        .None => {
+            let id: std.bigint.BigInt = m.next_op.clone()
+            m.next_op = std.bigint.BigInt.add(m.next_op, one())
+            m.ops.insert(key, id.clone())
+            id
+        },
+    }
+}
+
+/// Appends an error line to the output and marks the run as failed.
+fn set_error(mut m: Machine, msg: str) -> bool {
+    m.out.push_str(msg)
+    m.out.push_byte('\n')
+    m.failed = true
+    false
+}
+
+fn tok_is(t: Tok, name: str) -> bool {
+    match t {
+        .Sym(s) => s == name,
+        .Num(_) => false,
+    }
+}
+
+fn is_space(b: u8) -> bool {
+    b == ' ' || b == '\n' || b == '\r' || b == '\t' || b == 11 || b == 12
+}
+
+/// Splits source text on white space and classifies each token.
+pub fn tokenize(source: str) -> Vec<Tok> {
+    let out: Vec<Tok> = Vec.new<Tok>()
+    let n: u64 = source.len()
+    let i: u64 = 0
+    while i < n {
+        while i < n && is_space(source.byte(i)) {
+            i += 1
+        }
+        if i >= n {
+            break
+        }
+        let start: u64 = i
+        while i < n && !is_space(source.byte(i)) {
+            i += 1
+        }
+        out.push(token_of(source[start..i].clone()))
+    }
+    out
+}
+
+/// Makes a numeric token when the text is an integer, else a symbol token.
+pub fn token_of(raw: str) -> Tok {
+    let cleaned: str = raw.replace("_", "")
+    if cleaned.len() > 0 {
+        let parsed: Option<std.bigint.BigInt> = parse_int(cleaned)
+        if parsed is .Some(v) {
+            return Tok.Num(v)
+        }
+    }
+    Tok.Sym(raw.clone())
+}
+
+fn parse_int(s: str) -> Option<std.bigint.BigInt> {
+    let v: std.bigint.BigInt = std.bigint.BigInt.parse(s) catch { std.Malformed { .. } => return .None }
+    .Some(v)
+}
+
+fn hex_digit(b: u8) -> i64 {
+    if b >= '0' && b <= '9' {
+        (b - '0').to_i64()
+    } else if b >= 'a' && b <= 'f' {
+        (b - 'a').to_i64() + 10
+    } else if b >= 'A' && b <= 'F' {
+        (b - 'A').to_i64() + 10
+    } else {
+        -1
+    }
+}
+
+fn escape_code(c: u8) -> i64 {
+    if c == '0' {
+        0
+    } else if c == 'b' {
+        8
+    } else if c == 't' {
+        9
+    } else if c == 'n' {
+        10
+    } else if c == 'v' {
+        11
+    } else if c == 'f' {
+        12
+    } else if c == 'r' {
+        13
+    } else if c == 's' {
+        32
+    } else if c == '\'' {
+        39
+    } else if c == '"' {
+        34
+    } else if c == '\\' {
+        92
+    } else {
+        -1
+    }
+}
+
+/// Decodes one UTF-8 scalar at byte offset `i`; returns (code point, bytes).
+fn decode_utf8(s: str, i: u64) -> (u64, u64) {
+    let b: u8 = s.byte(i)
+    let n: u64 = s.len()
+    if b < 0x80 {
+        (b.to_u64(), 1)
+    } else if b < 0xE0 && i + 1 < n {
+        let cp: u64 = ((b & 0x1F).to_u64() << 6) | (s.byte(i + 1) & 0x3F).to_u64()
+        (cp, 2)
+    } else if b < 0xF0 && i + 2 < n {
+        let cp: u64 = ((b & 0x0F).to_u64() << 12)
+            | ((s.byte(i + 1) & 0x3F).to_u64() << 6)
+            | (s.byte(i + 2) & 0x3F).to_u64()
+        (cp, 3)
+    } else if b < 0xF8 && i + 3 < n {
+        let cp: u64 = ((b & 0x07).to_u64() << 18)
+            | ((s.byte(i + 1) & 0x3F).to_u64() << 12)
+            | ((s.byte(i + 2) & 0x3F).to_u64() << 6)
+            | (s.byte(i + 3) & 0x3F).to_u64()
+        (cp, 4)
+    } else {
+        (b.to_u64(), 1)
+    }
+}
+
+/// Pushes the code points of an unescaped F♭m string literal onto the stack.
+fn push_string(mut m: Machine, body: str) {
+    let n: u64 = body.len()
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = body.byte(i)
+        let advanced: bool = false
+        if b == '\\' && i + 1 < n {
+            let c: u8 = body.byte(i + 1)
+            if (c == 'u' || c == 'U') {
+                let digits: u64 = if c == 'u' { 4 } else { 8 }
+                if i + 2 + digits <= n {
+                    let cp: u64 = 0
+                    let ok: bool = true
+                    let k: u64 = 0
+                    while k < digits {
+                        let h: i64 = hex_digit(body.byte(i + 2 + k))
+                        if h < 0 {
+                            ok = false
+                            break
+                        }
+                        cp = cp * 16 + h.to_u64()
+                        k += 1
+                    }
+                    if ok {
+                        m.stack.push(std.bigint.BigInt.from_u64(cp))
+                        i += 2 + digits
+                        advanced = true
+                    }
+                }
+            }
+            if !advanced {
+                let mapped: i64 = escape_code(c)
+                if mapped >= 0 {
+                    m.stack.push(std.bigint.BigInt.from_u64(mapped.to_u64()))
+                    i += 2
+                    advanced = true
+                }
+            }
+            if !advanced {
+                // Unknown escape: keep the backslash, then re-read the next byte.
+                m.stack.push(std.bigint.BigInt.from_u64(92))
+                i += 1
+                advanced = true
+            }
+        }
+        if !advanced {
+            let (cp, adv): (u64, u64) = decode_utf8(body, i)
+            m.stack.push(std.bigint.BigInt.from_u64(cp))
+            i += adv
+        }
+    }
+}
+
+fn push_utf8(mut m: Machine, cp: u64) {
+    if cp < 0x80 {
+        m.out.push_byte(cp.to_u8())
+    } else if cp < 0x800 {
+        m.out.push_byte((0xC0 | (cp >> 6)).to_u8())
+        m.out.push_byte((0x80 | (cp & 0x3F)).to_u8())
+    } else if cp < 0x10000 {
+        m.out.push_byte((0xE0 | (cp >> 12)).to_u8())
+        m.out.push_byte((0x80 | ((cp >> 6) & 0x3F)).to_u8())
+        m.out.push_byte((0x80 | (cp & 0x3F)).to_u8())
+    } else {
+        m.out.push_byte((0xF0 | (cp >> 18)).to_u8())
+        m.out.push_byte((0x80 | ((cp >> 12) & 0x3F)).to_u8())
+        m.out.push_byte((0x80 | ((cp >> 6) & 0x3F)).to_u8())
+        m.out.push_byte((0x80 | (cp & 0x3F)).to_u8())
+    }
+}
+
+fn pop_int(mut m: Machine) -> std.bigint.BigInt {
+    m.stack.pop() ?? zero()
+}
+
+@overflow(wrap)
+fn rng_next(seed: u64) -> u64 {
+    seed * 6364136223846793005 + 1442695040888963407
+}
+
+fn clock_seconds() -> i64 needs { std.sys.Clock } {
+    std.time.wall_ns() / 1_000_000_000
+}
+
+/// Executes one token from the front of the queue.
+fn step(mut m: Machine) -> bool needs { std.sys.Clock } {
+    let tok: Tok = m.queue.pop_front() ?? Tok.Sym("")
+    match tok {
+        .Num(v) => {
+            m.stack.push(v)
+            true
+        }
+        .Sym(s) => step_sym(mut m, s),
+    }
+}
+
+fn step_sym(mut m: Machine, s: str) -> bool needs { std.sys.Clock } {
+    // `.foo` tokens are ignored (same as the Python interpreter).
+    if s.len() > 1 && s.byte(0) == '.' {
+        return true
+    }
+    // `[thing]` pushes a reference to the word `thing`.
+    if s.len() > 2 && s.byte(0) == '[' && s.byte(s.len() - 1) == ']' {
+        let inner: str = s[1..s.len() - 1].clone()
+        let id: std.bigint.BigInt = intern(mut m, inner)
+        m.stack.push(id)
+        return true
+    }
+    // `'...'` pushes each code point of the string.
+    if s.len() > 0 && s.byte(0) == '\'' {
+        let body: str = if s.len() > 1 && s.byte(s.len() - 1) == '\'' {
+            s[1..s.len() - 1].clone()
+        } else {
+            s[1..].clone()
+        }
+        push_string(mut m, body)
+        return true
+    }
+    // `name:` pushes the word id and schedules `:` to collect the definition.
+    if s.len() > 1 && s.byte(s.len() - 1) == ':' {
+        let name: str = s[0..s.len() - 1].clone()
+        let id: std.bigint.BigInt = intern(mut m, name)
+        m.stack.push(id)
+        m.queue.push_front(Tok.Sym(":"))
+        return true
+    }
+    // `[` starts an anonymous quotation.
+    if s == "[" {
+        let id: std.bigint.BigInt = m.next_op.clone()
+        m.next_op = std.bigint.BigInt.add(m.next_op, one())
+        let body: Vec<Tok> = Vec.new<Tok>()
+        let depth: u64 = 1
+        while !m.queue.is_empty() && depth > 0 {
+            let t: Tok = m.queue.pop_front() ?? Tok.Sym("")
+            if tok_is(t, "]") {
+                depth -= 1
+            } else if tok_is(t, "[") {
+                depth += 1
+            }
+            if depth > 0 {
+                body.push(t)
+            }
+        }
+        m.defs.insert(id.clone(), body)
+        m.stack.push(id)
+        return true
+    }
+    // `/* ... */` block comment.
+    if s == "/*" {
+        while !m.queue.is_empty() {
+            let t: Tok = m.queue.pop_front() ?? Tok.Sym("")
+            if tok_is(t, "*/") {
+                break
+            }
+        }
+        return true
+    }
+    // Otherwise a word: look it up and call it.
+    let name: str = std.text.lower(s)
+    let found: Option<std.bigint.BigInt> = m.ops.lookup(name)
+    match found {
+        .Some(id) => call_id(mut m, id),
+        .None => set_error(mut m, "undefined word: $name"),
+    }
+}
+
+/// Calls a word by id: a system op when id <= SYSTEM_LAST, else a user word.
+fn call_id(mut m: Machine, id: std.bigint.BigInt) -> bool needs { std.sys.Clock } {
+    match as_u64(id) {
+        .Some(v) => {
+            if v <= SYSTEM_LAST {
+                call_system(mut m, v)
+            } else {
+                call_user(mut m, id)
+            }
+        }
+        .None => call_user(mut m, id),
+    }
+}
+
+fn call_user(mut m: Machine, id: std.bigint.BigInt) -> bool {
+    let found: Option<Vec<Tok>> = m.defs.lookup(id)
+    match found {
+        .None => {
+            let msg: str = "undefined user call ${id}"
+            set_error(mut m, msg)
+        }
+        .Some(body) => {
+            let i: u64 = body.len()
+            while i > 0 {
+                i -= 1
+                let t: Tok = body.get_cloned(i) ?? Tok.Sym("")
+                m.queue.push_front(t)
+            }
+            true
+        },
+    }
+}
+
+fn dup_top(mut m: Machine) -> bool {
+    let n: u64 = m.stack.len()
+    if n == 0 {
+        return set_error(mut m, "stack underflow: dup")
+    }
+    let v: std.bigint.BigInt = m.stack.get_cloned(n - 1) ?? zero()
+    m.stack.push(v)
+    true
+}
+
+fn op_swap(mut m: Machine) -> bool {
+    if m.stack.len() < 2 {
+        return set_error(mut m, "stack underflow: swap")
+    }
+    let a: std.bigint.BigInt = pop_int(mut m)
+    let b: std.bigint.BigInt = pop_int(mut m)
+    m.stack.push(a)
+    m.stack.push(b)
+    true
+}
+
+fn op_stash(mut m: Machine) -> bool {
+    let l: u64 = m.stack.len()
+    let i: u64 = 0
+    while i < l {
+        let v: std.bigint.BigInt = m.stack.get_cloned(i) ?? zero()
+        m.queue.push_back(Tok.Num(v))
+        i += 1
+    }
+    m.stack.clear()
+    m.queue.push_back(Tok.Num(std.bigint.BigInt.from_u64(l)))
+    true
+}
+
+fn op_fetch(mut m: Machine) -> bool {
+    let ltok: Tok = m.queue.pop_back() ?? Tok.Sym("")
+    let l: u64 = match ltok {
+        .Num(v) => as_u64(v) ?? 0,
+        .Sym(_) => 0,
+    }
+    let tmp: Vec<std.bigint.BigInt> = Vec.new<std.bigint.BigInt>()
+    let k: u64 = 0
+    while k < l {
+        let t: Tok = m.queue.pop_back() ?? Tok.Sym("")
+        match t {
+            .Num(v) => tmp.push(v),
+            .Sym(_) => {},
+        }
+        k += 1
+    }
+    let ns: Vec<std.bigint.BigInt> = Vec.with_capacity(m.stack.len() + l)
+    while tmp.len() > 0 {
+        ns.push(tmp.pop() ?? zero())
+    }
+    let i: u64 = 0
+    while i < m.stack.len() {
+        ns.push(m.stack.get_cloned(i) ?? zero())
+        i += 1
+    }
+    m.stack = ns
+    true
+}
+
+fn op_mark(mut m: Machine) -> bool {
+    let o: std.bigint.BigInt = pop_int(mut m)
+    let is_sys: bool = match as_u64(o) {
+        .Some(v) => v <= SYSTEM_LAST,
+        .None => false,
+    }
+    if is_sys || m.defs.contains(o) {
+        return set_error(mut m, "User word already defined")
+    }
+    let body: Vec<Tok> = Vec.new<Tok>()
+    while !m.queue.is_empty() {
+        let t: Tok = m.queue.pop_front() ?? Tok.Sym("")
+        if tok_is(t, ";") {
+            break
+        }
+        body.push(t)
+    }
+    m.defs.insert(o, body)
+    true
+}
+
+fn op_cons(mut m: Machine) -> bool {
+    if m.stack.len() < 2 {
+        return set_error(mut m, "stack underflow: cons")
+    }
+    let y: std.bigint.BigInt = pop_int(mut m)
+    let x: std.bigint.BigInt = pop_int(mut m)
+    let id: std.bigint.BigInt = m.next_op.clone()
+    m.next_op = std.bigint.BigInt.add(m.next_op, one())
+    let body: Vec<Tok> = Vec.new<Tok>()
+    body.push(Tok.Num(x))
+    body.push(Tok.Num(y))
+    body.push(Tok.Sym("eval"))
+    m.defs.insert(id.clone(), body)
+    m.stack.push(id)
+    true
+}
+
+fn op_divmod(mut m: Machine, modulo: bool) -> bool {
+    let b: std.bigint.BigInt = pop_int(mut m)
+    let a: std.bigint.BigInt = pop_int(mut m)
+    if b.is_zero() {
+        return set_error(mut m, "division by zero")
+    }
+    let r: std.bigint.BigInt = if modulo {
+        std.bigint.BigInt.rem(a, b) ?? zero()
+    } else {
+        std.bigint.BigInt.div(a, b) ?? zero()
+    }
+    m.stack.push(r)
+    true
+}
+
+fn op_dump(mut m: Machine) -> bool {
+    m.out.push_str("[ ")
+    let i: u64 = 0
+    while i < m.stack.len() {
+        let v: std.bigint.BigInt = m.stack.get_cloned(i) ?? zero()
+        m.out.push_str(std.bigint.BigInt.to_str(v))
+        m.out.push_byte(' ')
+        i += 1
+    }
+    m.out.push_str("]\n")
+    true
+}
+
+fn op_shift(mut m: Machine, left: bool) -> bool {
+    let b: std.bigint.BigInt = pop_int(mut m)
+    let a: std.bigint.BigInt = pop_int(mut m)
+    let bits: u64 = match as_u64(b) {
+        .Some(v) => v,
+        .None => return set_error(mut m, "invalid shift count"),
+    }
+    let r: std.bigint.BigInt = if left {
+        std.bigint.BigInt.shl(a, bits)
+    } else {
+        std.bigint.BigInt.shr(a, bits)
+    }
+    m.stack.push(r)
+    true
+}
+
+fn op_cmp(mut m: Machine, kind: u64) -> bool {
+    let b: std.bigint.BigInt = pop_int(mut m)
+    let a: std.bigint.BigInt = pop_int(mut m)
+    let flag: bool = if kind == 0 {
+        a < b
+    } else if kind == 1 {
+        a == b
+    } else {
+        a > b
+    }
+    m.stack.push(std.bigint.BigInt.from_u64(if flag { 1 } else { 0 }))
+    true
+}
+
+fn op_pow(mut m: Machine) -> bool {
+    let e: std.bigint.BigInt = pop_int(mut m)
+    let base: std.bigint.BigInt = pop_int(mut m)
+    let exp: u64 = match as_u64(e) {
+        .Some(v) => v,
+        .None => return set_error(mut m, "invalid exponent"),
+    }
+    if exp > 4294967295 {
+        return set_error(mut m, "exponent too large")
+    }
+    m.stack.push(std.bigint.BigInt.pow(base, exp.to_u32()))
+    true
+}
+
+fn op_bit(mut m: Machine, kind: u64) -> bool {
+    if kind == 2 {
+        let a: std.bigint.BigInt = pop_int(mut m)
+        m.stack.push(std.bigint.BigInt.bit_not(a))
+        return true
+    }
+    let b: std.bigint.BigInt = pop_int(mut m)
+    let a: std.bigint.BigInt = pop_int(mut m)
+    let r: std.bigint.BigInt = if kind == 0 {
+        std.bigint.BigInt.bit_and(a, b)
+    } else {
+        std.bigint.BigInt.bit_or(a, b)
+    }
+    m.stack.push(r)
+    true
+}
+
+fn op_putc(mut m: Machine) -> bool {
+    let n: std.bigint.BigInt = pop_int(mut m)
+    let cp: u64 = match as_u64(n) {
+        .Some(v) => v,
+        .None => return set_error(mut m, "putc: invalid code point"),
+    }
+    if cp > 0x10FFFF {
+        return set_error(mut m, "putc: invalid code point")
+    }
+    push_utf8(mut m, cp)
+    true
+}
+
+fn op_rand(mut m: Machine) -> bool {
+    let n: std.bigint.BigInt = pop_int(mut m)
+    let bound: u64 = match as_u64(n) {
+        .Some(v) => v,
+        .None => return set_error(mut m, "rand: bound must be positive"),
+    }
+    if bound == 0 {
+        return set_error(mut m, "rand: bound must be positive")
+    }
+    m.rng = rng_next(m.rng)
+    m.stack.push(std.bigint.BigInt.from_u64(m.rng % bound))
+    true
+}
+
+/// Runs one system op by its numeric id.
+fn call_system(mut m: Machine, id: u64) -> bool needs { std.sys.Clock } {
+    match id {
+        0 => true, // nop
+        1 => { // eval
+            let o: std.bigint.BigInt = pop_int(mut m)
+            call_id(mut m, o)
+        }
+        2 => op_putc(mut m),
+        3 => { // putn
+            let n: std.bigint.BigInt = pop_int(mut m)
+            m.out.push_str(std.bigint.BigInt.to_str(n))
+            true
+        }
+        4 => { // drop
+            let _dropped: std.bigint.BigInt = pop_int(mut m)
+            true
+        }
+        5 => { // q<
+            let v: std.bigint.BigInt = pop_int(mut m)
+            m.queue.push_back(Tok.Num(v))
+            true
+        }
+        6 => { // q>
+            let t: Tok = m.queue.pop_back() ?? Tok.Sym("")
+            match t {
+                .Num(v) => {
+                    m.stack.push(v)
+                    true
+                }
+                .Sym(_) => set_error(mut m, "q>: expected a value on the queue"),
+            }
+        }
+        7 => { // clock
+            m.stack.push(std.bigint.BigInt.from_i64(clock_seconds()))
+            true
+        }
+        8 => { // clr
+            m.stack.clear()
+            true
+        }
+        9 => op_rand(mut m),
+        10 => dup_top(mut m),
+        11 => { // depth
+            m.stack.push(std.bigint.BigInt.from_u64(m.stack.len()))
+            true
+        }
+        12 => op_swap(mut m),
+        13 => op_divmod(mut m, true), // %
+        14 => op_stash(mut m), // (
+        15 => op_fetch(mut m), // )
+        16 => { // *
+            let b: std.bigint.BigInt = pop_int(mut m)
+            let a: std.bigint.BigInt = pop_int(mut m)
+            m.stack.push(std.bigint.BigInt.mul(a, b))
+            true
+        }
+        17 => { // +
+            let b: std.bigint.BigInt = pop_int(mut m)
+            let a: std.bigint.BigInt = pop_int(mut m)
+            m.stack.push(std.bigint.BigInt.add(a, b))
+            true
+        }
+        18 => op_cons(mut m),
+        19 => { // -
+            let b: std.bigint.BigInt = pop_int(mut m)
+            let a: std.bigint.BigInt = pop_int(mut m)
+            m.stack.push(std.bigint.BigInt.sub(a, b))
+            true
+        }
+        20 => op_dump(mut m),
+        21 => op_divmod(mut m, false), // /
+        22 => op_mark(mut m), // :
+        23 => op_shift(mut m, true), // <<
+        24 => op_shift(mut m, false), // >>
+        25 => op_cmp(mut m, 0), // <
+        26 => op_cmp(mut m, 1), // =
+        27 => op_cmp(mut m, 2), // >
+        28 => { // ?
+            let o: std.bigint.BigInt = pop_int(mut m)
+            let cond: std.bigint.BigInt = pop_int(mut m)
+            if !cond.is_zero() {
+                call_id(mut m, o)
+            } else {
+                true
+            }
+        }
+        29 => op_pow(mut m),
+        30 => op_bit(mut m, 1), // |
+        31 => op_bit(mut m, 0), // &
+        32 => op_bit(mut m, 2), // ~
+        _ => set_error(mut m, "undefined system call"),
+    }
+}
+
+fn run(mut m: Machine) -> bool needs { std.sys.Clock } {
+    while !m.queue.is_empty() {
+        if !step(mut m) {
+            return false
+        }
+    }
+    true
+}
+
+/// Tokenizes and runs F♭m source text, returning the captured output.
+pub fn run_source(source: str) -> Outcome needs { std.sys.Clock } {
+    let m = Machine.new()
+    let toks: Vec<Tok> = tokenize(source)
+    let i: u64 = 0
+    while i < toks.len() {
+        let t: Tok = toks.get_cloned(i) ?? Tok.Sym("")
+        m.queue.push_back(t)
+        i += 1
+    }
+    run(mut m)
+    let text: str = m.out.to_str() ?? ""
+    Outcome { output: text, ok: !m.failed }
+}
+
+/// Reads F♭m source from standard input, runs it and writes the output.
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let raw: std.bytes.Bytes = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+        let source: str = raw.to_str()?
+        let outcome: Outcome = run_source(source)
+        std.sys.Stdio.write_out(outcome.output)?
+        if outcome.ok { 0 } else { 1 }
+    }
+}

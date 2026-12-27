@@ -28,6 +28,7 @@ Runners:
   go
   racket
   cpp
+  blood
 
 Input:
   Use a .ff file for direct interpretation, or '-' to read from stdin.

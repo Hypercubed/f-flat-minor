@@ -39,6 +39,7 @@ deps = [
   ':test:node',
   ':test:python',
   ':test:ruby',
+  ':test:blood',
   # ':test:ghc',
   # ':test:assemblyscript',
 ]
@@ -103,6 +104,7 @@ deps = [
   'build:rust',
   'build:bun',
   'build:node',
+  'build:blood',
 ]
 validation = 'none'
 serial = true
@@ -121,9 +123,9 @@ run = '''
     'cat ./ff/example.ff | ./python/execute.py' -n python\
     './deno/build/ff-execute ./ff/example.ffb' -n deno\
     'cat ./ff/example.ff | ./ruby/execute.rb' -n ruby\
+    './blood/fbm < ./ff/example.ff' -n blood\
     './racket/build/example' -n racket\
-    './ghc/build/ff' -n ghc\
-    'cd assemblyscript && cat ../ff/example.ff | node --no-warnings ./js/run.js' -n assemblyscript
+    './ghc/build/ff' -n ghc
 '''
 # './wolfram/example.wls' -n wolfram\
 
@@ -164,6 +166,7 @@ deps = [
   'build:rust',
   'build:bun',
   'build:node',
+  'build:blood',
 ]
 validation = 'none'
 serial = true
@@ -178,6 +181,7 @@ run = '''
     "./shell/ff run --run dart $MATCH" -n dart\
     "./shell/ff run --run python $MATCH" -n python\
     "./shell/ff run --run ruby $MATCH" -n ruby\
+    "./shell/ff run --run blood $MATCH" -n blood\
     "./shell/ff run --run racket $MATCH" -n racket
 '''
 
