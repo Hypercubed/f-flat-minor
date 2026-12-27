@@ -724,52 +724,15 @@
   ]
  },
  {
-  "id": "ADM-071",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 15,
-  "word": "last!",
-  "clause": "by-axiom",
-  "effect": "last!: ..E L == L",
-  "justification": "frame-clearing composition is not automated",
-  "category": "prover-gap",
-  "refs": [
-   "not"
-  ]
- },
- {
-  "id": "ADM-074",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 18,
-  "word": "foldr!",
-  "clause": "by-axiom",
-  "effect": "foldr!: ..E [A B -- C] Z == foldr([A B -- C], ..E, Z)",
-  "justification": "branch/pushtop arm composition stalled after callee reduce_r! proven; split-arm composition over pushtop requires not automated",
-  "category": "prover-gap",
-  "refs": []
- },
- {
   "id": "ADM-076",
   "file": "ff/lib/seq/seq.ffp",
   "line": 20,
   "word": "reduce_l!",
   "clause": "by-axiom",
   "effect": "reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E",
-  "justification": "parked reverse! no contract; left fold composed through right-fold helper; arm composition stalled",
+  "justification": "compose callee inlined cons cons append two defs entries so effect post d=defs unreachable (Spec.cons post defs++bodies); compose_effect by-shape vacuous cannot pin composed quotation; head-callee automation stalls arm composition; hand composition stalls on defs falsehood; blocker exact no discharge claimed",
   "category": "prover-gap",
   "refs": []
- },
- {
-  "id": "ADM-077",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 21,
-  "word": "foldl!",
-  "clause": "by-axiom",
-  "effect": "foldl!: ..E [A B -- C] Z == foldl([A B -- C], ..E, Z)",
-  "justification": "reduce_l! callee unproven; upstream parked reverse! no contract",
-  "category": "callee-unproven",
-  "refs": [
-   "reduce_l!"
-  ]
  },
  {
   "id": "ADM-078",
@@ -778,7 +741,7 @@
   "word": "map",
   "clause": "by-shape",
   "effect": "map: [..A] [A -- B] == [..B]",
-  "justification": "output is a newly-created quotation (mapped sequence)",
+  "justification": "output quotation element '[..B]' cannot appear in the outputs at statement elaboration; no theorem emitted; rungs 1-3 stop before proof; no seq notation changes allowed; parked callees map!/__map give no contract; blocker named exactly, no discharge claimed",
   "category": "shape-notation",
   "refs": []
  },
@@ -822,11 +785,9 @@
   "word": "foldr",
   "clause": "by-axiom",
   "effect": "foldr: [..A] Z [A B -- C] == foldr([A B -- C], ..A, Z)",
-  "justification": "foldr! callee is unproven",
-  "category": "callee-unproven",
-  "refs": [
-   "foldr!"
-  ]
+  "justification": "foldr! callee proven; foldr word head Spec cannot compose exact callee framed; prover-gap",
+  "category": "prover-gap",
+  "refs": []
  },
  {
   "id": "ADM-083",
@@ -835,8 +796,8 @@
   "word": "foldl",
   "clause": "by-axiom",
   "effect": "foldl: [..A] Z [A B -- C] == foldl([A B -- C], ..A, Z)",
-  "justification": "foldl! callee is unproven",
-  "category": "callee-unproven",
+  "justification": "foldl! callee proven; foldl word head cons/compose conses grow defs beyond effect post d=defs; head Spec cannot compose exact callee framed; prover-gap",
+  "category": "prover-gap",
   "refs": [
    "foldl!"
   ]
@@ -848,7 +809,7 @@
   "word": "reverse",
   "clause": "by-shape",
   "effect": "reverse: [..E] == [..V]",
-  "justification": "output is a newly-created quotation (reversed sequence)",
+  "justification": "output quotation element '[..V]' cannot appear in the outputs at statement elaboration; no theorem emitted; rungs 1-3 stop before proof; callee reverse! contract proven but statement elaboration still blocked quotation outputs; no seq notation changes allowed; blocker named exactly, no discharge claimed",
   "category": "shape-notation",
   "refs": []
  },
@@ -859,58 +820,8 @@
   "word": "filter",
   "clause": "by-shape",
   "effect": "filter: [..A] [A -- B] == [..B]",
-  "justification": "output is a newly-created quotation (filtered sequence)",
+  "justification": "output quotation element '[..B]' cannot appear in the outputs at statement elaboration; no theorem emitted; rungs 1-3 stop before proof; no seq notation changes allowed; parked callees filter!/__filter give no contract; blocker named exactly, no discharge claimed",
   "category": "shape-notation",
   "refs": []
- },
- {
-  "id": "ADM-086",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 39,
-  "word": "sum!",
-  "clause": "by-axiom",
-  "effect": "sum!: ..E == sum(..E) requires 1 <= #E",
-  "justification": "reduce! callee proven; sum! word head Spec cannot compose exact callee framed; prover-gap",
-  "category": "prover-gap",
-  "refs": []
- },
- {
-  "id": "ADM-087",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 40,
-  "word": "product!",
-  "clause": "by-axiom",
-  "effect": "product!: ..E == product(..E)",
-  "justification": "foldr! callee unproven; missing foldrFn-mul bridge new machinery",
-  "category": "callee-unproven",
-  "refs": [
-   "foldr!"
-  ]
- },
- {
-  "id": "ADM-088",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 42,
-  "word": "sum",
-  "clause": "by-axiom",
-  "effect": "sum: [..A] == sum(..A)",
-  "justification": "foldr callee unproven; missing foldrFn-add bridge new machinery",
-  "category": "callee-unproven",
-  "refs": [
-   "foldr"
-  ]
- },
- {
-  "id": "ADM-089",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 43,
-  "word": "product",
-  "clause": "by-axiom",
-  "effect": "product: [..A] == product(..A)",
-  "justification": "foldr callee unproven; missing foldrFn-mul bridge new machinery",
-  "category": "callee-unproven",
-  "refs": [
-   "foldr"
-  ]
  }
 ]

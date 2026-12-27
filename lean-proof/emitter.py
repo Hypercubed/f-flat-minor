@@ -253,6 +253,14 @@ def _emit_expr(ast, rest_name=None, in_floor=False, slot_lookup=None, rest_names
                 raise ExprError(f"unknown rest ..{xs_name} in {ast[1]}(...)")
             lean_fn = "List.sum" if ast[1] == "sum" else "List.prod"
             return f"({lean_fn} {xs_name})"
+        if ast[1] == "reverse":
+            if len(ast[2]) != 1 or ast[2][0][0] != "rest":
+                raise ExprError(
+                    f"{ast[1]}(...) takes a single rest argument like ..R")
+            xs_name = ast[2][0][1]
+            if rest_names is not None and xs_name not in rest_names:
+                raise ExprError(f"unknown rest ..{xs_name} in reverse(...)")
+            return f"((List.reverse {xs_name}) ++ [])"
         if ast[1] in ("foldr", "foldl", "reduce", "reduceL"):
             want = 3 if ast[1] in ("foldr", "foldl") else 2
             if len(ast[2]) != want:
@@ -2743,6 +2751,30 @@ class Effect:
         self.head = ("SpecExact" if any(
             t in ("clr", "depth", ".", "getc", "rand", "clock", "exit")
             for t in flat) else "Spec")
+        def _flatt(x):
+            out=[]
+            for y in x:
+                if isinstance(y,(list,tuple)): out.extend(_flatt(y))
+                else: out.append(y)
+            return out
+        self._quote_clr = ("clr" in _flatt(raw_lits))
+        self._flat = flat
+        # Whole-stack words (HELP: the input explicitly wrote the rest
+        # `..R`/`...` without the output doing so -- the rest goes in and
+        # does not come back out, clr/sum! shape): the stack is observed
+        # or wiped to exactly the picture, so the statement is exact
+        # (SpecExact + exact flag) whatever the own flat tokens say (an
+        # opaque exact callee like reduce! hides the depth that makes
+        # the word whole-stack).
+        in_rest0 = self.in_elems[0] if self.in_elems else None
+        in_explicit = (in_rest0 is not None
+                       and (_quot_rest_name(in_rest0) is not None
+                            or in_rest0 == "..."))
+        out_explicit = any(_quot_rest_name(e) is not None or e == "..."
+                           for e in self.out_elems)
+        self.whole_stack = (in_explicit and not out_explicit)
+        if self.whole_stack:
+            self.head = "SpecExact"
         # (2.1c-B3) Stack-observing words (flat program observes the
         # stack via `depth`, no proof clause, no cond/where/slots):
         # they keep comparison outputs inline (no C-lift) and take
@@ -3789,6 +3821,10 @@ class Effect:
         elif (self._stackobs or any(getattr(sl, "is_fold_op", False) for sl in self.slots)) and self.head == "SpecExact":
             # (2.1c-B3) `empty?` observes the stack via `depth`:
             # select `SpecExact` exactly as `_emit_spec_exact` does.
+            parts.append("exact")
+        elif getattr(self, "whole_stack", False) and self.head == "SpecExact":
+            # Whole-stack word (input rest eaten, clr/sum! shape): the
+            # stack is exactly the picture, exact flag with SpecExact.
             parts.append("exact")
         elif self.name in ("clr", "depth", "."):
             # Mirror the old generator's `_FBM_EFFECT_EXACT_PRIMS`: `.`
