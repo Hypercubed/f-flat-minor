@@ -730,7 +730,7 @@
   "word": "reduce_l!",
   "clause": "by-axiom",
   "effect": "reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E",
-  "justification": "parked reverse! no contract; left fold composed through right-fold helper; arm composition stalled",
+  "justification": "reverse! callee proven; left fold composed through right-fold helper; arm composition stalled",
   "category": "prover-gap",
   "refs": []
  },
@@ -741,7 +741,7 @@
   "word": "foldl!",
   "clause": "by-axiom",
   "effect": "foldl!: ..E [A B -- C] Z == foldl([A B -- C], ..E, Z)",
-  "justification": "reduce_l! callee unproven; upstream parked reverse! no contract",
+  "justification": "reduce_l! callee unproven",
   "category": "callee-unproven",
   "refs": [
    "reduce_l!"
@@ -822,7 +822,7 @@
   "word": "reverse",
   "clause": "by-shape",
   "effect": "reverse: [..E] == [..V]",
-  "justification": "reversed-sequence output quotation [..V] cannot appear in the outputs: emitter clean problem quotation element '[..V]' cannot appear in the outputs at statement elaboration, no theorem emitted, rungs 1-3 stop before proof (default verify / by-induction / by-proof re-tested, same problem); shape-only admission stands because the full statement cannot be elaborated: quotation-list and var quotation output elements are rejected at statement elaboration while ptr quotation outputs ride (run proven) and cons_out elaborates (pair); parked callee reverse! gives no contract and unfolding cannot repair statement elaboration; blocker named exactly, no discharge claimed",
+  "justification": "reversed-sequence output quotation [..V] cannot appear in the outputs: emitter clean problem quotation element '[..V]' cannot appear in the outputs at statement elaboration, no theorem emitted, rungs 1-3 stop before proof (default verify / by-induction / by-proof re-tested, same problem); shape-only admission stands because the full statement cannot be elaborated: quotation-list and var quotation output elements are rejected at statement elaboration while ptr quotation outputs ride (run proven) and cons_out elaborates (pair); callee reverse! contract proven but statement elaboration still blocked quotation outputs; unfolding cannot repair statement elaboration; blocker named exactly, no discharge claimed",
   "category": "shape-notation",
   "refs": []
  },

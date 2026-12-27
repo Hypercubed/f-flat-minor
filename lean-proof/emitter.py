@@ -253,6 +253,14 @@ def _emit_expr(ast, rest_name=None, in_floor=False, slot_lookup=None, rest_names
                 raise ExprError(f"unknown rest ..{xs_name} in {ast[1]}(...)")
             lean_fn = "List.sum" if ast[1] == "sum" else "List.prod"
             return f"({lean_fn} {xs_name})"
+        if ast[1] == "reverse":
+            if len(ast[2]) != 1 or ast[2][0][0] != "rest":
+                raise ExprError(
+                    f"{ast[1]}(...) takes a single rest argument like ..R")
+            xs_name = ast[2][0][1]
+            if rest_names is not None and xs_name not in rest_names:
+                raise ExprError(f"unknown rest ..{xs_name} in reverse(...)")
+            return f"((List.reverse {xs_name}) ++ [])"
         if ast[1] in ("foldr", "foldl", "reduce", "reduceL"):
             want = 3 if ast[1] in ("foldr", "foldl") else 2
             if len(ast[2]) != want:

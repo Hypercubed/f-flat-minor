@@ -595,3 +595,58 @@ macro "product_head_proof" : tactic => `(tactic| fbm_unscoped (
   rw [foldrFn_mul_one] at hs
   exact hs
 ))
+macro "reverse_proof" : tactic => `(tactic| fbm_unscoped (
+  have key : ∀ (m : Nat) (R0 : Stack) (qq0 : Stack), List.length R0 = m ->
+    SpecExact (reverse_x21Prog lit0 lit1)
+      (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧ d = defs)
+      (fun s' q' acts' d' => s' = List.reverse R0 ++ [] ∧ q' = qq0 ∧ acts' = [] ∧ d' = defs) := by
+    intro m
+    induction m using Nat.strongRecOn with
+    | ind m ih =>
+      intro R0 qq0 hlen
+      by_cases hle : List.length R0 <= 1
+      case pos =>
+        cases R0 with
+        | nil => fbm_verify
+        | cons x xs =>
+          have hxs : xs = [] := by
+            cases xs with
+            | nil => rfl
+            | cons y ys => exact absurd hle (by simp)
+          subst hxs
+          fbm_verify
+      case neg =>
+        obtain ⟨x, xs, hRx⟩ : ∃ x xs, R0 = x :: xs := by
+          cases R0 with
+          | nil => exact absurd hle (by simp)
+          | cons a b => exact ⟨a, b, rfl⟩
+        subst hRx
+        have hlenxs : List.length xs + 1 = m := by simpa using hlen
+        have hlt : List.length xs < m := Nat.lt_of_lt_of_le (Nat.lt_succ_self xs.length) (Nat.le_of_eq hlenxs)
+        have hrec := ih (List.length xs) hlt xs (x :: qq0) rfl
+        have hbodyrec : SpecExact [Tok.call self_reverse_x21]
+          (fun s q _ _ a d => s = xs ∧ q = x :: qq0 ∧ a = [] ∧ d = defs)
+          (fun s' q' a d => s' = List.reverse xs ++ [] ∧ q' = x :: qq0 ∧ a = [] ∧ d = defs) :=
+          SpecExact.call hself_reverse_x21 hrec
+        refine SpecExact.depth_head ?_
+        refine SpecExact.push_head (n := 1) ?_
+        refine SpecExact.gt_head (A := ((x :: xs).length : Int)) (B := 1) ?_
+        refine SpecExact.push_head (n := lit1) ?_
+        have hxsne : xs ≠ [] := by cases xs <;> simp_all [hle]
+        have hf : (if ((x :: xs).length : Int) > 1 then (1:Int) else (0:Int)) ≠ 0 := by
+          have hgt : (1:Int) < ((x :: xs).length : Int) := by exact_mod_cast (by omega : 1 < (x :: xs).length)
+          rw [if_pos hgt]
+          norm_num
+        refine SpecExact.cond_nonzero_head (qv := lit1) (defs' := defs) (S := (x :: xs).reverse ++ []) hf hlookupLit1 ?_ ?_
+        · refine SpecExact.push_head (n := lit0) ?_
+          refine SpecExact.swap_head (X := x) (Y := lit0) (R := xs) ?_
+          refine SpecExact.qpush_head (B := x) ?_
+          refine SpecExact.eval_head hlookupLit0 hbodyrec ?_
+          refine SpecExact.qpull_head (B := x) (S := List.reverse xs ++ []) ?_
+          fbm_verify
+        · apply SpecExact.nil_close
+          intro s q inp orc acts d hpre
+          obtain ⟨hs, hq, ha, hd⟩ := hpre
+          exact ⟨hs, hq, ha, hd⟩
+  exact key (List.length E) E qq rfl
+))
