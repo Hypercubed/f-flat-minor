@@ -302,33 +302,91 @@ def theorem_for(theorems, gen_line):
     return best
 
 
-def count_results(theorems, grouped):
+STANDARD_LOGIC_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
+
+
+def admitted_effect_prefixes():
+    """Effect declaration prefixes for words still admitted in
+    lean-proof/admissions.json; a proven word whose axiom closure
+    reaches one of these is a conditional proof and must stay
+    visible in the per-word report and counts."""
+    try:
+        from emitter import lean_name
+    except Exception:
+        return frozenset()
+    ledger_path = HERE / "admissions.json"
+    try:
+        ledger = json.loads(ledger_path.read_text())
+    except Exception:
+        return frozenset()
+    prefixes = set()
+    for entry in ledger:
+        word = entry.get("word")
+        if not word:
+            continue
+        base = lean_name(word) + "_effect"
+        prefixes.add(base)
+        for idx in range(1, 5):
+            prefixes.add(f"{base}_{idx}")
+    return frozenset(prefixes)
+
+
+def conditional_admitted(theorems, failed, axioms_by_name, prefixes):
+    """Successful declarations whose axiom closure depends on a word
+    still admitted in the ledger: declaration -> (TAP name, callees)."""
+    own_assumed = {t[1] for t in theorems if len(t) > 3 and t[3]}
+    cond = {}
+    for t in theorems:
+        if len(t) > 4 and t[4]:
+            continue
+        decl = t[1]
+        if decl in failed or decl in own_assumed:
+            continue
+        closure = (axioms_by_name or {}).get(decl) or []
+        callees = sorted({
+            a for a in closure
+            if a not in STANDARD_LOGIC_AXIOMS and a != decl
+            and any(a == pre or a.startswith(pre + "_") for pre in prefixes)})
+        if callees:
+            cond[decl] = (t[2], callees)
+    return cond
+
+
+def count_results(theorems, grouped, axioms_by_name=None, prefixes=frozenset()):
     """Successful proven/assumed counts for the `# proven N, assumed M`
     summary. A declaration Lean rejected is neither proven nor assumed
-    (a failed axiom proves nothing either)."""
+    (a failed axiom proves nothing either). A successful proof whose
+    axiom closure still reaches an admitted callee is conditional and
+    counts as assumed, not clean proven."""
     failed = set(grouped.keys())
+    cond = conditional_admitted(theorems, failed, axioms_by_name, prefixes)
     # Snapshot segment obligations are listed in TAP but are not
     # separate proven/assumed words: the composed final effect
     # carries the count, assumed once when any segment is admitted.
     counted = [t for t in theorems
                if not (len(t) > 4 and t[4])]
     n_assumed = sum(1 for t in counted
-                    if len(t) > 3 and t[3] and t[1] not in failed)
+                    if len(t) > 3 and t[3] and t[1] not in failed
+                    or (t[1] not in failed and t[1] in cond))
     n_proven = sum(1 for t in counted
-                   if (len(t) <= 3 or not t[3]) and t[1] not in failed)
+                   if (len(t) <= 3 or not t[3]) and t[1] not in failed
+                   and t[1] not in cond)
     return n_proven, n_assumed
 
 
 def emit_tap(theorems, grouped, problem_lines, unmapped,
-             debt_failure=None):
+             debt_failure=None, conditional=None):
     """Print pure TAP version 13 to stdout: one test per emitted
     theorem in file order, named by effect text, generator problems
     as extra `not ok` tests after them, and unmapped errors (no
     theorem above them) last. Lean messages become `#` diagnostics
     under their failing test. Returns the number of failed tests.
-    Nothing but TAP goes to stdout."""
+    Nothing but TAP goes to stdout. A successful conditional proof
+    carries its admitted-callee dependency as a caller-specific
+    assumption diagnostic."""
     n = 0
     failed = 0
+    conditional = conditional or {}
     for entry in theorems:
         _gen, theorem, name = entry[0], entry[1], entry[2]
         assumed = entry[3] if len(entry) > 3 else None
@@ -347,6 +405,12 @@ def emit_tap(theorems, grouped, problem_lines, unmapped,
             print(f"ok {n} - {name}")
             if assumed:
                 print(f"# ASSUMED: {assumed}")
+            else:
+                callees = conditional.get(theorem)
+                if callees:
+                    _tap_name, names = callees
+                    print("# CONDITIONAL: proof conditional on still-admitted callees: "
+                          + ", ".join(names))
     for line in problem_lines:
         n += 1
         failed += 1
@@ -782,7 +846,9 @@ def main():
     # the temp-file path goes to stderr instead.
     total = (len(theorems) + len(problem_lines) + len(unmapped)
              + (1 if debt_failure is not None else 0))
-    n_proven, n_assumed = count_results(theorems, grouped)
+    prefixes = admitted_effect_prefixes()
+    n_proven, n_assumed = count_results(theorems, grouped, axioms_by_name,
+                                        prefixes)
     print("TAP version 13")
     print(f"1..{total}")
     # How much of this run was actually proven: with --prove-file the
@@ -790,8 +856,11 @@ def main():
     # files' runs. Zero assumed is the whole-program (flat suite) mode.
     print(f"# proven {n_proven}, assumed {n_assumed}")
     print(debt_line)
+    conditional = conditional_admitted(theorems, set(grouped.keys()),
+                                       axioms_by_name, prefixes)
     _n, tap_failed = emit_tap(theorems, grouped, problem_lines,
-                              unmapped, debt_failure)
+                              unmapped, debt_failure,
+                              conditional=conditional)
     if tap_failed:
         print(f"generated Lean kept at {lean_path}", file=sys.stderr)
         return 1

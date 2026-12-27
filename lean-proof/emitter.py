@@ -3818,8 +3818,6 @@ class Effect:
             parts.append("error")
         elif self.by_induction is not None and self.head == "SpecExact":
             parts.append("exact")
-        elif (self._quote_clr and "q<" in self._flat and "eval" in self._flat and not self.by_shape):
-            parts.append("exact")
         elif (self._stackobs or any(getattr(sl, "is_fold_op", False) for sl in self.slots)) and self.head == "SpecExact":
             # (2.1c-B3) `empty?` observes the stack via `depth`:
             # select `SpecExact` exactly as `_emit_spec_exact` does.
