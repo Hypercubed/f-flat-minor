@@ -352,6 +352,17 @@ def conditional_admitted(theorems, failed, axioms_by_name, prefixes):
     return cond
 
 
+def ledger_entries_for_declaration(decl, base_entries):
+    """Ledger entries whose effect declaration matches `decl`: the base
+    word declaration or any emitted case suffix. Fixed suffix ranges
+    would miss later cases and callee closures."""
+    hits = []
+    for base, entries in base_entries.items():
+        if decl == base or re.fullmatch(re.escape(base) + r"_\d+", decl):
+            hits.extend(entries)
+    return hits
+
+
 def write_proven_modulo(theorems, grouped, axioms_by_name, prefixes,
                         prove_file):
     """Emit machine-derived proven-modulo accounting for public ff/lib
@@ -371,16 +382,14 @@ def write_proven_modulo(theorems, grouped, axioms_by_name, prefixes,
         ledger = json.loads(ledger_path.read_text())
     except Exception:
         ledger = []
-    prefix_entries = {}
+    base_entries = {}
     for entry in ledger:
         try:
             from emitter import lean_name
             base = lean_name(entry.get("word", "")) + "_effect"
         except Exception:
             continue
-        for idx in range(5):
-            prefix_entries.setdefault(
-                base if idx == 0 else f"{base}_{idx}", []).append(entry)
+        base_entries.setdefault(base, []).append(entry)
     owner_words = set()
     try:
         src_path = Path(prove_file)
@@ -419,12 +428,16 @@ def write_proven_modulo(theorems, grouped, axioms_by_name, prefixes,
         if assumed:
             category = "public-admitted"
             own_set = [decl]
-            ids = sorted({e["id"] for pre in own_set
-                          for e in prefix_entries.get(pre, [])})
+            ids = sorted({e["id"]
+                          for d in own_set
+                          for e in ledger_entries_for_declaration(
+                              d, base_entries)})
         elif callees:
             category = "public-proven-modulo"
-            ids = sorted({e["id"] for pre in callees
-                          for e in prefix_entries.get(pre, [])})
+            ids = sorted({e["id"]
+                          for d in callees
+                          for e in ledger_entries_for_declaration(
+                              d, base_entries)})
         else:
             category = "public-proven-clean"
             ids = []

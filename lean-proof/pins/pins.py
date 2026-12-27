@@ -406,6 +406,11 @@ def check_ledger_accounting(failures, report_path):
         failures.append(f"ledger-accounting: closure report unreadable "
                         f"{exc}")
         return None
+    if not rows:
+        failures.append("ledger-accounting: closure report is empty; "
+                        "gate-wide public proof headline cannot be "
+                        "published")
+        return None
     by_word = {}
     for row in rows:
         word = row.get("word")
@@ -433,6 +438,30 @@ def check_ledger_accounting(failures, report_path):
         ledger = json.loads(ledger_path.read_text())
     except Exception:
         ledger = []
+    covered = {(row.get("file"), row.get("word")) for row in rows}
+    for e in ledger:
+        if e.get("word", "").startswith("_"):
+            continue
+        key = (e.get("file"), e.get("word"))
+        if key not in covered:
+            failures.append(
+                f"ledger-accounting: public ledger {e.get('id')} "
+                f"{e.get('word')} {e.get('file')} missing from closure "
+                f"report")
+    owner_files = set()
+    for r in _scan_all_effects():
+        w = r.get("word", "")
+        if (w and not w.startswith("_") and r.get("file")
+                and r["file"].startswith("ff/lib/")):
+            owner_files.add(r["file"])
+    rows_by_file = {}
+    for row in rows:
+        rows_by_file.setdefault(row.get("file"), []).append(row)
+    for f in sorted(owner_files):
+        if f not in rows_by_file:
+            failures.append(f"ledger-accounting: public owner file {f} "
+                            f"has no closure-report rows; headline "
+                            f"would omit its public proofs")
     private_entries = [e for e in ledger
                        if e.get("word", "").startswith("_")]
     public_entries = [e for e in ledger
