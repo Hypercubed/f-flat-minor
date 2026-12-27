@@ -836,42 +836,5 @@
   "justification": "filtered-sequence output quotation [..B] cannot appear in the outputs: emitter clean problem quotation element '[..B]' cannot appear in the outputs at statement elaboration, no theorem emitted, rungs 1-3 stop before proof (default verify / by-induction / by-proof re-tested, same problem); shape-only admission stands because the full statement cannot be elaborated: quotation-list and var quotation output elements are rejected at statement elaboration while ptr quotation outputs ride (run proven) and cons_out elaborates (pair); parked callees filter!/__filter give no contract and unfolding cannot repair statement elaboration; blocker named exactly, no discharge claimed",
   "category": "shape-notation",
   "refs": []
- },
- {
-  "id": "ADM-087",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 40,
-  "word": "product!",
-  "clause": "by-axiom",
-  "effect": "product!: ..E == product(..E)",
-  "justification": "foldr! callee proven; missing foldrFn-mul bridge new machinery",
-  "category": "prover-gap",
-  "refs": []
- },
- {
-  "id": "ADM-088",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 42,
-  "word": "sum",
-  "clause": "by-axiom",
-  "effect": "sum: [..A] == sum(..A)",
-  "justification": "foldr callee unproven; missing foldrFn-add bridge new machinery",
-  "category": "callee-unproven",
-  "refs": [
-   "foldr"
-  ]
- },
- {
-  "id": "ADM-089",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 43,
-  "word": "product",
-  "clause": "by-axiom",
-  "effect": "product: [..A] == product(..A)",
-  "justification": "foldr callee unproven; missing foldrFn-mul bridge new machinery",
-  "category": "callee-unproven",
-  "refs": [
-   "foldr"
-  ]
  }
 ]

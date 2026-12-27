@@ -37,10 +37,10 @@ reverse: [reverse!] compose in ; /* @effect reverse: [..E] == [..V] @by-shape "r
 filter: [filter!] cons compose in ; /* @effect filter: [..A] [A -- B] == [..B] @by-shape "filtered-sequence output quotation [..B] cannot appear in the outputs: emitter clean problem quotation element '[..B]' cannot appear in the outputs at statement elaboration, no theorem emitted, rungs 1-3 stop before proof (default verify / by-induction / by-proof re-tested, same problem); shape-only admission stands because the full statement cannot be elaborated: quotation-list and var quotation output elements are rejected at statement elaboration while ptr quotation outputs ride (run proven) and cons_out elaborates (pair); parked callees filter!/__filter give no contract and unfolding cannot repair statement elaboration; blocker named exactly, no discharge claimed" */
 
 sum!: [+] reduce! ;  /* @effect sum!: ..E == sum(..E) requires 1 <= #E @by-proof sum_proof */
-product!: [*] 1 foldr! ; /* @effect product!: ..E == product(..E) @by-axiom "foldr! callee proven; missing foldrFn-mul bridge new machinery" */
+product!: [*] 1 foldr! ; /* @effect product!: ..E == product(..E) @by-proof product_x21_proof */
 
-sum: 0 [+] foldr ; /* @effect sum: [..A] == sum(..A) @by-axiom "foldr callee unproven; missing foldrFn-add bridge new machinery" */
-product: 1 [*] foldr ; /* @effect product: [..A] == product(..A) @by-axiom "foldr callee unproven; missing foldrFn-mul bridge new machinery" */
+sum: 0 [+] foldr ; /* @effect sum: [..A] == sum(..A) @by-proof sum_foldr_head_proof */
+product: 1 [*] foldr ; /* @effect product: [..A] == product(..A) @by-proof product_head_proof */
 length: [ depth q< clr q> ] compose in eval ; /* @effect length: [..A] == #A */
 emptyq?: length zero? ; /* @effect emptyq?: [..A] == #A=0 */
 

@@ -557,3 +557,41 @@ macro "foldr_proof" : tactic => `(tactic| fbm_unscoped (
     rw [hbr]
     exact hs
 ))
+
+macro "product_x21_proof" : tactic => `(tactic| fbm_unscoped (
+  have hcal := foldr_x21_effect defs lit0 1 E qq self_foldr_x21 self_pushtop self_reduce__r_x21 foldr_x21_lit0 foldr_x21_lit1 foldr_x21_lit2 pushtop_lit0 pushtop_lit1 reduce__r_x21_lit0 reduce__r_x21_lit1 reduce__r_x21_lit2 [Tok.mul] hself_foldr_x21 hself_pushtop hself_reduce__r_x21 hlookupfoldr_x21Lit0 hlookupfoldr_x21Lit1 hlookupfoldr_x21Lit2 hlookuppushtopLit0 hlookuppushtopLit1 hlookupreduce__r_x21Lit0 hlookupreduce__r_x21Lit1 hlookupreduce__r_x21Lit2 hlookupLit0 (fun A B R0 qq0 => ⟨A * B, Spec.mul (R := R0) (qq := qq0)⟩)
+  refine SpecExact.push_head (n := lit0) ?_
+  refine SpecExact.push_head (n := 1) ?_
+  refine SpecExact.call_head hself_foldr_x21 hcal ?_
+  apply SpecExact.nil_close
+  intro s q inp orc acts d hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  refine ⟨?_, hq, ha, hd⟩
+  rw [foldrFn_mul_one] at hs
+  exact hs
+))
+
+macro "sum_foldr_head_proof" : tactic => `(tactic| fbm_unscoped (
+  have hcal := foldr_effect defs QB 0 lit0 rest qq self__x5floop self_foldr self_foldr_x21 self_in self_loop self_pushtop self_reduce__r_x21 self_stack self_times foldr_lit0 foldr_lit1 foldr_lit2 _x5floop_lit0 _x5floop_lit1 foldr_x21_lit0 foldr_x21_lit1 foldr_x21_lit2 in_lit0 in_lit1 pushtop_lit0 pushtop_lit1 reduce__r_x21_lit0 reduce__r_x21_lit1 reduce__r_x21_lit2 stack_lit0 A B_body [Tok.add] hself__x5floop hself_foldr hself_foldr_x21 hself_in hself_loop hself_pushtop hself_reduce__r_x21 hself_stack hself_times hlookupfoldrLit0 hlookupfoldrLit1 hlookupfoldrLit2 hlookup_x5floopLit0 hlookup_x5floopLit1 hlookupfoldr_x21Lit0 hlookupfoldr_x21Lit1 hlookupfoldr_x21Lit2 hlookupinLit0 hlookupinLit1 hlookuppushtopLit0 hlookuppushtopLit1 hlookupreduce__r_x21Lit0 hlookupreduce__r_x21Lit1 hlookupreduce__r_x21Lit2 hlookupstackLit0 hlookupQB hlookupLit0 hbodyB (fun A B R0 qq0 => ⟨A + B, Spec.add (R := R0) (qq := qq0)⟩)
+  refine Spec.push_head (n := 0) ?_
+  refine Spec.push_head (n := lit0) ?_
+  refine Spec.call_head hself_foldr hcal ?_
+  apply Spec.nil_close
+  intro s q inp orc acts d hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  refine ⟨?_, hq, ha, hd⟩
+  rw [foldrFn_add_zero] at hs
+  exact hs
+))
+macro "product_head_proof" : tactic => `(tactic| fbm_unscoped (
+  have hcal := foldr_effect defs QB 1 lit0 rest qq self__x5floop self_foldr self_foldr_x21 self_in self_loop self_pushtop self_reduce__r_x21 self_stack self_times foldr_lit0 foldr_lit1 foldr_lit2 _x5floop_lit0 _x5floop_lit1 foldr_x21_lit0 foldr_x21_lit1 foldr_x21_lit2 in_lit0 in_lit1 pushtop_lit0 pushtop_lit1 reduce__r_x21_lit0 reduce__r_x21_lit1 reduce__r_x21_lit2 stack_lit0 A B_body [Tok.mul] hself__x5floop hself_foldr hself_foldr_x21 hself_in hself_loop hself_pushtop hself_reduce__r_x21 hself_stack hself_times hlookupfoldrLit0 hlookupfoldrLit1 hlookupfoldrLit2 hlookup_x5floopLit0 hlookup_x5floopLit1 hlookupfoldr_x21Lit0 hlookupfoldr_x21Lit1 hlookupfoldr_x21Lit2 hlookupinLit0 hlookupinLit1 hlookuppushtopLit0 hlookuppushtopLit1 hlookupreduce__r_x21Lit0 hlookupreduce__r_x21Lit1 hlookupreduce__r_x21Lit2 hlookupstackLit0 hlookupQB hlookupLit0 hbodyB (fun A B R0 qq0 => ⟨A * B, Spec.mul (R := R0) (qq := qq0)⟩)
+  refine Spec.push_head (n := 1) ?_
+  refine Spec.push_head (n := lit0) ?_
+  refine Spec.call_head hself_foldr hcal ?_
+  apply Spec.nil_close
+  intro s q inp orc acts d hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  refine ⟨?_, hq, ha, hd⟩
+  rw [foldrFn_mul_one] at hs
+  exact hs
+))
