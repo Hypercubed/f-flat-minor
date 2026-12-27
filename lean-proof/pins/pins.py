@@ -343,6 +343,7 @@ def check_gate_completeness(failures):
 
 
 COUNT_EXPECTATIONS = HERE / "gate-count-expectations.json"
+_LEDGER_REPORT_PATH = None
 
 
 def check_gate_counts(failures):
@@ -355,6 +356,14 @@ def check_gate_counts(failures):
         failures.append("gate-counts: could not read test:lean run "
                         "block")
         return
+    global _LEDGER_REPORT_PATH
+    _LEDGER_REPORT_PATH = (f"/tmp/prime-ledger-proven-modulo-"
+                           f"{os.getpid()}.jsonl")
+    try:
+        os.unlink(_LEDGER_REPORT_PATH)
+    except OSError:
+        pass
+    os.environ["FBM_PROVEN_MODULO_OUT"] = _LEDGER_REPORT_PATH
     for tok in ran:
         rel = tok[3:] if tok.startswith("../") else tok
         if rel not in exp:
@@ -381,6 +390,96 @@ def check_gate_counts(failures):
                             f"proven/assumed got {got} want {want}")
 
 
+def check_ledger_accounting(failures, report_path):
+    """Aggregate the machine-derived proven-modulo closure report into
+    the public admitted / proven-modulo / proven-clean headline, with
+    private ledger entries separate and uncapped. The report is derived
+    from proof-term axiom dependence, never hand-maintained."""
+    rows = []
+    try:
+        with open(report_path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    rows.append(json.loads(line))
+    except OSError as exc:
+        failures.append(f"ledger-accounting: closure report unreadable "
+                        f"{exc}")
+        return None
+    if not rows:
+        failures.append("ledger-accounting: closure report is empty; "
+                        "gate-wide public proof headline cannot be "
+                        "published")
+        return None
+    by_word = {}
+    for row in rows:
+        word = row.get("word")
+        if word in by_word and by_word[word]["category"] != row["category"]:
+            failures.append(f"ledger-accounting: {word} contradictory "
+                            f"categories "
+                            f"{by_word[word]['category']} vs "
+                            f"{row['category']}")
+        by_word[word] = row
+    counts = {"public-admitted": 0, "public-proven-modulo": 0,
+              "public-proven-clean": 0}
+    modulo = []
+    for word in sorted(by_word):
+        row = by_word[word]
+        counts[row["category"]] = counts.get(row["category"], 0) + 1
+        if row["category"] == "public-proven-modulo":
+            modulo.append({
+                "word": word,
+                "file": row.get("file"),
+                "declaration": row.get("declaration"),
+                "admission_set": row.get("admission_set", []),
+                "ledger_ids": row.get("ledger_ids", [])})
+    ledger_path = ROOT / "admissions.json"
+    try:
+        ledger = json.loads(ledger_path.read_text())
+    except Exception:
+        ledger = []
+    covered = {(row.get("file"), row.get("word")) for row in rows}
+    for e in ledger:
+        if e.get("word", "").startswith("_"):
+            continue
+        key = (e.get("file"), e.get("word"))
+        if key not in covered:
+            failures.append(
+                f"ledger-accounting: public ledger {e.get('id')} "
+                f"{e.get('word')} {e.get('file')} missing from closure "
+                f"report")
+    owner_files = set()
+    for r in _scan_all_effects():
+        w = r.get("word", "")
+        if (w and not w.startswith("_") and r.get("file")
+                and r["file"].startswith("ff/lib/")):
+            owner_files.add(r["file"])
+    rows_by_file = {}
+    for row in rows:
+        rows_by_file.setdefault(row.get("file"), []).append(row)
+    for f in sorted(owner_files):
+        if f not in rows_by_file:
+            failures.append(f"ledger-accounting: public owner file {f} "
+                            f"has no closure-report rows; headline "
+                            f"would omit its public proofs")
+    private_entries = [e for e in ledger
+                       if e.get("word", "").startswith("_")]
+    public_entries = [e for e in ledger
+                      if not e.get("word", "").startswith("_")]
+    report = {
+        "generated_by": "lean-proof/pins/pins.py "
+                        "check_ledger_accounting (gate proof-term "
+                        "closure report)",
+        "public_admitted": counts.get("public-admitted", 0),
+        "public_proven_modulo": counts.get("public-proven-modulo", 0),
+        "public_proven_clean": counts.get("public-proven-clean", 0),
+        "public_ledger_entries": len(public_entries),
+        "private_ledger_entries": len(private_entries),
+        "public_admission_cap": PUBLIC_ADMISSION_CAP,
+        "proven_modulo": modulo}
+    return report
+
+
 def main():
     failures = []
 
@@ -388,6 +487,10 @@ def main():
     check_gate_counts(failures)
     check_admission_ledger(failures)
     check_admission_gate(failures, GATE_TAPS)
+    ledger_report = check_ledger_accounting(
+        failures, _LEDGER_REPORT_PATH or "")
+    if _LEDGER_REPORT_PATH:
+        os.environ.pop("FBM_PROVEN_MODULO_OUT", None)
     # W3b: both spellings prove.
     rc, out = run_pin("sugar-explicit.ff")
     if rc != 0:
@@ -1541,6 +1644,23 @@ def main():
         for f in failures:
             print(f"---\n{f}")
         return 1
+    if ledger_report is not None:
+        for entry in ledger_report.get("proven_modulo", []):
+            print("# proven-modulo: "
+                  f"{entry['word']} ({entry['file']}) admission-set "
+                  + ", ".join(entry.get("admission_set", []))
+                  + " ledger "
+                  + ", ".join(entry.get("ledger_ids", [])))
+        print("# ledger-accounting: "
+              f"public-admitted {ledger_report['public_admitted']}, "
+              f"public-proven-modulo "
+              f"{ledger_report['public_proven_modulo']}, "
+              f"public-proven-clean "
+              f"{ledger_report['public_proven_clean']}; "
+              f"public-ledger {ledger_report['public_ledger_entries']}"
+              f"/cap {ledger_report['public_admission_cap']}, "
+              f"private-ledger "
+              f"{ledger_report['private_ledger_entries']} uncapped")
     print("PINS OK: sugar-explicit 2/2 ok; "
           "caught-false mynip refused (GOAL: B = A), mynip2 ok; "
           "proof-macro inc2/inc3 ok, badinc refused (Unknown "
@@ -1573,6 +1693,10 @@ def main():
 IO_PRIMS = {"putc", "putn", ".", "exit", "rand", "clock", "getc"}
 FBM_SPECS = {"gcd", "sqrt", "exp", "cosh", "sinh", "atan",
              "atanh", "ln", "log10", "log2", "cbrt", "pi"}
+# Ledger accounting (private-effect policy): the headline admission
+# count and cap cover public admissions only; private-word entries stay
+# documentation and are reported separately, uncapped.
+PUBLIC_ADMISSION_CAP = 34
 
 
 def _ff_files():
@@ -1811,7 +1935,13 @@ def check_admission_ledger(failures):
                     f"{want}")
     except Exception as exc:
         failures.append(f"admissions: literal-floor check error {exc}")
-
+    public_entries = [e for e in ledger
+                      if not e.get("word", "").startswith("_")]
+    if len(public_entries) > PUBLIC_ADMISSION_CAP:
+        failures.append(
+            f"admissions: public admission count {len(public_entries)} "
+            f"exceeds cap {PUBLIC_ADMISSION_CAP}; private-word entries "
+            f"are documentation and uncapped")
 
 
 

@@ -352,6 +352,104 @@ def conditional_admitted(theorems, failed, axioms_by_name, prefixes):
     return cond
 
 
+def ledger_entries_for_declaration(decl, base_entries):
+    """Ledger entries whose effect declaration matches `decl`: the base
+    word declaration or any emitted case suffix. Fixed suffix ranges
+    would miss later cases and callee closures."""
+    hits = []
+    for base, entries in base_entries.items():
+        if decl == base or re.fullmatch(re.escape(base) + r"_\d+", decl):
+            hits.extend(entries)
+    return hits
+
+
+def write_proven_modulo(theorems, grouped, axioms_by_name, prefixes,
+                        prove_file):
+    """Emit machine-derived proven-modulo accounting for public ff/lib
+    words: public admitted / proven-modulo / proven-clean with the
+    admission set from the proof-term axiom closure. Never hand-maintained."""
+    out_path = os.environ.get("FBM_PROVEN_MODULO_OUT")
+    if not out_path or not prove_file:
+        return
+    try:
+        rel = Path(prove_file).resolve().relative_to(HERE.parent).as_posix()
+    except ValueError:
+        rel = Path(prove_file).as_posix()
+    if "/ff/lib/" not in "/" + rel and not rel.startswith("ff/lib/"):
+        return
+    ledger_path = HERE / "admissions.json"
+    try:
+        ledger = json.loads(ledger_path.read_text())
+    except Exception:
+        ledger = []
+    base_entries = {}
+    for entry in ledger:
+        try:
+            from emitter import lean_name
+            base = lean_name(entry.get("word", "")) + "_effect"
+        except Exception:
+            continue
+        base_entries.setdefault(base, []).append(entry)
+    owner_words = set()
+    try:
+        src_path = Path(prove_file)
+        text = src_path.read_text(errors="ignore")
+        for m in re.finditer(r"/\*\s*@effect(.*?)\*/", text, re.S):
+            body = m.group(1)
+            core_raw = body.strip()
+            wm = re.match(r"^([^\s:]+):", core_raw, re.DOTALL)
+            if wm:
+                owner_words.add(wm.group(1))
+            else:
+                left = core_raw.split("==", 1)[0].split()
+                if left:
+                    owner_words.add(left[-1])
+    except OSError:
+        owner_words = set()
+    rows = []
+    for t in theorems:
+        if len(t) > 4 and t[4]:
+            continue
+        decl, name = t[1], t[2]
+        if decl in grouped:
+            continue
+        word = name.split(":", 1)[0].strip() if ":" in name else name
+        if not word or word.startswith("_") or word not in owner_words:
+            continue
+        closure = (axioms_by_name or {}).get(decl) or []
+        assumed = t[3] if len(t) > 3 else None
+        if assumed is not None and assumed.strip().startswith("imported from"):
+            assumed = None
+        callees = sorted({
+            a for a in closure
+            if a not in STANDARD_LOGIC_AXIOMS and a != decl
+            and any(a == pre or a.startswith(pre + "_")
+                    for pre in prefixes)})
+        if assumed:
+            category = "public-admitted"
+            own_set = [decl]
+            ids = sorted({e["id"]
+                          for d in own_set
+                          for e in ledger_entries_for_declaration(
+                              d, base_entries)})
+        elif callees:
+            category = "public-proven-modulo"
+            ids = sorted({e["id"]
+                          for d in callees
+                          for e in ledger_entries_for_declaration(
+                              d, base_entries)})
+        else:
+            category = "public-proven-clean"
+            ids = []
+        admission_set = own_set if assumed else callees
+        rows.append({"file": rel, "word": word, "declaration": decl,
+                     "category": category, "admission_set": admission_set,
+                     "ledger_ids": ids})
+    with open(out_path, "a", encoding="utf-8") as f:
+        for row in rows:
+            f.write(json.dumps(row) + "\n")
+
+
 def count_results(theorems, grouped, axioms_by_name=None, prefixes=frozenset()):
     """Successful proven/assumed counts for the `# proven N, assumed M`
     summary. A declaration Lean rejected is neither proven nor assumed
@@ -861,6 +959,8 @@ def main():
     _n, tap_failed = emit_tap(theorems, grouped, problem_lines,
                               unmapped, debt_failure,
                               conditional=conditional)
+    write_proven_modulo(theorems, grouped, axioms_by_name, prefixes,
+                        args.prove_file)
     if tap_failed:
         print(f"generated Lean kept at {lean_path}", file=sys.stderr)
         return 1
