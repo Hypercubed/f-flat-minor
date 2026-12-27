@@ -41,6 +41,10 @@ A `#print axioms` report per public word lists clean vs modulo-admissions with a
 3. Force-unfold rule in emitter allowance inference (D1). Every surfaced dependence gets a disposition (a)/(b)/(c), listed in the implementation PR body.
 4. Cleanup: `@assume` removed from emitter and guide (D3); EFFECT-GUIDE policy section stating the four owner rules; admissions ledger regen; unused private admissions removed only where ablation shows no consumer and the helper's `@effect` and successful check are both preserved; otherwise the admission is retained as documentation.
 
+### D6. Admission ledger accounting covers public admissions
+
+The headline ledger count and cap cover public admissions only. Private-word entries remain documentation — justification and category stay machine-checked — but are excluded from the headline count, cap, and gate summary debt number; the private count is reported separately, uncapped. Public words whose proof composes through still-admitted callees (public or private) are proven-modulo entries listed with their admission set, derived from proof-term axiom dependence (`#print axioms` closure), never hand-maintained. The public headline reports three numbers: public admitted, public proven-modulo, public proven-clean.
+
 ## Risks / Trade-offs
 
 - Force-unfold may surface more dependence than expected. That is information, not failure: each case is discharged, downgraded, or restructured. A downgrade adds a newly explicit public admission as its own ledger entry while the existing private admission remains documented, so the ledger count may increase; that increase is accepted and distinguished from the pre-existing private dependence. Admissions count before/after is reported.
@@ -54,3 +58,4 @@ A `#print axioms` report per public word lists clean vs modulo-admissions with a
 - Every definition still states an `@effect`.
 - Gate green, pins OK, no verdict regressions beyond labeled downgrades listed in the implementation PR body.
 - Admissions count before/after reported. An increased ledger count from newly explicit public admissions (each its own entry, private admission retained as documentation) is accepted; it is distinguished from existing private dependencies, not counted as new dependence.
+- Ledger accounting acceptance (D6): headline count/cap public only; private entries documentation machine-checked but excluded from headline count, cap, and gate debt, private count separate uncapped; proven-modulo entries derived from proof-term axiom dependence with admission sets; public headline three numbers public admitted / public proven-modulo / public proven-clean.

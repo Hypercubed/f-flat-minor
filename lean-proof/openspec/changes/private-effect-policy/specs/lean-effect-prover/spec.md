@@ -52,3 +52,17 @@ The system SHALL provide a `#print axioms` taint report per public word, listing
 
 - **WHEN** the taint report is rerun after the force-unfold rule and dispositions land
 - **THEN** every public word is either clean or admitted on its own clause, with no dependence on a private admission
+
+### Requirement: Admission ledger accounting covers public admissions
+
+The headline admission ledger count and cap SHALL cover public admissions only. Private-word entries SHALL remain in `lean-proof/admissions.json` as documentation — justification and category SHALL stay machine-checked — but SHALL be excluded from the headline count, cap, and gate summary debt number; the private ledger count SHALL be reported separately, uncapped. Public words whose proof composes through still-admitted callees (public or private) SHALL be listed as proven-modulo entries with their admission set; the set SHALL be derived from proof-term axiom dependence (`#print axioms` closure or emitter equivalent), never hand-maintained. The public headline SHALL report three numbers: public admitted, public proven-modulo, public proven-clean.
+
+#### Scenario: Proven-modulo entry derived from the proof term
+
+- **WHEN** a public word proves but its axiom closure still reaches an admitted callee's effect axiom
+- **THEN** the word is reported as public proven-modulo with that callee named in its admission set, counted assumed/conditional rather than clean proven
+
+#### Scenario: Private documentation excluded from headline debt
+
+- **WHEN** a private-word admission has no public consumer
+- **THEN** its ledger entry stays machine-checked documentation, excluded from headline count, cap, and gate debt; the private count is reported separately and uncapped

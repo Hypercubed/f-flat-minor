@@ -1024,6 +1024,10 @@ by hand: the emitter infers it (own `Prog`, reachable same-file
 private helpers, direct callees' effect theorems, declared ruleset
 lemmas) and the audit consumes the same computation.
 
+### Admission ledger accounting
+
+The admission ledger headline follows the private-effect policy: count and cap cover public admissions only. Private-word entries stay documentation — justification and category remain machine-checked — but they are excluded from the headline count, cap, and gate debt number; the private ledger count is reported separately, uncapped. The public headline has three numbers: public admitted, public proven-modulo, public proven-clean. Proven-modulo entries are public words whose proof composes through still-admitted callees (public or private), listed with their admission set; the set is derived from proof-term axiom dependence (`#print axioms` closure), never hand-maintained. `pins` prints `# ledger-accounting:` and enforces the public cap.
+
 ## Contract system: the new checker (emitter.py, 2026-11-30)
 
 Effects are contracts embedded in the ff/ffp files. The Lean
