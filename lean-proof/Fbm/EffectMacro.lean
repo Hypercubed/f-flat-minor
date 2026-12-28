@@ -50,7 +50,8 @@ def FbmEff.stoplist : List Name :=
    `min, `max, `gcd, `sqrt, `Fbm, `SpecHist2, `SpecIter, `intRange,
    `iterates, `fact, `ilog2, `ilog10, `hornerP, `hornerQ, `nexpCalc, `nexpM, `nexpK,
    `Tok, `IOAction, `List, `Int, `Nat, `Stack, `Oracle, `In, `Defs, `Spec,
-   `True, `False, `hw, `qq, `defs, `rest, `tail, `o]
+   `True, `False, `hw, `qq, `defs, `rest, `tail, `o,
+   `tetration, `pentation, `buckF, `mathlibAck, `ack]
 
 def FbmEff.atomVal : Syntax → String
   | .atom _ v => v

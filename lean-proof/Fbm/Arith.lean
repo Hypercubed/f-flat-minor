@@ -57,6 +57,7 @@ import Mathlib.Analysis.SpecialFunctions.Log.Basic
 import Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
 import Mathlib.Analysis.SpecialFunctions.Trigonometric.Arctan
 import Mathlib.Analysis.SpecialFunctions.Artanh
+import Mathlib.Computability.Ackermann
 
 /- `Fbm`-scoped spec helper(s). The namespace exists so generated
    files can `open scoped Fbm` (see `LEAN_HEADER` in `emitter.py`).
@@ -111,6 +112,90 @@ def gcd (a b : Int) : Int := (Nat.gcd a.natAbs b.natAbs : Int)
     |A*B/gcd(A,B)|; gcd divides B so the truncating division is exact.
     Not `@[simp]`: opaque spec function for proved lemmas. -/
 def lcm (a b : Int) : Int := |a * tdiv b (gcd a b)|
+
+/-- Knuth tetration on `Nat` (`A^^B` model): height-0 tower is 1 and
+    `A^^(B+1) = A ^ (A^^B)`. Right-associated, matching interpreter grid. -/
+def tetrationNat : Nat → Nat → Nat
+  | _, 0 => 1
+  | a, b + 1 => a ^ tetrationNat a b
+
+/-- Knuth pentation on `Nat` (`A^^^B` model): height-0 is 1 and
+    `A^^^(B+1) = A^^(A^^^B)`. -/
+def pentationNat : Nat → Nat → Nat
+  | _, 0 => 1
+  | a, b + 1 => tetrationNat a (pentationNat a b)
+
+/-- Buck's finite-row dispatch on `Nat`, matching `__F` inside its
+    stated domain `m <= 5`. Outside rows are junk; the effect requires
+    excludes them. -/
+def buckFNat : Nat → Nat → Nat
+  | 0, n => n + 1
+  | 1, n => n + 2
+  | 2, n => 2 * n
+  | 3, n => 2 ^ n
+  | 4, n => tetrationNat 2 n
+  | 5, n => pentationNat 2 n
+  | _, _ => 0
+
+/-- Knuth tetration on `Int`; outside `0 <= A ∧ 0 <= B` the model is
+    junk 0 because the effect requires excludes that domain. -/
+def tetration (a b : Int) : Int :=
+  if 0 ≤ a ∧ 0 ≤ b then (tetrationNat a.toNat b.toNat : Int) else 0
+
+/-- Knuth pentation on `Int`; outside domain junk 0. -/
+def pentation (a b : Int) : Int :=
+  if 0 ≤ a ∧ 0 ≤ b then (pentationNat a.toNat b.toNat : Int) else 0
+
+/-- Buck finite rows on `Int`, domain `0 <= M ∧ M <= 5 ∧ 0 <= N`; junk 0 outside. -/
+def buckF (m n : Int) : Int :=
+  if 0 ≤ m ∧ m ≤ 5 ∧ 0 ≤ n then (buckFNat m.toNat n.toNat : Int) else 0
+
+/-- Mathlib Ackermann on `Int`; domain `0 <= M ∧ 0 <= N`, junk 0 outside. -/
+def mathlibAck (m n : Int) : Int :=
+  if 0 ≤ m ∧ 0 ≤ n then (_root_.ack m.toNat n.toNat : Int) else 0
+
+/-- Public Ackermann model: same Mathlib function. -/
+def ack (m n : Int) : Int := mathlibAck m n
+
+@[simp] theorem tetration_zero_right (a : Int) (h : 0 ≤ a) : Fbm.tetration a 0 = 1 := by
+  unfold Fbm.tetration
+  rw [if_pos (by omega)]
+  simp [tetrationNat]
+
+@[simp] theorem pentation_zero_right (a : Int) (h : 0 ≤ a) : Fbm.pentation a 0 = 1 := by
+  unfold Fbm.pentation
+  rw [if_pos (by omega)]
+  simp [pentationNat]
+
+theorem tetration_nonneg (a b : Int) (ha : 0 ≤ a) (hb : 0 ≤ b) :
+    Fbm.tetration a b = (tetrationNat a.toNat b.toNat : Int) := by
+  unfold Fbm.tetration
+  rw [if_pos (by omega)]
+
+theorem pentation_nonneg (a b : Int) (ha : 0 ≤ a) (hb : 0 ≤ b) :
+    Fbm.pentation a b = (pentationNat a.toNat b.toNat : Int) := by
+  unfold Fbm.pentation
+  rw [if_pos (by omega)]
+
+theorem tetNat_pos (k : Nat) : 3 <= tetrationNat 2 (k + 3) := by
+  induction k with
+  | zero => simp [tetrationNat]
+  | succ k ih =>
+      have hdef : tetrationNat 2 (k + 3 + 1) = 2 ^ tetrationNat 2 (k + 3) := by simp [tetrationNat]
+      rw [hdef]
+      exact Nat.le_trans ih (tetrationNat 2 (k + 3)).lt_two_pow_self.le
+
+theorem ack_four_closed (n : Nat) : _root_.ack 4 n = tetrationNat 2 (n + 3) - 3 := by
+  induction n with
+  | zero => simp [_root_.ack, tetrationNat]
+  | succ k ih =>
+      rw [_root_.ack_succ_succ, _root_.ack_three, ih]
+      have hp := tetNat_pos k
+      have heq : k + 1 + 3 = k + 3 + 1 := by omega
+      have hdef : tetrationNat 2 (k + 3 + 1) = 2 ^ tetrationNat 2 (k + 3) := by simp [tetrationNat]
+      have hexp : tetrationNat 2 (k + 3) - 3 + 3 = tetrationNat 2 (k + 3) := by omega
+      rw [heq, hdef, hexp]
+
 /-- Real spec definitions for the nine transcendental words (option A,
     2026-12-05; user-approved). Each names the textbook value from
     known-good mathematics (Mathlib's `Real` functions), independent of

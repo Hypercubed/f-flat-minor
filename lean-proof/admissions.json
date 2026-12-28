@@ -4,12 +4,12 @@
   "file": "ff/lib/math/ack.ffp",
   "line": 8,
   "word": "__F_4",
-  "clause": "by-shape",
-  "effect": "__F_4: N == M requires 0 <= N",
-  "justification": "tetration spec expressible via Arith model/stoplist wiring, not yet wired; proof blocked on ^^ nested-times composer open",
-  "category": "spec-missing",
+  "clause": "by-axiom",
+  "effect": "__F_4: N == tetration(2,N) requires 0 <= N",
+  "justification": "callee ^^ unproven: computed-flag branch dispatch wrong arm committed; nested-times quotation contract mismatch times#2 [^] cannot ride times_effect hbodyQ",
+  "category": "callee-unproven",
   "refs": [
-   "hyperoperation"
+   "^^"
   ]
  },
  {
@@ -17,12 +17,12 @@
   "file": "ff/lib/math/ack.ffp",
   "line": 9,
   "word": "__F_5",
-  "clause": "by-shape",
-  "effect": "__F_5: N == M requires 0 <= N",
-  "justification": "pentation spec spelling route not picked/unimplemented; proof blocked on ^^^ nested-times composer open",
-  "category": "spec-missing",
+  "clause": "by-axiom",
+  "effect": "__F_5: N == pentation(2,N) requires 0 <= N",
+  "justification": "callee ^^^ unproven: computed-flag branch dispatch wrong arm committed; nested-times quotation contract mismatch times#2 [^^]; elaboration heartbeat timeout 200000",
+  "category": "callee-unproven",
   "refs": [
-   "hyperoperation"
+   "^^^"
   ]
  },
  {
@@ -30,10 +30,10 @@
   "file": "ff/lib/math/ack.ffp",
   "line": 17,
   "word": "__F",
-  "clause": "by-shape",
-  "effect": "__F: M N == F requires 0 <= M \u2227 M <= 5 \u2227 0 <= N",
-  "justification": "nested branch-of-literals on computed flags; no generator path for internal multi-way dispatch",
-  "category": "shape-notation",
+  "clause": "by-axiom",
+  "effect": "__F: M N == buckF(M,N) requires 0 <= M \u2227 M <= 5 \u2227 0 <= N",
+  "justification": "computed-flag cond dispatch M=4/M=5 arms; mid-peel cast equalities tetration/pentation unreachable inside by-block",
+  "category": "prover-gap",
   "refs": []
  },
  {
@@ -42,8 +42,8 @@
   "line": 22,
   "word": "__ackn",
   "clause": "by-axiom",
-  "effect": "__ackn: M N == F",
-  "justification": "Mathlib ack spec exists; proof blocked on computed-flag branch dispatch stall and Int<->Nat wiring",
+  "effect": "__ackn: M N == mathlibAck(M,N) requires 6 <= M \u2227 0 <= N",
+  "justification": "Mathlib ack spec exists; arm-dispatch roll hArm3 orientation; Spec.nil_close post-evar unification; heqAR buckF(5,4)-3=ack(5,1) unsolved inside clause; Int<->Nat wiring; mutual callee ack",
   "category": "self-recursion",
   "refs": []
  },
@@ -53,8 +53,8 @@
   "line": 25,
   "word": "ack",
   "clause": "by-axiom",
-  "effect": "ack: M N == F",
-  "justification": "Mathlib ack spec exists; proof blocked on computed-flag branch dispatch stall, __F multi-way chain, and Int<->Nat wiring",
+  "effect": "ack: M N == ack(M,N) requires 0 <= M \u2227 0 <= N",
+  "justification": "Mathlib ack spec exists; pending __ackn arm-dispatch roll and mutual recursion; __F computed-flag cond dispatch M=4/M=5 and mid-peel cast equalities; Int<->Nat wiring",
   "category": "callee-unproven",
   "refs": [
    "__ackn"
@@ -316,25 +316,23 @@
   "file": "ff/lib/math/num.ffp",
   "line": 10,
   "word": "^^",
-  "clause": "by-shape",
-  "effect": "^^: A B == T requires 0 <= A \u2227 0 <= B",
-  "justification": "nested-times composer change open; hyperoperation spelling unimplemented",
-  "category": "spec-missing",
-  "refs": [
-   "hyperoperation"
-  ]
+  "clause": "by-axiom",
+  "effect": "^^: A N == tetration(A,N) requires 0 <= A \u2227 0 <= N",
+  "justification": "computed-flag branch dispatch wrong arm committed; nested-times quotation contract mismatch: times#2 [^] cannot ride times_effect hbodyQ",
+  "category": "prover-gap",
+  "refs": []
  },
  {
   "id": "ADM-036",
   "file": "ff/lib/math/num.ffp",
   "line": 11,
   "word": "^^^",
-  "clause": "by-shape",
-  "effect": "^^^: A B == P requires 0 <= A \u2227 0 <= B",
-  "justification": "nested-times composer change open; hyperoperation spelling unimplemented",
-  "category": "spec-missing",
+  "clause": "by-axiom",
+  "effect": "^^^: A N == pentation(A,N) requires 0 <= A \u2227 0 <= N",
+  "justification": "computed-flag branch dispatch wrong arm committed; nested-times quotation contract mismatch times#2 [^^] cannot ride callee ^^; elaboration heartbeat timeout 200000",
+  "category": "callee-unproven",
   "refs": [
-   "hyperoperation"
+   "^^"
   ]
  },
  {
