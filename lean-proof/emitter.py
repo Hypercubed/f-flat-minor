@@ -80,7 +80,12 @@ _FBM_SPECS = {"gcd": ("Fbm.gcd", 2),
               "log10": ("Fbm.log10", 1),
               "log2": ("Fbm.log2", 1),
               "cbrt": ("Fbm.cbrt", 1),
-              "pi": ("Fbm.pi", 0)}
+              "pi": ("Fbm.pi", 0),
+              "tetration": ("Fbm.tetration", 2),
+              "pentation": ("Fbm.pentation", 2),
+              "buckF": ("Fbm.buckF", 2),
+              "mathlibAck": ("Fbm.mathlibAck", 2),
+              "ack": ("Fbm.ack", 2)}
 
 
 def _tokenize_expr(s):
@@ -3949,6 +3954,7 @@ _MACRO_STOPLIST = {
     "hornerP", "hornerQ", "nexpCalc", "nexpM", "nexpK", "Tok",
     "exp", "cosh", "sinh", "atan", "atanh",
     "ln", "log10", "log2", "pi", "cbrt", "floor",
+    "tetration", "pentation", "buckF", "mathlibAck", "ack",
     "IOAction", "List", "Int", "Nat", "Stack", "Oracle", "In", "Defs",
     "Spec", "True", "False", "hw", "qq", "defs", "rest", "tail", "o",
     "cast",

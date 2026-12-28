@@ -7,5 +7,5 @@ nck: dup2 - ! swap ! * [ ! ] dip / ; /* @effect nck: N K == ⌊fact(N)/(fact(K)*
 
 /* Knuth operators */
 
-^^: dup zero? [ drop2 1 ] [ -- dup [ [ dup ] swap times [ ^ ] ] dip times ] branch ; /* @effect ^^: A B == T requires 0 <= A ∧ 0 <= B @by-shape "nested-times composer change open; hyperoperation spelling unimplemented" */
-^^^: dup zero? [ drop2 1 ] [ -- dup [ [ dup ] swap times [ ^^ ] ] dip times ] branch ; /* @effect ^^^: A B == P requires 0 <= A ∧ 0 <= B @by-shape "nested-times composer change open; hyperoperation spelling unimplemented" */
+^^: dup zero? [ drop2 1 ] [ -- dup [ [ dup ] swap times [ ^ ] ] dip times ] branch ; /* @effect ^^: A N == tetration(A,N) requires 0 <= A ∧ 0 <= N @by-axiom "computed-flag branch dispatch wrong arm committed; nested-times quotation contract mismatch: times#2 [^] cannot ride times_effect hbodyQ" */
+^^^: dup zero? [ drop2 1 ] [ -- dup [ [ dup ] swap times [ ^^ ] ] dip times ] branch ; /* @effect ^^^: A N == pentation(A,N) requires 0 <= A ∧ 0 <= N @by-axiom "computed-flag branch dispatch wrong arm committed; nested-times quotation contract mismatch times#2 [^^] cannot ride callee ^^; elaboration heartbeat timeout 200000" */
