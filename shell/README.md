@@ -50,6 +50,7 @@ Different language implementations of f-flat-minor support different capabilitie
 | **go** | Yes | Yes | Yes | Yes | Executable binaries compiled in `go/build/` |
 | **racket** | Yes | No | Yes | Yes | Racket compiler supports passing source from stdin or file |
 | **cpp** | Yes | No | No | No | Executable binary compiled in `cpp/build/` |
+| **blood** | Yes | No | No | No | Executable binary compiled in `blood/fbm` |
 
 ---
 

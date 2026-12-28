@@ -1,0 +1,89 @@
+version = 0.1
+default-task = 'build'
+
+extensions = ['../cmp-extension.js']
+
+[env]
+RED = '\033[0;31m'
+GRN = '\033[0;32m'
+BLUE = '\033[0;34m'
+NC = '\033[0m'
+CHECK = 'printf "  ${GRN}OK${NC} " || printf "  ${RED}FAIL${NC} "'
+BIN = './fbm'
+
+[[task]]
+name = 'build'
+target = './fbm'
+deps = ['./main.blood', './main_tests.blood', './package.blood']
+run = 'blood build'
+
+[[task]]
+name = 'clean'
+run = 'rm -f ./fbm'
+
+[[task]]
+name = 'interpret'
+dep = './fbm'
+run = 'cat ../ff/example.ff | ${{BIN}}'
+template = 'cmp'
+[task.template-options]
+cmp = '../ff/example.out'
+
+[[task]]
+name = 'test'
+deps = [
+  ':interpret',
+  ':test:unit',
+  ':test:out',
+  ':test:tap',
+]
+serial = true
+display = 'none'
+
+[[task]]
+name = 'test:unit'
+deps = ['./main.blood', './main_tests.blood', './package.blood']
+serial = true
+invalidation = 'always'
+validation = 'none'
+run = 'blood test'
+
+[[task]]
+name = 'test:out'
+deps = [
+  '../ff/##.out',
+  './fbm',
+]
+serial = true
+invalidation = 'always'
+validation = 'none'
+display = 'status-only'
+run = '''
+  if [ -f ${DEP%.*}.ffp ]; then
+    if ../shell/ff-run.sh --quiet --run blood ${DEP%.*}.ffp | diff --ignore-trailing-space -q - > /dev/null 2>&1 $DEP; then
+      ${{CHECK}};
+    else
+      exit 1;
+    fi
+  fi
+  if [ -f ${DEP%.*}.ff ]; then
+    if cat ${DEP%.*}.ff | ${{BIN}} | diff --ignore-trailing-space -q - > /dev/null 2>&1 $DEP; then
+      ${{CHECK}};
+    else
+      exit 1;
+    fi
+  fi
+'''
+
+[[task]]
+name = 'test:tap'
+deps = ['./fbm']
+serial = true
+invalidation = 'always'
+validation = 'none'
+run = '''
+  shopt -s nullglob
+  shopt -s extglob
+  shopt -s globstar
+  prove --exec '../shell/ff-run.sh --quiet --run blood' ../ff/**/*.test.ffp
+'''

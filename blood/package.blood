@@ -1,0 +1,5 @@
+Package {
+    name: "fbm"
+    version: "0.1.0"
+    entry: "fbm.main"
+}

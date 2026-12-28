@@ -27,6 +27,7 @@ For each target language first implement a proof-of-concept interpreter either i
 | Racket                       | F♭m<sup>+</sup>                                                        | ✓           |            | ✓    |
 | Python                       | F♭m                                                                    | ✓           |
 | Ruby                         | F♭m                                                                    | ✓           |
+| Blood                        | F♭m                                                                    | ✓           |
 | Dart                         | F♭m                                                                    | ✓           |
 | AssemblyScript               | F♭m                                                                    | ✓           |            | ✓    |
 | C++                          | F♭m                                                                    | ✓           | ✓          |

@@ -1,0 +1,103 @@
+namespace fbm;
+
+test "tokenizes numbers and words" {
+    let toks: Vec<Tok> = tokenize("1 0x10 -5 1_000 foo")
+    assert toks.len() == 5
+}
+
+test "adds on the stack and dumps it" {
+    provide { std.sys.Clock.Fixed } {
+        let o: Outcome = run_source("3 2 + .")
+        assert o.ok
+        assert o.output == "[ 5 ]\n"
+    }
+}
+
+test "runs reverse polish math" {
+    provide { std.sys.Clock.Fixed } {
+        let o: Outcome = run_source("6 7 * . clr 1360 23 - . clr 2 3 ^ .")
+        assert o.output == "[ 42 ]\n[ 1337 ]\n[ 8 ]\n"
+    }
+}
+
+test "truncates division toward zero" {
+    provide { std.sys.Clock.Fixed } {
+        let o: Outcome = run_source("-13 5 / . clr -13 5 % .")
+        assert o.output == "[ -2 ]\n[ -3 ]\n"
+    }
+}
+
+test "does bitwise and comparison ops" {
+    provide { std.sys.Clock.Fixed } {
+        let o: Outcome = run_source("0xF0 2 << . clr 0xF0 ~ . clr 3 5 < .")
+        assert o.output == "[ 960 ]\n[ -241 ]\n[ 1 ]\n"
+    }
+}
+
+test "pushes string code points" {
+    provide { std.sys.Clock.Fixed } {
+        let o: Outcome = run_source("'abc' .")
+        assert o.output == "[ 97 98 99 ]\n"
+    }
+}
+
+test "prints characters and numbers" {
+    provide { std.sys.Clock.Fixed } {
+        let o: Outcome = run_source("'H' putc 'i' putc '\\n' putc 42 putn")
+        assert o.output == "Hi\n42"
+    }
+}
+
+test "skips block comments" {
+    provide { std.sys.Clock.Fixed } {
+        let o: Outcome = run_source("/* hidden */ 7 .")
+        assert o.output == "[ 7 ]\n"
+    }
+}
+
+test "defines and calls words" {
+    provide { std.sys.Clock.Fixed } {
+        let o: Outcome = run_source("square: dup * ; 5 square .")
+        assert o.output == "[ 25 ]\n"
+    }
+}
+
+test "runs recursive factorial in big integers" {
+    provide { std.sys.Clock.Fixed } {
+        let o: Outcome = run_source("fact: dup 1 > [ dup 1 - fact * ] ? ; 10 fact .")
+        assert o.output == "[ 3628800 ]\n"
+    }
+}
+
+test "runs the 100 factorial example" {
+    provide { std.sys.Clock.Fixed } {
+        let src: str = "fact: dup 1 > [ dup 1 - fact * ] ? ;\n100 fact ."
+        let o: Outcome = run_source(src)
+        assert o.ok
+        assert o.output.starts_with("[ 933262154439441526816992388562667004907159682643816214685929638952175999")
+        assert o.output.ends_with("000000000000000000000000 ]\n")
+    }
+}
+
+test "uses the return queue" {
+    provide { std.sys.Clock.Fixed } {
+        let o: Outcome = run_source("3 2 1 0 q< + q> .")
+        assert o.output == "[ 3 3 0 ]\n"
+    }
+}
+
+test "reports an undefined word" {
+    provide { std.sys.Clock.Fixed } {
+        let o: Outcome = run_source("nope")
+        assert !o.ok
+        assert o.output == "undefined word: nope\n"
+    }
+}
+
+test "reports division by zero" {
+    provide { std.sys.Clock.Fixed } {
+        let o: Outcome = run_source("1 0 / .")
+        assert !o.ok
+        assert o.output == "division by zero\n"
+    }
+}
