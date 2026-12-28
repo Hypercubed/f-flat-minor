@@ -36,9 +36,9 @@ Each run isolated; hang = timeout kill exit 124 empty stdout; crash = exit 1 err
 - tet negatives: (-1,0) OK 1; (-1,1) OK -1; (-2,1) OK -2; negative-A B>=2 crash RangeError POW; (2,-1) hang 15s; (0,-1) hang 12s.
 - pent negatives: B=0/1 OK model; (-1,2),(-2,2) hang 15s; (2,-1) hang 15s; (0,-1) hang 12s.
 - pow negatives: 2^(-1) crash RangeError POW; negative base integer powers OK.
-- ack outside: negative M<6 fallthrough returned junk values matching unguarded model dispatch exactly, but outside contract; M=6 N=0 and larger crash Maximum BigInt; M=6 N=-1 hang.
+- ack outside: negative M<6 fallthrough returned junk values matching unguarded model dispatch exactly, but outside contract; M=6 N=-1 hang (negative N outside domain).
 - helper negatives: __F_4 N=-1 hang 25s; __F_5 N=-1 hang 20s.
-- infeasible-in-domain exit classes excluded from grids: tet(3,4) crash Maximum BigInt quick; __F_5 4 = pent(2,4) crash; pent(3,3) same growth class skipped; ack(4,2) direct skipped, mod evidence instead.
+- infeasible-in-domain resource exits excluded from grids: tet(3,4) crash Maximum BigInt quick; __F_5 4 = pent(2,4) crash; ack(6,0), ack(7,0), ack(6,1) crash Maximum BigInt; larger same resource class not individually probed. Direct full-output runs not executed; modular or feasible-boundary evidence used instead: pent(3,3) skipped; ack(4,2) mod 10^60 assertion executed exact.
 
 ## No overclaim
 
