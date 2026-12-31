@@ -3336,14 +3336,29 @@ class Effect:
             if sl.kind == "list":
                 hyps.append(self._generic_list_hyp(sl))
             elif sl.form == "stack":
-                # Every stack-form input slot carries its body
-                # contract, not only the active one: compose/in
-                # construct their output from two input quotations
-                # and neither slot is active. The active slot keeps
-                # the legacy `hbody` name; others are per-slot.
-                name = ("hbody" if sl is active_stack_slot
-                        else f"hbody{sl.letter}")
-                hyps.append(self._generic_stack_hyp(sl, name))
+                # The active slot carries its body contract under
+                # the legacy `hbody` name. A non-active slot is
+                # omitted only when it is an established untaken
+                # arm: it shares the active slot's input rest, as
+                # in branch's split effects, where exactly one of
+                # the two same-input quotations runs. The untaken
+                # arm must stay untyped: requiring its contract
+                # strands recursive literal bodies in induction
+                # proofs (cdw/!/ilb) and defeats short-circuit
+                # composition (or_else/and_also sealing debt).
+                # Every other non-active slot keeps its contract:
+                # compose/in construct their output from two input
+                # quotations and neither slot is active, and a
+                # sequential combinator
+                # (`..R [..R -- ..S] [..S -- ..T] == ..T`) runs the
+                # first slot before the active second one, whose
+                # input rest differs.
+                if sl is active_stack_slot:
+                    hyps.append(self._generic_stack_hyp(sl, "hbody"))
+                elif (active_stack_slot is None
+                        or sl.in_rest != active_stack_slot.in_rest):
+                    hyps.append(self._generic_stack_hyp(
+                        sl, f"hbody{sl.letter}"))
             else:
                 hyps.append(self._generic_body_hyp(sl))
         return binders, hyps

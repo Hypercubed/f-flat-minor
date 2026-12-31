@@ -43,6 +43,12 @@ choose: rotw [ swap ] ? drop ; /* @effect choose: F A B == X ensures X = if F !=
 
 branch: choose eval ; /* @effect branch: ..R F [..R -- ..S] [..R -- ..T] == ..S requires F != 0 */ /* @effect branch: ..R F [..R -- ..S] [..R -- ..T] == ..T requires F == 0 */
 
+/* Sequential combinator: both quotations run, the first
+   feeding the active second. Its contract (`hbodyB`) must be
+   preserved even though a slot is active; only a same-input
+   untaken arm (branch above) stays untyped. */
+seqw: swap dipw eval ; /* @effect seqw: ..R [..R -- ..S] [..S -- ..T] == ..T */
+
 decw: 1 - ; /* @effect decw: N == N-1 */
 
 cdw: dup [ decw cdw ] [ drop ] branch ; /* @effect cdw: N == requires 0 <= N @by-induction N - 1 */
