@@ -98,7 +98,7 @@ TAP-VERSION
     5 ~ -6 = OK
     1 PLAN OK
 
-/* @effect cons: +CONS ..R A [B] == ..R [A B] */
+/* @effect cons: ..R A [B] == ..R [A B] +CONS */
 
 /* @effect eval: ..R [..R -- ..S] == ..S */
 

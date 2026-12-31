@@ -7,18 +7,18 @@
    `+CONS` (effect-capability-flags); head/last pattern words do
    not allocate and stay unflagged. */
 
-unitw: 0 cons ; /* @effect unitw: +CONS A == [ A ] @by-axiom "pin: singleton sequence output elaborates" */
+unitw: 0 cons ; /* @effect unitw: A == [ A ] +CONS @by-axiom "pin: singleton sequence output elaborates" */
 
-pairw: unitw cons ; /* @effect pairw: +CONS A B == [A B] @by-axiom "pin: pair sequence output elaborates" */
+pairw: unitw cons ; /* @effect pairw: A B == [A B] +CONS @by-axiom "pin: pair sequence output elaborates" */
 
-revw: dup ; /* @effect revw: +CONS [..E] == [..reverse(..E)] @by-axiom "pin: model sequence output elaborates" */
+revw: dup ; /* @effect revw: [..E] == [..reverse(..E)] +CONS @by-axiom "pin: model sequence output elaborates" */
 
-mapw: dup ; /* @effect mapw: +CONS [..A] [A -- B] == [..map([A -- B], ..A)] @by-axiom "pin: elementwise model output elaborates" */
+mapw: dup ; /* @effect mapw: [..A] [A -- B] == [..map([A -- B], ..A)] +CONS @by-axiom "pin: elementwise model output elaborates" */
 
-filterw: dup ; /* @effect filterw: +CONS [..A] [A -- B] == [..filter([A -- B], ..A)] @by-axiom "pin: selective model output elaborates" */
+filterw: dup ; /* @effect filterw: [..A] [A -- B] == [..filter([A -- B], ..A)] +CONS @by-axiom "pin: selective model output elaborates" */
 
 firstw: dup ; /* @effect firstw: [H ..T] == H @by-axiom "pin: head pattern elaborates" */
 
 lastw: dup ; /* @effect lastw: [..H T] == T @by-axiom "pin: last pattern elaborates" */
 
-tailw: dup ; /* @effect tailw: +CONS [H ..T] == [..T] @by-axiom "pin: tail sequence output elaborates" */
+tailw: dup ; /* @effect tailw: [H ..T] == [..T] +CONS @by-axiom "pin: tail sequence output elaborates" */

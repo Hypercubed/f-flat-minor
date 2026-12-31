@@ -668,7 +668,7 @@
   "line": 4,
   "word": "stack",
   "clause": "by-axiom",
-  "effect": "stack: +CONS ..R == [..R] requires lookup defs 0 = some []",
+  "effect": "stack: ..R == [..R] +CONS requires lookup defs 0 = some []",
   "justification": "sequence-slot statement elaborates; repeated-cons construction proof pending",
   "category": "prover-gap",
   "refs": []
@@ -679,7 +679,7 @@
   "line": 5,
   "word": "in",
   "clause": "by-axiom",
-  "effect": "in: +CONS [..F -- ..F ..O] == [..X -- ..X ..O]",
+  "effect": "in: [..F -- ..F ..O] == [..X -- ..X ..O] +CONS",
   "justification": "exact +CONS statement elaborates and downstream +CONS cascade composes; construction discharge blocked: nested stack/dip construction does not pin the existential output body contract under default automation",
   "category": "prover-gap",
   "refs": []
@@ -690,7 +690,7 @@
   "line": 21,
   "word": "reduce_l!",
   "clause": "by-axiom",
-  "effect": "reduce_l!: +CONS ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E",
+  "effect": "reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) +CONS requires 2 <= #E",
   "justification": "exact +CONS statement elaborates; discharge blocked: compose callee now discharged but head composition through reverse!/compose/reduce_r! does not close under default automation; blocker exact, no discharge claimed",
   "category": "prover-gap",
   "refs": []
@@ -701,7 +701,7 @@
   "line": 29,
   "word": "map",
   "clause": "by-axiom",
-  "effect": "map: +CONS [..A] [A -- B] == [..map([A -- B], ..A)] requires lookup defs 0 = some []",
+  "effect": "map: [..A] [A -- B] == [..map([A -- B], ..A)] +CONS requires lookup defs 0 = some []",
   "justification": "elementwise model statement elaborates; proof blocked on in construction callee and parked map! contract",
   "category": "callee-unproven",
   "refs": [
@@ -714,7 +714,7 @@
   "line": 30,
   "word": "first",
   "clause": "by-axiom",
-  "effect": "first: +CONS [H ..T] == H requires lookup defs 0 = some []",
+  "effect": "first: [H ..T] == H +CONS requires lookup defs 0 = some []",
   "justification": "sequence-pattern statement elaborates; proof blocked on in construction callee and parked head! contract",
   "category": "callee-unproven",
   "refs": [
@@ -727,7 +727,7 @@
   "line": 31,
   "word": "tail",
   "clause": "by-axiom",
-  "effect": "tail: +CONS [H ..T] == [..T] requires lookup defs 0 = some []",
+  "effect": "tail: [H ..T] == [..T] +CONS requires lookup defs 0 = some []",
   "justification": "sequence-slot statement elaborates; proof blocked on in construction callee and parked tail! contract",
   "category": "callee-unproven",
   "refs": [
@@ -740,7 +740,7 @@
   "line": 32,
   "word": "last",
   "clause": "by-axiom",
-  "effect": "last: +CONS [..H T] == T",
+  "effect": "last: [..H T] == T +CONS",
   "justification": "exact +CONS statement elaborates and downstream +CONS cascade composes; compose callee discharged, discharge blocked on in construction callee (exact admitted, not discharged)",
   "category": "prover-gap",
   "refs": []
@@ -751,7 +751,7 @@
   "line": 33,
   "word": "foldr",
   "clause": "by-axiom",
-  "effect": "foldr: +CONS [..A] Z [A B -- C] == foldr([A B -- C], ..A, Z)",
+  "effect": "foldr: [..A] Z [A B -- C] == foldr([A B -- C], ..A, Z) +CONS",
   "justification": "foldr! callee proven; foldr word head Spec cannot compose exact callee framed; prover-gap",
   "category": "prover-gap",
   "refs": []
@@ -762,7 +762,7 @@
   "line": 34,
   "word": "foldl",
   "clause": "by-axiom",
-  "effect": "foldl: +CONS [..A] Z [A B -- C] == foldl([A B -- C], ..A, Z)",
+  "effect": "foldl: [..A] Z [A B -- C] == foldl([A B -- C], ..A, Z) +CONS",
   "justification": "foldl! callee conditional on reduce_l! admission; exact +CONS statement elaborates; head cons/compose/in composition does not close under default automation; prover-gap",
   "category": "prover-gap",
   "refs": [
@@ -775,7 +775,7 @@
   "line": 35,
   "word": "reverse",
   "clause": "by-axiom",
-  "effect": "reverse: +CONS [..E] == [..reverse(..E)] requires lookup defs 0 = some []",
+  "effect": "reverse: [..E] == [..reverse(..E)] +CONS requires lookup defs 0 = some []",
   "justification": "sequence-slot statement elaborates; proof blocked on in construction callee, reverse! callee proven",
   "category": "callee-unproven",
   "refs": [
@@ -788,7 +788,7 @@
   "line": 36,
   "word": "filter",
   "clause": "by-axiom",
-  "effect": "filter: +CONS [..A] [A -- B] == [..filter([A -- B], ..A)] requires lookup defs 0 = some []",
+  "effect": "filter: [..A] [A -- B] == [..filter([A -- B], ..A)] +CONS requires lookup defs 0 = some []",
   "justification": "selective model statement elaborates, predicate flag nonzero keeps element; proof blocked on in construction callee and parked filter! contract",
   "category": "callee-unproven",
   "refs": [
@@ -801,7 +801,7 @@
   "line": 43,
   "word": "length",
   "clause": "by-axiom",
-  "effect": "length: +CONS [..A] == #A requires lookup defs 0 = some []",
+  "effect": "length: [..A] == #A +CONS requires lookup defs 0 = some []",
   "justification": "exact +CONS statement with empty-quotation premise stack/in construction needs; discharge blocked: compose/in contracts do not apply to the depth/clr body (framed Spec contract false for arbitrary frame/rest), proof needs stack-capture unfolding with induction; previously conditional only through the vacuous by-shape last statement",
   "category": "prover-gap",
   "refs": []
@@ -812,7 +812,7 @@
   "line": 44,
   "word": "emptyq?",
   "clause": "by-axiom",
-  "effect": "emptyq?: +CONS [..A] == #A=0 requires lookup defs 0 = some []",
+  "effect": "emptyq?: [..A] == #A=0 +CONS requires lookup defs 0 = some []",
   "justification": "exact +CONS statement with empty-quotation premise; discharge blocked on length construction callee (exact admitted, not discharged)",
   "category": "callee-unproven",
   "refs": [

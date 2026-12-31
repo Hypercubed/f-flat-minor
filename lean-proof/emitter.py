@@ -945,8 +945,13 @@ def _check_lean_safe(body, where):
 
 
 # Capability flags (effect-capability-flags): `+CONS` / `+IO` /
-# `+QUEUE` immediately after the `word:` prefix on the `@effect`
-# line, before the stack picture. `+CONS` is implemented: the
+# `+QUEUE` on the RHS of the `@effect` picture, immediately after
+# the output stack and before any `requires`/`ensures` clause:
+# `@effect unit: A == [ A ] +CONS requires ...`. The LHS is the
+# stack picture; a flag is a property of the transition, so it
+# sits with `requires`/`ensures` on the RHS. The earlier LHS
+# placement (immediately after the `word:` prefix) is rejected
+# with a placement error. `+CONS` is implemented: the
 # postcondition states defs extension (`∃ extra, d' = defs ++
 # extra`) instead of equality, and callers cascade the flag.
 # `+IO` (acts/input/oracle posts may change) and `+QUEUE` (net
@@ -955,35 +960,102 @@ def _check_lean_safe(body, where):
 # mechanism -- so they are rejected here rather than ignored.
 _CAPABILITY_FLAGS = ("CONS", "IO", "QUEUE")
 _CAPABILITY_FLAG_RE = re.compile(r"^\+([A-Z]+)(?:\s+|$)")
+_CAPABILITY_TOKEN_RE = re.compile(r"(?<!\S)\+([A-Z]+)(?=\s|$)")
 
 
-def _parse_capability_flags(body, word):
-    """Split leading `+FLAG` capability flags off an `@effect` body
-    (the text after `word:`). Returns `(caps, rest)` with caps a
-    tuple in declaration order. Unknown, duplicated, or
-    not-yet-implemented flags are ValueErrors."""
+def _validate_capability_flag(flag, word, caps):
+    if flag not in _CAPABILITY_FLAGS:
+        raise ValueError(
+            f"unknown capability flag +{flag} on @effect {word} "
+            f"(known: +CONS, +IO, +QUEUE)")
+    if flag in caps:
+        raise ValueError(
+            f"duplicate capability flag +{flag} on @effect {word}")
+    if flag != "CONS":
+        raise ValueError(
+            f"+{flag} on @effect {word} is specified "
+            f"(effect-capability-flags) but not yet implemented; "
+            f"only +CONS is implemented")
+
+
+def _parse_capability_flags(core, word):
+    """Split RHS `+FLAG` capability flags off an `@effect` core
+    (picture + optional requires/ensures, proof and @ruleset
+    clauses already removed). Flags sit immediately after the
+    output picture: `inputs == outputs +CONS requires ...`.
+    Returns `(caps, core_without_flags)`. A flag on the LHS of
+    `==`, inside the output picture, or after a
+    requires/ensures clause is a placement ValueError; unknown,
+    duplicated, or not-yet-implemented flags are ValueErrors."""
+    if "==" not in core:
+        # parse_effect reports the missing ==; still reject a
+        # leading flag here so the placement error wins.
+        m = _CAPABILITY_TOKEN_RE.search(core)
+        if m:
+            raise ValueError(
+                f"capability flag +{m.group(1)} on @effect {word} "
+                f"sits on the RHS, after the output picture: "
+                f"`@effect {word}: inputs == outputs "
+                f"+{m.group(1)} requires ...`")
+        return (), core
+    left, right = core.split("==", 1)
+    m = _CAPABILITY_TOKEN_RE.search(left)
+    if m:
+        raise ValueError(
+            f"capability flag +{m.group(1)} on @effect {word} "
+            f"sits on the RHS, after the output picture, not on "
+            f"the LHS: `@effect {word}: inputs == outputs "
+            f"+{m.group(1)} requires ...`")
+    # The output picture ends at the first top-level
+    # requires/ensures keyword.
+    kw_at = None
+    depth = 0
+    for km in re.finditer(r"\[|\]|\b(?:requires|ensures)\b", right):
+        tok = km.group(0)
+        if tok == "[":
+            depth += 1
+        elif tok == "]":
+            depth -= 1
+        elif depth == 0:
+            kw_at = km.start()
+            break
+    if kw_at is None:
+        picture, tail = right, ""
+    else:
+        picture, tail = right[:kw_at], right[kw_at:]
     caps = []
-    rest = body.lstrip()
+    picture = picture.rstrip()
     while True:
-        m = _CAPABILITY_FLAG_RE.match(rest)
+        m = re.search(r"(?:^|\s)\+([A-Z]+)$", picture)
         if not m:
             break
-        flag = m.group(1)
-        if flag not in _CAPABILITY_FLAGS:
-            raise ValueError(
-                f"unknown capability flag +{flag} on @effect {word} "
-                f"(known: +CONS, +IO, +QUEUE)")
-        if flag in caps:
-            raise ValueError(
-                f"duplicate capability flag +{flag} on @effect {word}")
-        if flag != "CONS":
-            raise ValueError(
-                f"+{flag} on @effect {word} is specified "
-                f"(effect-capability-flags) but not yet implemented; "
-                f"only +CONS is implemented")
-        caps.append(flag)
-        rest = rest[m.end():].lstrip()
-    return tuple(caps), rest
+        caps.append(m.group(1))
+        picture = picture[:m.start()].rstrip()
+    caps.reverse()
+    seen = []
+    for flag in caps:
+        _validate_capability_flag(flag, word, seen)
+        seen.append(flag)
+    m = _CAPABILITY_TOKEN_RE.search(picture)
+    if m:
+        raise ValueError(
+            f"capability flag +{m.group(1)} on @effect {word} "
+            f"sits immediately after the output picture, before "
+            f"any requires/ensures clause: `@effect {word}: "
+            f"inputs == outputs +{m.group(1)} requires ...`")
+    m = _CAPABILITY_TOKEN_RE.search(tail)
+    if m and m.group(1) in _CAPABILITY_FLAGS:
+        raise ValueError(
+            f"capability flag +{m.group(1)} on @effect {word} "
+            f"sits immediately after the output picture, before "
+            f"any requires/ensures clause: `@effect {word}: "
+            f"inputs == outputs +{m.group(1)} requires ...`")
+    if not caps:
+        return (), core
+    cleaned = left.rstrip() + " == " + picture.strip()
+    if tail:
+        cleaned += " " + tail.strip()
+    return tuple(caps), cleaned
 
 
 def _split_proof_clauses(body):
@@ -4097,9 +4169,9 @@ class Effect:
             # declared, never inferred (effect-capability-flags).
             return self.problem(
                 "sequence-slot output allocates quotations: declare "
-                "+CONS on the @effect line (defs-extension "
-                "postcondition), e.g. `@effect "
-                f"{self.name}: +CONS ...`")
+                "+CONS on the RHS of the @effect picture "
+                "(defs-extension postcondition), e.g. `@effect "
+                f"{self.name}: inputs == outputs +CONS`")
         if "CONS" in self.caps and self.is_error:
             return self.problem(
                 "+CONS cannot combine with an ERROR effect "
@@ -6840,12 +6912,6 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             word = left[-1]
         caps = ()
         try:
-            if m:
-                caps, body = _parse_capability_flags(body, word)
-            elif _CAPABILITY_FLAG_RE.match(body.lstrip()):
-                raise ValueError(
-                    "capability flags (+CONS) need the `word:` "
-                    "prefix form: `@effect word: +CONS ...`")
             if _UNFOLDING_RE.search(body):
                 raise ValueError(
                     "@effect has no @unfolding clause "
@@ -6865,6 +6931,12 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             core_with_rulesets = core_body
             core_body, effect_ruleset_names = _parse_ruleset_tail(
                 core_body, f"@effect {word}")
+            caps, core_body = _parse_capability_flags(core_body, word)
+            if caps and not m:
+                raise ValueError(
+                    "capability flags (+CONS) need the `word:` "
+                    "prefix form: `@effect word: inputs == "
+                    "outputs +CONS ...`")
             for rs_name in effect_ruleset_names:
                 if rs_name not in ruleset_registry:
                     raise ValueError(
@@ -6928,9 +7000,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
              by_proof, by_ind, by_assume, by_shape))
         effect_owner.setdefault(word, []).append(
             _segment_at(segments, eff_off))
-        effect_text.setdefault(word, []).append(
-            (" ".join("+" + c for c in caps) + " "
-             if caps else "") + core_with_rulesets)
+        effect_text.setdefault(word, []).append(core_with_rulesets)
         effect_line.setdefault(word, []).append(src_line)
         effect_full.setdefault(word, []).append(re.sub(r"\s*\n\s*", " ", e))
         effect_rulesets.setdefault(word, []).append(
@@ -7114,8 +7184,10 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         if bad:
             msg = (f"{name}: cascade violation: body uses "
                    f"{', '.join(culprits)} (+CONS) but the @effect "
-                   f"does not declare +CONS; add +CONS after "
-                   f"`{name}:` or remove the construction")
+                   f"does not declare +CONS; add +CONS on the "
+                   f"RHS of the @effect picture (`{name}: inputs "
+                   f"== outputs +CONS`) or remove the "
+                   f"construction")
             problems.append(msg)
             out_lines.append(
                 f"-- {lean_name(name)}: no theorem emitted: {msg}")

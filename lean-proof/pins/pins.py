@@ -873,12 +873,16 @@ def main():
             ("unitw_effect", ("lookup d' Qseq0 = some seqBody0",
                               "s' = ([A]) ++ R0", " grow @by-axiom")),
             ("pairw_effect", ("s' = ([B, A]) ++ R0", " grow @by-axiom")),
-            ("revw_effect", ("List.reverse E", " grow @by-axiom")),
-            ("mapw_effect", ("Fbm.mapFn", " grow @by-axiom")),
-            ("filterw_effect", ("Fbm.filterFn", " grow @by-axiom")),
+            ("revw_effect", ("List.reverse E", " grow with (E : Stack)",
+                             "@by-axiom")),
+            ("mapw_effect", ("Fbm.mapFn", " grow with (A : Stack)",
+                             "@by-axiom")),
+            ("filterw_effect", ("Fbm.filterFn", " grow with (A : Stack)",
+                                "@by-axiom")),
             ("firstw_effect", ("(T ++ [H])",)),
             ("lastw_effect", ("(T :: H)",)),
-            ("tailw_effect", ("lookup d'", " grow @by-axiom"))):
+            ("tailw_effect", ("lookup d'", " grow with (T : Stack)",
+                              "@by-axiom"))):
         stmt = stmts.get(word, "")
         for needle in needles:
             if needle not in stmt:
@@ -887,8 +891,9 @@ def main():
     if "0 theorem(s), 8 axiom(s), 0 problem(s)" not in out:
         failures.append(f"sequence-slot: counts drifted\n{out}")
 
-    # Capability flags (effect-capability-flags): +CONS parses after
-    # the word: prefix, flagged caller composes and proves, compose
+    # Capability flags (effect-capability-flags): +CONS parses on
+    # the RHS after the output picture, flagged caller composes
+    # and proves, compose
     # exact statement carries lookup/body ensures + grow.
     rc, out = run_pin("capability-flags.ff")
     if rc != 0 or "not ok" in out:
@@ -914,7 +919,9 @@ def main():
                             " grow @by-axiom")),
             ("useq_effect", (" grow :",)),
             ("composew_effect", ("lookup d' Qseq0 = some seqBody0",
-                                 "s' = T", " grow @by-axiom"))):
+                                 "s' = T",
+                                 " grow with (B_body C_body : List Tok)",
+                                 "@by-axiom"))):
         stmt = stmts.get(word, "")
         for needle in needles:
             if needle not in stmt:
@@ -924,7 +931,8 @@ def main():
         failures.append(f"capability-flags: counts drifted\n{out}")
 
     # Capability-flag rejections: missing flag, cascade violation,
-    # +IO/+QUEUE specified-but-unimplemented, unknown, duplicate.
+    # +IO/+QUEUE specified-but-unimplemented, unknown, duplicate,
+    # LHS placement.
     proc = subprocess.run(
         [sys.executable, str(ROOT / "emitter.py"),
          str(HERE / "capability-flags-rejected.ff"), "-"],
@@ -940,18 +948,21 @@ def main():
             "+QUEUE on @effect queuew is specified "
             "(effect-capability-flags) but not yet implemented",
             "unknown capability flag +FOO on @effect unknownw",
-            "duplicate capability flag +CONS on @effect dupw"):
+            "duplicate capability flag +CONS on @effect dupw",
+            "capability flag +CONS on @effect lhsw sits on the "
+            "RHS, after the output picture, not on the LHS"):
         if needle not in out:
             failures.append(
                 f"capability-flags-rejected: missing {needle!r}\n{out}")
     for word in ("noflagw_effect", "cascadew_effect", "iow_effect",
-                 "queuew_effect", "unknownw_effect", "dupw_effect"):
+                 "queuew_effect", "unknownw_effect", "dupw_effect",
+                 "lhsw_effect"):
         if word in proc.stdout:
             failures.append(f"capability-flags-rejected: {word} "
                             f"emitted despite rejection\n{out}")
-    if "0 theorem(s), 1 axiom(s), 6 problem(s)" not in out:
+    if "0 theorem(s), 1 axiom(s), 7 problem(s)" not in out:
         failures.append("capability-flags-rejected: expected 0 "
-                        f"theorems, 1 axiom, 6 problems\n{out}")
+                        f"theorems, 1 axiom, 7 problems\n{out}")
 
     # Sealed-ruleset parse problems (emitter-level).
     proc = subprocess.run(
