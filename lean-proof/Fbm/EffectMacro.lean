@@ -182,9 +182,61 @@ def FbmEff.termElems (t : Syntax) : List Syntax :=
     else [t]
   | none => [t]
 
-/-- First-seen ident collection over stack / requires / ensures terms.
-    Field names (`length`, `toNat`) are filtered by the stoplist. -/
-partial def FbmEff.collectIdents (s : Syntax) (acc : List Name) : List Name :=
+/-- Names bound by one binder node (never its type's idents). -/
+partial def FbmEff.binderNames (s : Syntax) : List Name :=
+  if s.isIdent then
+    if s.getId == .anonymous then [] else [s.getId]
+  else match s.getKind with
+    | `Lean.binderIdent => s.getArgs.toList.flatMap FbmEff.binderNames
+    | `Lean.Parser.Term.explicitBinder
+    | `Lean.Parser.Term.implicitBinder
+    | `Lean.Parser.Term.strictImplicitBinder =>
+      if s.getNumArgs >= 2 then
+        (s.getArg 1).getArgs.toList.flatMap FbmEff.binderNames
+      else []
+    | `Lean.bracketedExplicitBinders =>
+      if s.getNumArgs >= 2 then
+        (s.getArg 1).getArgs.toList.flatMap FbmEff.binderNames
+      else []
+    | `Lean.unbracketedExplicitBinders =>
+      if s.getNumArgs >= 1 then
+        (s.getArg 0).getArgs.toList.flatMap FbmEff.binderNames
+      else []
+    | `Lean.Parser.Term.typeAscription =>
+      if s.getNumArgs >= 2 then FbmEff.binderNames (s.getArg 1) else []
+    | `null => s.getArgs.toList.flatMap FbmEff.binderNames
+    | `Lean.explicitBinders => s.getArgs.toList.flatMap FbmEff.binderNames
+    | _ => []
+
+/-- Type syntaxes carried by one binder node. -/
+partial def FbmEff.binderTypes (s : Syntax) : List Syntax :=
+  match s.getKind with
+  | `Lean.Parser.Term.explicitBinder
+  | `Lean.Parser.Term.implicitBinder
+  | `Lean.Parser.Term.strictImplicitBinder =>
+    if s.getNumArgs >= 3 then
+      (s.getArg 2).getArgs.toList.filter (!·.isAtom)
+    else []
+  | `Lean.bracketedExplicitBinders =>
+    if s.getNumArgs >= 4 then [s.getArg 3] else []
+  | `Lean.unbracketedExplicitBinders =>
+    if s.getNumArgs >= 2 then
+      (s.getArg 1).getArgs.toList.filter (!·.isAtom)
+    else []
+  | `Lean.Parser.Term.typeAscription =>
+    if s.getNumArgs >= 4 then (s.getArg 3).getArgs.toList else []
+  | `null => s.getArgs.toList.flatMap FbmEff.binderTypes
+  | `Lean.explicitBinders => s.getArgs.toList.flatMap FbmEff.binderTypes
+  | _ => []
+
+/-- First-seen *free* ident collection over stack / requires /
+    ensures terms: idents bound by an inner `fun` / `∀` / `∃`
+    (the sequence-slot ensures body contract binds `seqBody0`,
+    `R0`, `qq0`, `st`, `qu`, `acts`, `d`, `d''`) are not theorem
+    binders. Field names (`length`, `toNat`) are filtered later by
+    the stoplist. -/
+partial def FbmEff.collectFreeIdents (s : Syntax) (bound : List Name)
+    (acc : List Name) : List Name :=
   if s.isIdent then
     -- Hierarchical (`R.length`, `X.toNat`): the head is the variable.
     -- `R.length`'s head is the rest (excluded later); `X.toNat`'s is
@@ -193,11 +245,143 @@ partial def FbmEff.collectIdents (s : Syntax) (acc : List Name) : List Name :=
     if s.getId == .anonymous then acc
     else
       let h := match s.getId.components with | hd :: _ => hd | [] => s.getId
-      if acc.contains h then acc else acc ++ [h]
+      if bound.contains h || acc.contains h then acc else acc ++ [h]
   else if s.getKind == `Lean.Parser.Term.hygienicLParen ||
       s.getKind == `Lean.Parser.Term.hygienicRParen then acc
   else if s.isAtom then acc
-  else s.getArgs.toList.foldl (fun a c => FbmEff.collectIdents c a) acc
+  else if s.getKind == `Lean.Parser.Term.fun && s.getNumArgs >= 2 then
+    let bf := s.getArg 1
+    if bf.getKind == `Lean.Parser.Term.basicFun && bf.getNumArgs >= 4 then
+      let binders := (bf.getArg 0).getArgs.toList
+      let names := binders.flatMap FbmEff.binderNames
+      let acc := (binders.foldl (fun (a : List Name × List Name) b =>
+        ((FbmEff.binderTypes b).foldl
+          (fun x t => FbmEff.collectFreeIdents t a.snd x) a.fst,
+         a.snd ++ FbmEff.binderNames b)) (acc, bound)).fst
+      let acc := FbmEff.collectFreeIdents (bf.getArg 1)
+        (bound ++ names) acc
+      FbmEff.collectFreeIdents (bf.getArg 3) (bound ++ names) acc
+    else s.getArgs.toList.foldl
+      (fun a c => FbmEff.collectFreeIdents c bound a) acc
+  else if s.getKind == `Lean.Parser.Term.forall && s.getNumArgs >= 5 then
+    let binders := (s.getArg 1).getArgs.toList
+    let names := binders.flatMap FbmEff.binderNames
+    let acc := (binders.foldl (fun (a : List Name × List Name) b =>
+      ((FbmEff.binderTypes b).foldl
+        (fun x t => FbmEff.collectFreeIdents t a.snd x) a.fst,
+       a.snd ++ FbmEff.binderNames b)) (acc, bound)).fst
+    let acc := FbmEff.collectFreeIdents (s.getArg 2) bound acc
+    FbmEff.collectFreeIdents (s.getArg 4) (bound ++ names) acc
+  else if (s.getKind == `«term∃_,_» ||
+      s.getKind == `«term∃!_,_») && s.getNumArgs >= 4 then
+    let bindersNode := s.getArg 1
+    let names := FbmEff.binderNames bindersNode
+    let acc := (FbmEff.binderTypes bindersNode).foldl
+      (fun a t => FbmEff.collectFreeIdents t bound a) acc
+    FbmEff.collectFreeIdents (s.getArg 3) (bound ++ names) acc
+  else s.getArgs.toList.foldl
+    (fun a c => FbmEff.collectFreeIdents c bound a) acc
+
+def FbmEff.collectIdents (s : Syntax) (acc : List Name) : List Name :=
+  FbmEff.collectFreeIdents s [] acc
+
+/-- Rebuild a syntax node with one child transformed. -/
+def FbmEff.modifyArg (s : Syntax) (i : Nat) (f : Syntax → Syntax) :
+    Syntax :=
+  match s with
+  | .node info k args => .node info k (args.modify i f)
+  | _ => s
+
+mutual
+
+/-- Substitute free idents in a binder's type parts only; the bound
+    names themselves are never rewritten. -/
+partial def FbmEff.substBinderTypes (s : Syntax) (bound : List Name)
+    (repl : List (Name × Syntax)) : Syntax :=
+  match s.getKind with
+  | `Lean.Parser.Term.explicitBinder
+  | `Lean.Parser.Term.implicitBinder
+  | `Lean.Parser.Term.strictImplicitBinder =>
+    FbmEff.modifyArg s 2 (FbmEff.substFreeIdents · bound repl)
+  | `Lean.bracketedExplicitBinders =>
+    FbmEff.modifyArg s 3 (FbmEff.substFreeIdents · bound repl)
+  | `Lean.unbracketedExplicitBinders =>
+    FbmEff.modifyArg s 1 (FbmEff.substFreeIdents · bound repl)
+  | `Lean.Parser.Term.typeAscription =>
+    FbmEff.modifyArg s 3 (FbmEff.substFreeIdents · bound repl)
+  | `null | `Lean.explicitBinders =>
+    match s with
+    | .node info k args =>
+      -- Sequential: each binder type sees outer bound plus
+      -- earlier binder names, not its own or later names.
+      let (_, args') := args.toList.foldl
+        (fun (a : List Name × List Syntax) b =>
+          (a.fst ++ FbmEff.binderNames b,
+           a.snd ++ [FbmEff.substBinderTypes b a.fst repl]))
+        (bound, [])
+      .node info k args'.toArray
+    | _ => s
+  | _ => s
+
+/-- Replace *free* occurrences of the named idents throughout a
+    term, respecting inner `fun` / `∀` / `∃` binders. Used to
+    re-scope an `ensures` clause's post variables (`s'`, `q'`,
+    `acts'`, `d'`) onto the macro-built post lambda's binders:
+    the clause arrives unscoped from the declaration, while the
+    post binders carry quotation hygiene, so without this the
+    ensures `d'` auto-binds as a separate universally quantified
+    `Defs` and the clause constrains nothing about the final
+    defs. -/
+partial def FbmEff.substFreeIdents (s : Syntax) (bound : List Name)
+    (repl : List (Name × Syntax)) : Syntax :=
+  if s.isIdent then
+    let head := match s.getId.components with
+      | hd :: _ => hd | [] => s.getId
+    if bound.contains s.getId || bound.contains head then s
+    else match repl.lookup s.getId with
+      | some r => r
+      | none => match repl.lookup head with
+        | some r =>
+          if r.isIdent then
+            mkIdent (Name.mkStr r.getId
+              ((s.getId.toString.drop (head.toString.length + 1)).toString))
+          else s
+        | none => s
+  else if s.isAtom then s
+  else if s.getKind == `Lean.Parser.Term.fun && s.getNumArgs >= 2 then
+    let bf := s.getArg 1
+    if bf.getKind == `Lean.Parser.Term.basicFun && bf.getNumArgs >= 4 then
+      let binders := (bf.getArg 0).getArgs.toList
+      let names := binders.flatMap FbmEff.binderNames
+      let bf := FbmEff.modifyArg bf 0
+        (FbmEff.substBinderTypes · bound repl)
+      let bf := FbmEff.modifyArg bf 1
+        (FbmEff.substFreeIdents · (bound ++ names) repl)
+      let bf := FbmEff.modifyArg bf 3
+        (FbmEff.substFreeIdents · (bound ++ names) repl)
+      FbmEff.modifyArg s 1 (fun _ => bf)
+    else match s with
+      | .node info k args =>
+        .node info k (args.map (FbmEff.substFreeIdents · bound repl))
+      | _ => s
+  else if s.getKind == `Lean.Parser.Term.forall && s.getNumArgs >= 5 then
+    let binders := (s.getArg 1).getArgs.toList
+    let names := binders.flatMap FbmEff.binderNames
+    let s := FbmEff.modifyArg s 1
+      (FbmEff.substBinderTypes · bound repl)
+    let s := FbmEff.modifyArg s 2 (FbmEff.substFreeIdents · bound repl)
+    FbmEff.modifyArg s 4 (FbmEff.substFreeIdents · (bound ++ names) repl)
+  else if (s.getKind == `«term∃_,_» ||
+      s.getKind == `«term∃!_,_») && s.getNumArgs >= 4 then
+    let names := FbmEff.binderNames (s.getArg 1)
+    let s := FbmEff.modifyArg s 1 (FbmEff.substBinderTypes · bound repl)
+    FbmEff.modifyArg s 3 (FbmEff.substFreeIdents · (bound ++ names) repl)
+  else match s with
+    | .node info k args =>
+      .node info k (args.map (FbmEff.substFreeIdents · bound repl))
+    | _ => s
+
+end
 
 /-- Trailing `allow [...]` allowance names (`stx.getArg 12`), if
     present. Idents are collected recursively from the optional
@@ -864,7 +1048,22 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
   let prog : Term := ⟨progStx⟩
   let prim := FbmEff.progPrim progStx
   let req? ← FbmEff.getOptTerm (stx.getArg 3)
-  let ens? ← FbmEff.getOptTerm (stx.getArg 4)
+  let ensRaw? ← FbmEff.getOptTerm (stx.getArg 4)
+  -- Re-scope free post variables in `ensures` (`s'`/`q'`/`acts'`/
+  -- `d'`) onto the quotation-hygienic post lambda binders built
+  -- below; unscoped, they would auto-bind as separate universally
+  -- quantified variables and constrain nothing.
+  let ens? ← match ensRaw? with
+    | none => pure none
+    | some e => do
+      let sP ← `(term| s')
+      let qP ← `(term| q')
+      let aP ← `(term| acts')
+      let dP ← `(term| d')
+      pure (some (⟨FbmEff.substFreeIdents e.raw []
+        [(Name.mkSimple "s'", sP.raw), (Name.mkSimple "q'", qP.raw),
+         (Name.mkSimple "acts'", aP.raw),
+         (Name.mkSimple "d'", dP.raw)]⟩ : Term))
   let flag? ← FbmEff.getFlag (stx.getArg 5)
   let withNodes := FbmEff.collectWithBinders (stx.getArg 6)
   let withBndrs : Array (TSyntax `Lean.Parser.Term.bracketedBinder) :=

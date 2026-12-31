@@ -944,6 +944,120 @@ def _check_lean_safe(body, where):
             f"(no sorry / admit / axiom / sorryAx / native_decide in verbatim Lean)")
 
 
+# Capability flags (effect-capability-flags): `+CONS` / `+IO` /
+# `+QUEUE` on the RHS of the `@effect` picture, immediately after
+# the output stack and before any `requires`/`ensures` clause:
+# `@effect unit: A == [ A ] +CONS requires ...`. The LHS is the
+# stack picture; a flag is a property of the transition, so it
+# sits with `requires`/`ensures` on the RHS. The earlier LHS
+# placement (immediately after the `word:` prefix) is rejected
+# with a placement error. `+CONS` is implemented: the
+# postcondition states defs extension (`∃ extra, d' = defs ++
+# extra`) instead of equality, and callers cascade the flag.
+# `+IO` (acts/input/oracle posts may change) and `+QUEUE` (net
+# queue growth) are specified with the same syntax/cascade shape
+# but not yet implemented -- neither is the defs-extension
+# mechanism -- so they are rejected here rather than ignored.
+_CAPABILITY_FLAGS = ("CONS", "IO", "QUEUE")
+_CAPABILITY_FLAG_RE = re.compile(r"^\+([A-Z]+)(?:\s+|$)")
+_CAPABILITY_TOKEN_RE = re.compile(r"(?<!\S)\+([A-Z]+)(?=\s|$)")
+
+
+def _validate_capability_flag(flag, word, caps):
+    if flag not in _CAPABILITY_FLAGS:
+        raise ValueError(
+            f"unknown capability flag +{flag} on @effect {word} "
+            f"(known: +CONS, +IO, +QUEUE)")
+    if flag in caps:
+        raise ValueError(
+            f"duplicate capability flag +{flag} on @effect {word}")
+    if flag != "CONS":
+        raise ValueError(
+            f"+{flag} on @effect {word} is specified "
+            f"(effect-capability-flags) but not yet implemented; "
+            f"only +CONS is implemented")
+
+
+def _parse_capability_flags(core, word):
+    """Split RHS `+FLAG` capability flags off an `@effect` core
+    (picture + optional requires/ensures, proof and @ruleset
+    clauses already removed). Flags sit immediately after the
+    output picture: `inputs == outputs +CONS requires ...`.
+    Returns `(caps, core_without_flags)`. A flag on the LHS of
+    `==`, inside the output picture, or after a
+    requires/ensures clause is a placement ValueError; unknown,
+    duplicated, or not-yet-implemented flags are ValueErrors."""
+    if "==" not in core:
+        # parse_effect reports the missing ==; still reject a
+        # leading flag here so the placement error wins.
+        m = _CAPABILITY_TOKEN_RE.search(core)
+        if m:
+            raise ValueError(
+                f"capability flag +{m.group(1)} on @effect {word} "
+                f"sits on the RHS, after the output picture: "
+                f"`@effect {word}: inputs == outputs "
+                f"+{m.group(1)} requires ...`")
+        return (), core
+    left, right = core.split("==", 1)
+    m = _CAPABILITY_TOKEN_RE.search(left)
+    if m:
+        raise ValueError(
+            f"capability flag +{m.group(1)} on @effect {word} "
+            f"sits on the RHS, after the output picture, not on "
+            f"the LHS: `@effect {word}: inputs == outputs "
+            f"+{m.group(1)} requires ...`")
+    # The output picture ends at the first top-level
+    # requires/ensures keyword.
+    kw_at = None
+    depth = 0
+    for km in re.finditer(r"\[|\]|\b(?:requires|ensures)\b", right):
+        tok = km.group(0)
+        if tok == "[":
+            depth += 1
+        elif tok == "]":
+            depth -= 1
+        elif depth == 0:
+            kw_at = km.start()
+            break
+    if kw_at is None:
+        picture, tail = right, ""
+    else:
+        picture, tail = right[:kw_at], right[kw_at:]
+    caps = []
+    picture = picture.rstrip()
+    while True:
+        m = re.search(r"(?:^|\s)\+([A-Z]+)$", picture)
+        if not m:
+            break
+        caps.append(m.group(1))
+        picture = picture[:m.start()].rstrip()
+    caps.reverse()
+    seen = []
+    for flag in caps:
+        _validate_capability_flag(flag, word, seen)
+        seen.append(flag)
+    m = _CAPABILITY_TOKEN_RE.search(picture)
+    if m:
+        raise ValueError(
+            f"capability flag +{m.group(1)} on @effect {word} "
+            f"sits immediately after the output picture, before "
+            f"any requires/ensures clause: `@effect {word}: "
+            f"inputs == outputs +{m.group(1)} requires ...`")
+    m = _CAPABILITY_TOKEN_RE.search(tail)
+    if m and m.group(1) in _CAPABILITY_FLAGS:
+        raise ValueError(
+            f"capability flag +{m.group(1)} on @effect {word} "
+            f"sits immediately after the output picture, before "
+            f"any requires/ensures clause: `@effect {word}: "
+            f"inputs == outputs +{m.group(1)} requires ...`")
+    if not caps:
+        return (), core
+    cleaned = left.rstrip() + " == " + picture.strip()
+    if tail:
+        cleaned += " " + tail.strip()
+    return tuple(caps), cleaned
+
+
 def _split_proof_clauses(body):
     """Split trailing `@by-proof` / `@by-induction` / `@by-axiom` /
     `@by-shape` off an `@effect` body. Returns
@@ -2742,6 +2856,7 @@ class Effect:
         # `allowance_info` carries the shared computation context
         # (segment allowances, audit direct callees) either way.
         self.rulesets = []
+        self.caps = ()  # capability flags (+CONS) from the @effect line
         self.owner = None
         self.allowance_names = None
         self.allowance_info = None
@@ -3409,6 +3524,18 @@ class Effect:
     def emit(self):
         """Write the doc comment and the `fbm_effect` declaration.
         Returns True when a declaration was emitted."""
+        # Capability-combination validation runs before emission-path
+        # selection, so shape/quot admissions cannot bypass it.
+        if "CONS" in self.caps and self.is_error:
+            return self.problem(
+                "+CONS cannot combine with an ERROR effect "
+                "(statement kinds are mutually exclusive)")
+        if "CONS" in self.caps and self.name in (
+                "eval", "?", "rand", "clock", "getc", "exit"):
+            return self.problem(
+                f"+CONS cannot combine with the {self.name} "
+                "quotation/io/exit statement kind; declare +CONS "
+                "on the constructing caller")
         if self.by_shape is not None and not self.force_general:
             return self._emit_shape()
         if self.name in ("eval", "cons", "?") and not self.force_general:
@@ -3457,10 +3584,20 @@ class Effect:
             outs = " ".join(render(e) for e in self.out_elems)
         except (ExprError, ValueError) as ex:
             return self.problem(str(ex))
+        constructed = [e for e in self.out_elems
+                       if e.startswith("[") and e not in self.in_elems]
+        if constructed and "CONS" not in self.caps:
+            return self.problem(
+                "constructed quotation output "
+                f"{constructed[0]} allocates quotations: declare "
+                "+CONS on the @effect line")
         just = self.by_shape.replace("\\", "\\\\").replace('"', '\\"')
         parts = [f"fbm_effect {self.theorem_name or f'{self.ln}_effect{suffix}'}", prog]
         if with_items:
             parts.append("with " + with_items)
+        if "CONS" in self.caps:
+            # Shape admission still carries the extension post.
+            parts.append("grow")
         parts.append(f'@by-shape "{just}"')
         self.out_lines.append(f"-- ASSUMED: {self.by_shape}")
         self.out_lines.append(self.doc_override or
@@ -3471,6 +3608,15 @@ class Effect:
         return True
 
     def _emit_quot(self):
+        if self.name == "cons" and "CONS" not in self.caps:
+            return self.problem(
+                "cons allocates a quotation body: declare +CONS on "
+                "the @effect line")
+        if self.name in ("eval", "?") and "CONS" in self.caps:
+            return self.problem(
+                f"+CONS on {self.name}: the quotation body contract "
+                "pins d' = defs, so defs growth is not expressible "
+                "here; declare +CONS on the constructing caller")
         """`fbm_effect` for a quotation primitive: `eval`, `cons`, `?`.
         The statement fields come straight from the parsed effect."""
         name = self.name
@@ -4033,17 +4179,30 @@ class Effect:
                 parts.append(f"ensures ({base_ens})")
         elif seq_ens:
             parts.append("ensures (" + " ∧ ".join(seq_ens) + ")")
-        if seq_ens and self.force_flag is ...:
-            # Sequence-slot output allocates quotations: defs grows.
+        if seq_ens and "CONS" not in self.caps:
+            # Sequence-slot output allocates quotations: growth is
+            # declared, never inferred (effect-capability-flags).
+            return self.problem(
+                "sequence-slot output allocates quotations: declare "
+                "+CONS on the RHS of the @effect picture "
+                "(defs-extension postcondition), e.g. `@effect "
+                f"{self.name}: inputs == outputs +CONS`")
+        if "CONS" in self.caps and self.force_flag is ...:
+            # +CONS: defs grows by extension instead of staying equal.
             parts.append("exactgrow" if self.head == "SpecExact" else "grow")
-        elif seq_ens and self.force_flag is None \
-                and self.head != "SpecExact":
-            # Segment statement (forced flag None): sequence output
-            # still allocates, so the grow post rides the segment.
-            parts.append("grow")
-        elif seq_ens and self.force_flag == "exact" \
+        elif "CONS" in self.caps and self.force_flag is None:
+            # Segment statement (forced flag None): the extension
+            # post rides the segment.
+            parts.append("exactgrow" if self.head == "SpecExact" else "grow")
+        elif "CONS" in self.caps and self.force_flag == "exact" \
                 and self.head == "SpecExact":
             parts.append("exactgrow")
+        elif "CONS" in self.caps and self.force_flag == "exact":
+            return self.problem(
+                "+CONS segment forced to exact with non-SpecExact "
+                "head: defs extension cannot ride the exact "
+                "postcondition; snapshot composition under +CONS "
+                "is not supported here")
         elif self.force_flag is not ...:
             if self.force_flag is not None:
                 parts.append(self.force_flag)
@@ -4856,6 +5015,7 @@ def _make_segment_synth(ctx, seg, plan):
     synth.doc_override = _seg_doc(ctx, seg)
     synth.force_general = True
     synth.force_flag = _seg_flag(ctx, seg)
+    synth.caps = ctx.caps
     synth.by_proof_generated = seg.generated_proof is not None
     synth.rulesets = list(seg.rulesets)
     synth.owner = ctx.owner
@@ -6751,6 +6911,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     effect_line = {}
     effect_full = {}
     effect_rulesets = {}
+    effect_caps = {}
     for src_line, e, eff_off in effects_list:
         m = re.match(r"^([^\s:]+):\s+(.*)$", e, re.DOTALL)
         if m:
@@ -6761,6 +6922,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             if not left:
                 raise ValueError(f"@effect has no inputs and no word: {e!r}")
             word = left[-1]
+        caps = ()
         try:
             if _UNFOLDING_RE.search(body):
                 raise ValueError(
@@ -6781,6 +6943,12 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             core_with_rulesets = core_body
             core_body, effect_ruleset_names = _parse_ruleset_tail(
                 core_body, f"@effect {word}")
+            caps, core_body = _parse_capability_flags(core_body, word)
+            if caps and not m:
+                raise ValueError(
+                    "capability flags (+CONS) need the `word:` "
+                    "prefix form: `@effect word: inputs == "
+                    "outputs +CONS ...`")
             for rs_name in effect_ruleset_names:
                 if rs_name not in ruleset_registry:
                     raise ValueError(
@@ -6849,6 +7017,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         effect_full.setdefault(word, []).append(re.sub(r"\s*\n\s*", " ", e))
         effect_rulesets.setdefault(word, []).append(
             effect_ruleset_names)
+        effect_caps.setdefault(word, []).append(caps)
 
     snap_parse_bad_words = set()
     # Snapshots: attribute to definition bodies, validate bound
@@ -6978,6 +7147,74 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                         f"{w}: defined in {prove_file} but missing from "
                         f"the flattened program")
 
+    # Cascade rule (effect-capability-flags): a caller of a +CONS
+    # word or of `cons`, transitively through uneffected
+    # intermediates, declares +CONS on each effect. Token-graph
+    # check: quotation-literal mentions count (conservative).
+    def _body_token_closure(word):
+        seen_words = set()
+        toks = set()
+        stack = [word]
+        while stack:
+            w = stack.pop()
+            if w in seen_words:
+                continue
+            seen_words.add(w)
+            for t in defs.get(w, []):
+                if not isinstance(t, str):
+                    continue
+                if t.startswith("["):
+                    try:
+                        inner = _literal_inner_tokens(t)
+                    except ValueError:
+                        continue
+                    pending = list(inner)
+                    while pending:
+                        it = pending.pop()
+                        if not isinstance(it, str):
+                            continue
+                        if it.startswith("["):
+                            try:
+                                pending.extend(_literal_inner_tokens(it))
+                            except ValueError:
+                                continue
+                            continue
+                        toks.add(it)
+                        if it in defs:
+                            stack.append(it)
+                else:
+                    toks.add(t)
+                    if t in defs:
+                        stack.append(t)
+        return toks
+
+    _cons_words = {w for w, cs in effect_caps.items()
+                   if any("CONS" in c for c in cs)}
+    for name in list(effects):
+        if name == "cons":
+            continue
+        toks = _body_token_closure(name)
+        culprits = sorted((toks & _cons_words) |
+                          ({"cons"} if "cons" in toks else set()))
+        # A word does not cascade from itself (recursion).
+        culprits = [c for c in culprits if c != name]
+        if not culprits:
+            continue
+        bad = [i for i, c in enumerate(effect_caps.get(name, []))
+               if "CONS" not in c]
+        if bad:
+            msg = (f"{name}: cascade violation: body uses "
+                   f"{', '.join(culprits)} (+CONS) but the @effect "
+                   f"does not declare +CONS; add +CONS on the "
+                   f"RHS of the @effect picture (`{name}: inputs "
+                   f"== outputs +CONS`) or remove the "
+                   f"construction")
+            problems.append(msg)
+            out_lines.append(
+                f"-- {lean_name(name)}: no theorem emitted: {msg}")
+            out_lines.append("")
+            del effects[name]
+
     entries = []
     for name in effects:
         expanded = []
@@ -6988,10 +7225,11 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             full = effect_full[name][idx]
             owner = effect_owner[name][idx]
             rs_names = effect_rulesets[name][idx]
+            caps = effect_caps[name][idx]
             if else_error:
                 expanded.append((owner, in_elems, out_elems, cond, where_text,
                                  body, src_line, full, by_proof, by_ind, by_assume, by_shape,
-                                 rs_names))
+                                 rs_names, caps))
                 try:
                     neg = negate_cond(cond)
                 except ExprError:
@@ -6999,17 +7237,18 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                 expanded.append((owner, in_elems, ["ERROR"], neg, None,
                                  body + " [else ERROR]", src_line,
                                  full + " [else ERROR]", None, None, None, None,
-                                 rs_names))
+                                 rs_names, caps))
             else:
                 expanded.append((owner, in_elems, out_elems, cond, where_text,
                                  body, src_line, full, by_proof, by_ind, by_assume, by_shape,
-                                 rs_names))
+                                 rs_names, caps))
         for idx, (owner, in_elems, out_elems, cond, where_text, body, src_line,
                   full, by_proof, by_ind, by_assume, by_shape,
-                  rs_names) in enumerate(expanded):
+                  rs_names, caps) in enumerate(expanded):
             entries.append((name, idx, len(expanded), owner, in_elems, out_elems,
                             cond, where_text, body, src_line, full,
-                            by_proof, by_ind, by_assume, by_shape, rs_names))
+                            by_proof, by_ind, by_assume, by_shape, rs_names,
+                            caps))
 
     prog_emitted = set()
     ctxs = []
@@ -7020,12 +7259,12 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     admitted_words = {}
     for (_name, _idx, _n_eff, _owner, _in, _out, _cond, _where,
          _body, _src_line, _full, _by_proof, _by_ind, by_assume, by_shape,
-         _rs) in entries:
+         _rs, _caps) in entries:
         if (by_assume is not None or by_shape is not None):
             admitted_words[_name] = True
     for (name, idx, n_effects, owner, in_elems, out_elems, cond, where_text,
          effect_body, src_line, _full, by_proof, by_ind, by_assume, by_shape,
-         rs_names) in entries:
+         rs_names, caps) in entries:
         if prove_path is not None and owner is None:
             # Not local, and not importable either: the annotation sits
             # outside every file boundary mark, so no marked region owns
@@ -7079,6 +7318,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             ctx.snapshots = snap_by_word[name]
         ctx.owner = owner
         ctx.rulesets = list(rs_names)
+        ctx.caps = caps
         if not ctx.prepare():
             continue
         ctx.is_assumed = assumed_here

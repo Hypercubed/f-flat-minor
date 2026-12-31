@@ -244,7 +244,7 @@
  {
   "id": "ADM-025",
   "file": "ff/lib/math/atanh.ffp",
-  "line": 35,
+  "line": 33,
   "word": "_atanh__scaled",
   "clause": "by-axiom",
   "effect": "_atanh__scaled: N U V == \u230a10^N * atanh(U/V)\u230b\u2080 requires |U| < |V|",
@@ -257,7 +257,7 @@
  {
   "id": "ADM-028",
   "file": "ff/lib/math/atanh.ffp",
-  "line": 39,
+  "line": 35,
   "word": "qatanh",
   "clause": "by-axiom",
   "effect": "qatanh: U V == \u230aatanh(U/V)\u230b\u2080 requires V != 0 \u2227 |U| < |V|",
@@ -271,7 +271,7 @@
  {
   "id": "ADM-029",
   "file": "ff/lib/math/atanh.ffp",
-  "line": 40,
+  "line": 36,
   "word": "atanh-inv",
   "clause": "by-axiom",
   "effect": "atanh-inv: N X == \u230a10^N * atanh(1/X)\u230b\u2080 requires 0 <= N \u2227 1 < |X|",
@@ -663,23 +663,12 @@
   "refs": []
  },
  {
-  "id": "ADM-065",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 3,
-  "word": "unit",
-  "clause": "by-axiom",
-  "effect": "unit: A == [ A ] requires lookup defs 0 = some []",
-  "justification": "sequence-slot statement elaborates; empty-quotation premise stated; cons composition through grow post pending",
-  "category": "prover-gap",
-  "refs": []
- },
- {
   "id": "ADM-066",
   "file": "ff/lib/seq/seq.ffp",
   "line": 4,
   "word": "stack",
   "clause": "by-axiom",
-  "effect": "stack: ..R == [..R] requires lookup defs 0 = some []",
+  "effect": "stack: ..R == [..R] +CONS requires lookup defs 0 = some []",
   "justification": "sequence-slot statement elaborates; repeated-cons construction proof pending",
   "category": "prover-gap",
   "refs": []
@@ -689,44 +678,20 @@
   "file": "ff/lib/seq/seq.ffp",
   "line": 5,
   "word": "in",
-  "clause": "by-shape",
-  "effect": "in: [..F -- ..F ..O] == [..X -- ..X ..O]",
-  "justification": "output code-slot statement elaborates under sequence-slot notation, but exact admission breaks downstream composition: prover cannot compose through existential grow post and downstream effects claim d=defs; construction discharge is the blocker",
-  "category": "prover-gap",
-  "refs": []
- },
- {
-  "id": "ADM-068",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 6,
-  "word": "pair",
   "clause": "by-axiom",
-  "effect": "pair: A B == [A B] requires lookup defs 0 = some []",
-  "justification": "sequence-slot statement elaborates; nested cons composition through grow post pending",
-  "category": "callee-unproven",
-  "refs": [
-   "unit"
-  ]
- },
- {
-  "id": "ADM-069",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 7,
-  "word": "compose",
-  "clause": "by-shape",
-  "effect": "compose: [..F -- ..S] [..S -- ..T] == [..F -- ..T]",
-  "justification": "output code-slot statement elaborates under sequence-slot notation, but exact admission breaks downstream composition: prover cannot compose through existential grow post and downstream effects claim d=defs; nested-cons construction discharge is the blocker",
+  "effect": "in: [..F -- ..F ..O] == [..X -- ..X ..O] +CONS requires lookup defs 0 = some []",
+  "justification": "exact +CONS statement elaborates and downstream +CONS cascade composes; construction discharge blocked: nested stack/dip construction does not pin the existential output body contract under default automation",
   "category": "prover-gap",
   "refs": []
  },
  {
   "id": "ADM-076",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 20,
+  "line": 21,
   "word": "reduce_l!",
   "clause": "by-axiom",
-  "effect": "reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) requires 2 <= #E",
-  "justification": "compose callee inlined cons cons append two defs entries so effect post d=defs unreachable (Spec.cons post defs++bodies); compose_effect by-shape vacuous cannot pin composed quotation; head-callee automation stalls arm composition; hand composition stalls on defs falsehood; blocker exact no discharge claimed",
+  "effect": "reduce_l!: ..E [A B -- C] == reduceL([A B -- C], ..E) +CONS requires 2 <= #E",
+  "justification": "exact +CONS statement elaborates; discharge blocked: compose callee now discharged but head composition through reverse!/compose/reduce_r! does not close under default automation; blocker exact, no discharge claimed",
   "category": "prover-gap",
   "refs": []
  },
@@ -736,11 +701,10 @@
   "line": 29,
   "word": "map",
   "clause": "by-axiom",
-  "effect": "map: [..A] [A -- B] == [..map([A -- B], ..A)] requires lookup defs 0 = some []",
-  "justification": "elementwise model statement elaborates; proof blocked on compose/in construction callees and parked map! contract",
+  "effect": "map: [..A] [A -- B] == [..map([A -- B], ..A)] +CONS requires lookup defs 0 = some []",
+  "justification": "elementwise model statement elaborates; proof blocked on in construction callee and parked map! contract",
   "category": "callee-unproven",
   "refs": [
-   "compose",
    "in"
   ]
  },
@@ -750,11 +714,10 @@
   "line": 30,
   "word": "first",
   "clause": "by-axiom",
-  "effect": "first: [H ..T] == H requires lookup defs 0 = some []",
-  "justification": "sequence-pattern statement elaborates; proof blocked on compose/in construction callees and parked head! contract",
+  "effect": "first: [H ..T] == H +CONS requires lookup defs 0 = some []",
+  "justification": "sequence-pattern statement elaborates; proof blocked on in construction callee and parked head! contract",
   "category": "callee-unproven",
   "refs": [
-   "compose",
    "in"
   ]
  },
@@ -764,11 +727,10 @@
   "line": 31,
   "word": "tail",
   "clause": "by-axiom",
-  "effect": "tail: [H ..T] == [..T] requires lookup defs 0 = some []",
-  "justification": "sequence-slot statement elaborates; proof blocked on compose/in construction callees and parked tail! contract",
+  "effect": "tail: [H ..T] == [..T] +CONS requires lookup defs 0 = some []",
+  "justification": "sequence-slot statement elaborates; proof blocked on in construction callee and parked tail! contract",
   "category": "callee-unproven",
   "refs": [
-   "compose",
    "in"
   ]
  },
@@ -777,19 +739,19 @@
   "file": "ff/lib/seq/seq.ffp",
   "line": 32,
   "word": "last",
-  "clause": "by-shape",
-  "effect": "last: [..H T] == T",
-  "justification": "sequence-pattern statement elaborates under sequence-slot notation, but exact admission breaks length/emptyq? composition through compose/in grow post; construction discharge is the blocker",
+  "clause": "by-axiom",
+  "effect": "last: [..H T] == T +CONS requires lookup defs 0 = some []",
+  "justification": "exact +CONS statement elaborates and downstream +CONS cascade composes; compose callee discharged, discharge blocked on in construction callee (exact admitted, not discharged)",
   "category": "prover-gap",
   "refs": []
  },
  {
   "id": "ADM-082",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 34,
+  "line": 33,
   "word": "foldr",
   "clause": "by-axiom",
-  "effect": "foldr: [..A] Z [A B -- C] == foldr([A B -- C], ..A, Z)",
+  "effect": "foldr: [..A] Z [A B -- C] == foldr([A B -- C], ..A, Z) +CONS requires lookup defs 0 = some []",
   "justification": "foldr! callee proven; foldr word head Spec cannot compose exact callee framed; prover-gap",
   "category": "prover-gap",
   "refs": []
@@ -797,14 +759,14 @@
  {
   "id": "ADM-083",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 35,
+  "line": 34,
   "word": "foldl",
   "clause": "by-axiom",
-  "effect": "foldl: [..A] Z [A B -- C] == foldl([A B -- C], ..A, Z)",
-  "justification": "foldl! callee proven; foldl word head cons/compose conses grow defs beyond effect post d=defs; head Spec cannot compose exact callee framed; prover-gap",
+  "effect": "foldl: [..A] Z [A B -- C] == foldl([A B -- C], ..A, Z) +CONS requires lookup defs 0 = some []",
+  "justification": "foldl! callee conditional on reduce_l! admission; exact +CONS statement elaborates; head cons/compose/in composition does not close under default automation; prover-gap",
   "category": "prover-gap",
   "refs": [
-   "foldl!"
+   "reduce_l!"
   ]
  },
  {
@@ -813,11 +775,10 @@
   "line": 35,
   "word": "reverse",
   "clause": "by-axiom",
-  "effect": "reverse: [..E] == [..reverse(..E)] requires lookup defs 0 = some []",
-  "justification": "sequence-slot statement elaborates; proof blocked on compose/in construction callees, reverse! callee proven",
+  "effect": "reverse: [..E] == [..reverse(..E)] +CONS requires lookup defs 0 = some []",
+  "justification": "sequence-slot statement elaborates; proof blocked on in construction callee, reverse! callee proven",
   "category": "callee-unproven",
   "refs": [
-   "compose",
    "in"
   ]
  },
@@ -827,12 +788,35 @@
   "line": 36,
   "word": "filter",
   "clause": "by-axiom",
-  "effect": "filter: [..A] [A -- B] == [..filter([A -- B], ..A)] requires lookup defs 0 = some []",
-  "justification": "selective model statement elaborates, predicate flag nonzero keeps element; proof blocked on compose/in construction callees and parked filter! contract",
+  "effect": "filter: [..A] [A -- B] == [..filter([A -- B], ..A)] +CONS requires lookup defs 0 = some []",
+  "justification": "selective model statement elaborates, predicate flag nonzero keeps element; proof blocked on in construction callee and parked filter! contract",
   "category": "callee-unproven",
   "refs": [
-   "compose",
    "in"
+  ]
+ },
+ {
+  "id": "ADM-086",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 43,
+  "word": "length",
+  "clause": "by-axiom",
+  "effect": "length: [..A] == #A +CONS requires lookup defs 0 = some []",
+  "justification": "exact +CONS statement with empty-quotation premise stack/in construction needs; discharge blocked: compose/in contracts do not apply to the depth/clr body (framed Spec contract false for arbitrary frame/rest), proof needs stack-capture unfolding with induction; previously conditional only through the vacuous by-shape last statement",
+  "category": "prover-gap",
+  "refs": []
+ },
+ {
+  "id": "ADM-087",
+  "file": "ff/lib/seq/seq.ffp",
+  "line": 44,
+  "word": "emptyq?",
+  "clause": "by-axiom",
+  "effect": "emptyq?: [..A] == #A=0 +CONS requires lookup defs 0 = some []",
+  "justification": "exact +CONS statement with empty-quotation premise; discharge blocked on length construction callee (exact admitted, not discharged)",
+  "category": "callee-unproven",
+  "refs": [
+   "length"
   ]
  }
 ]

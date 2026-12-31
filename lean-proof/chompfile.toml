@@ -164,6 +164,8 @@ deps = [
   './pins/sealed-simp.ff',
   './pins/quotation-contracts.ff',
   './pins/sequence-slot.ff',
+  './pins/capability-flags.ff',
+  './pins/capability-flags-rejected.ff',
   './pins/short-circuit-contracts.ff',
   './pins/sorryax-clause.ff',
   './pins/sorryax-lean-cheat.ff',
