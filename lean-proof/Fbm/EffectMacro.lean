@@ -198,6 +198,10 @@ partial def FbmEff.binderNames (s : Syntax) : List Name :=
       if s.getNumArgs >= 2 then
         (s.getArg 1).getArgs.toList.flatMap FbmEff.binderNames
       else []
+    | `Lean.unbracketedExplicitBinders =>
+      if s.getNumArgs >= 1 then
+        (s.getArg 0).getArgs.toList.flatMap FbmEff.binderNames
+      else []
     | `Lean.Parser.Term.typeAscription =>
       if s.getNumArgs >= 2 then FbmEff.binderNames (s.getArg 1) else []
     | `null => s.getArgs.toList.flatMap FbmEff.binderNames
@@ -215,6 +219,10 @@ partial def FbmEff.binderTypes (s : Syntax) : List Syntax :=
     else []
   | `Lean.bracketedExplicitBinders =>
     if s.getNumArgs >= 4 then [s.getArg 3] else []
+  | `Lean.unbracketedExplicitBinders =>
+    if s.getNumArgs >= 2 then
+      (s.getArg 1).getArgs.toList.filter (!·.isAtom)
+    else []
   | `Lean.Parser.Term.typeAscription =>
     if s.getNumArgs >= 4 then (s.getArg 3).getArgs.toList else []
   | `null => s.getArgs.toList.flatMap FbmEff.binderTypes
@@ -246,18 +254,22 @@ partial def FbmEff.collectFreeIdents (s : Syntax) (bound : List Name)
     if bf.getKind == `Lean.Parser.Term.basicFun && bf.getNumArgs >= 4 then
       let binders := (bf.getArg 0).getArgs.toList
       let names := binders.flatMap FbmEff.binderNames
-      let acc := binders.foldl (fun a b =>
-        (FbmEff.binderTypes b).foldl
-          (fun a t => FbmEff.collectFreeIdents t bound a) a) acc
+      let acc := (binders.foldl (fun (a : List Name × List Name) b =>
+        ((FbmEff.binderTypes b).foldl
+          (fun x t => FbmEff.collectFreeIdents t a.snd x) a.fst,
+         a.snd ++ FbmEff.binderNames b)) (acc, bound)).fst
+      let acc := FbmEff.collectFreeIdents (bf.getArg 1)
+        (bound ++ names) acc
       FbmEff.collectFreeIdents (bf.getArg 3) (bound ++ names) acc
     else s.getArgs.toList.foldl
       (fun a c => FbmEff.collectFreeIdents c bound a) acc
   else if s.getKind == `Lean.Parser.Term.forall && s.getNumArgs >= 5 then
     let binders := (s.getArg 1).getArgs.toList
     let names := binders.flatMap FbmEff.binderNames
-    let acc := binders.foldl (fun a b =>
-      (FbmEff.binderTypes b).foldl
-        (fun a t => FbmEff.collectFreeIdents t bound a) a) acc
+    let acc := (binders.foldl (fun (a : List Name × List Name) b =>
+      ((FbmEff.binderTypes b).foldl
+        (fun x t => FbmEff.collectFreeIdents t a.snd x) a.fst,
+       a.snd ++ FbmEff.binderNames b)) (acc, bound)).fst
     let acc := FbmEff.collectFreeIdents (s.getArg 2) bound acc
     FbmEff.collectFreeIdents (s.getArg 4) (bound ++ names) acc
   else if (s.getKind == `«term∃_,_» ||
@@ -293,17 +305,21 @@ partial def FbmEff.substBinderTypes (s : Syntax) (bound : List Name)
     FbmEff.modifyArg s 2 (FbmEff.substFreeIdents · bound repl)
   | `Lean.bracketedExplicitBinders =>
     FbmEff.modifyArg s 3 (FbmEff.substFreeIdents · bound repl)
+  | `Lean.unbracketedExplicitBinders =>
+    FbmEff.modifyArg s 1 (FbmEff.substFreeIdents · bound repl)
   | `Lean.Parser.Term.typeAscription =>
     FbmEff.modifyArg s 3 (FbmEff.substFreeIdents · bound repl)
-  | `null =>
+  | `null | `Lean.explicitBinders =>
     match s with
     | .node info k args =>
-      .node info k (args.map (FbmEff.substBinderTypes · bound repl))
-    | _ => s
-  | `Lean.explicitBinders =>
-    match s with
-    | .node info k args =>
-      .node info k (args.map (FbmEff.substBinderTypes · bound repl))
+      -- Sequential: each binder type sees outer bound plus
+      -- earlier binder names, not its own or later names.
+      let (_, args') := args.toList.foldl
+        (fun (a : List Name × List Syntax) b =>
+          (a.fst ++ FbmEff.binderNames b,
+           a.snd ++ [FbmEff.substBinderTypes b a.fst repl]))
+        (bound, [])
+      .node info k args'.toArray
     | _ => s
   | _ => s
 
@@ -319,21 +335,28 @@ partial def FbmEff.substBinderTypes (s : Syntax) (bound : List Name)
 partial def FbmEff.substFreeIdents (s : Syntax) (bound : List Name)
     (repl : List (Name × Syntax)) : Syntax :=
   if s.isIdent then
-    if bound.contains s.getId then s
+    let head := match s.getId.components with
+      | hd :: _ => hd | [] => s.getId
+    if bound.contains s.getId || bound.contains head then s
     else match repl.lookup s.getId with
       | some r => r
-      | none => s
+      | none => match repl.lookup head with
+        | some r =>
+          if r.isIdent then
+            mkIdent (Name.mkStr r.getId
+              ((s.getId.toString.drop (head.toString.length + 1)).toString))
+          else s
+        | none => s
   else if s.isAtom then s
   else if s.getKind == `Lean.Parser.Term.fun && s.getNumArgs >= 2 then
     let bf := s.getArg 1
     if bf.getKind == `Lean.Parser.Term.basicFun && bf.getNumArgs >= 4 then
       let binders := (bf.getArg 0).getArgs.toList
       let names := binders.flatMap FbmEff.binderNames
-      let bf := FbmEff.modifyArg bf 0 (fun n =>
-        match n with
-        | .node info k args =>
-          .node info k (args.map (FbmEff.substBinderTypes · bound repl))
-        | _ => n)
+      let bf := FbmEff.modifyArg bf 0
+        (FbmEff.substBinderTypes · bound repl)
+      let bf := FbmEff.modifyArg bf 1
+        (FbmEff.substFreeIdents · (bound ++ names) repl)
       let bf := FbmEff.modifyArg bf 3
         (FbmEff.substFreeIdents · (bound ++ names) repl)
       FbmEff.modifyArg s 1 (fun _ => bf)
@@ -344,11 +367,8 @@ partial def FbmEff.substFreeIdents (s : Syntax) (bound : List Name)
   else if s.getKind == `Lean.Parser.Term.forall && s.getNumArgs >= 5 then
     let binders := (s.getArg 1).getArgs.toList
     let names := binders.flatMap FbmEff.binderNames
-    let s := FbmEff.modifyArg s 1 (fun n =>
-      match n with
-      | .node info k args =>
-        .node info k (args.map (FbmEff.substBinderTypes · bound repl))
-      | _ => n)
+    let s := FbmEff.modifyArg s 1
+      (FbmEff.substBinderTypes · bound repl)
     let s := FbmEff.modifyArg s 2 (FbmEff.substFreeIdents · bound repl)
     FbmEff.modifyArg s 4 (FbmEff.substFreeIdents · (bound ++ names) repl)
   else if (s.getKind == `«term∃_,_» ||

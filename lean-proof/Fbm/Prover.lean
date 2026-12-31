@@ -460,6 +460,27 @@ theorem Spec.contract_ext {body : List Tok} {R S qq : Stack}
   exact ⟨fuel, s1, q1, a1, d1,
     ⟨hs1, hq1, ha1, ⟨[], by rw [hd1]; simp⟩⟩, hexec⟩
 
+/-- `Spec.post_ext`: weaken an exact-defs body contract to the
+    extension post (witness `[]`), pre unchanged. Bridges exact
+    quotation-slot contracts discharging a +CONS goal whose
+    allocation happens after the call/eval. -/
+theorem Spec.post_ext {body : List Tok} {R S qq : Stack}
+    {acts : List IOAction} {defs : Defs}
+    (h : Spec body
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
+      (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧ d' = defs)) :
+    Spec body
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
+      (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
+        ∃ e : Defs, d' = defs ++ e) :=
+  by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨fuel, s1, q1, a1, d1, hpost, hexec⟩ :=
+    h Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  exact ⟨fuel, s1, q1, a1, d1,
+    ⟨hpost.1, hpost.2.1, hpost.2.2.1, [], by simp [hpost.2.2.2]⟩,
+    hexec⟩
+
 def SpecErr (prog : List Tok)
     (pre : Stack → Stack → In → Oracle → List IOAction → Defs → Prop) : Prop :=
   ∀ (R qq : Stack) (inp : In) (orc : Oracle) (acts : List IOAction) (defs : Defs)
@@ -3486,14 +3507,18 @@ initialize fbmSealedSimpRef : IO.Ref (Option (Array Name)) ←
 /-- The simp tactic for a side goal: `simp_all only` over the
     sealed simp set in sealed mode, ambient `simp_all`
     otherwise. -/
-def FbmVerify.sealedSimpTac :
+def FbmVerify.sealedSimpTac (extra : Array Name := #[]) :
     TacticM (TSyntax `Lean.Parser.Tactic.tacticSeq) := do
   let tac ← match ← fbmSealedSimpRef.get with
     | some simpNames => do
-      let simpLemmas ← simpNames.mapM fun n =>
+      let simpLemmas ← (simpNames ++ extra).mapM fun n =>
         `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident)
       `(tactic| simp_all only [$[$simpLemmas],*])
-    | none => `(tactic| simp_all)
+    | none => do
+      let simpLemmas ← extra.mapM fun n =>
+        `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident)
+      if extra.isEmpty then `(tactic| simp_all)
+      else `(tactic| simp_all [$[$simpLemmas],*])
   return ⟨tac.raw⟩
 
 def FbmVerify.tryArithUnfold (allow : Option (Array Name) := none) :
@@ -3833,10 +3858,11 @@ elab_rules : tactic
     if !(ty.isAppOf `Exists &&
         (ty.getAppArgs[0]!).isConstOf `Defs) then
       throwError "fbm_ext_close: goal is not a defs-extension existential"
+    let simpTac ← FbmVerify.sealedSimpTac #[`List.append_assoc]
     evalTactic (← `(tactic| first
-      | exact ⟨[], by simp_all⟩
-      | exact ⟨_, by simp_all [List.append_assoc]⟩
-      | refine ⟨?_, by simp_all [List.append_assoc]⟩))
+      | solve | exact ⟨[], by $simpTac⟩
+      | solve | exact ⟨_, by $simpTac⟩
+      | solve | refine ⟨?_, by $simpTac⟩))
 
 /-- Close a `lookup` equality goal across a defs extension:
     a freshly appended body at its allocated code
@@ -5297,6 +5323,12 @@ def FbmVerify.runInner (_deps : Array Term)
     -- exact defs discharging a goal at extended defs
     -- (`Spec.contract_ext` / `contract_ext_exact`). Gated on
     -- the append-shaped pre so unflagged search does not move.
+    if ← FbmVerify.goalPostHasExt then
+      -- Atomic: weakening only counts when the exact contract
+      -- in context discharges it immediately.
+      if ← FbmVerify.tryApply
+          (← `(tactic| apply Spec.post_ext <;> apply_assumption)) then
+        return true
     if ← FbmVerify.goalPreHasAppend then
       if ← FbmVerify.tryApply
           (← `(tactic| apply Spec.contract_ext)) then return true

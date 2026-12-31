@@ -679,7 +679,7 @@
   "line": 5,
   "word": "in",
   "clause": "by-axiom",
-  "effect": "in: [..F -- ..F ..O] == [..X -- ..X ..O] +CONS",
+  "effect": "in: [..F -- ..F ..O] == [..X -- ..X ..O] +CONS requires lookup defs 0 = some []",
   "justification": "exact +CONS statement elaborates and downstream +CONS cascade composes; construction discharge blocked: nested stack/dip construction does not pin the existential output body contract under default automation",
   "category": "prover-gap",
   "refs": []
@@ -740,7 +740,7 @@
   "line": 32,
   "word": "last",
   "clause": "by-axiom",
-  "effect": "last: [..H T] == T +CONS",
+  "effect": "last: [..H T] == T +CONS requires lookup defs 0 = some []",
   "justification": "exact +CONS statement elaborates and downstream +CONS cascade composes; compose callee discharged, discharge blocked on in construction callee (exact admitted, not discharged)",
   "category": "prover-gap",
   "refs": []
@@ -751,7 +751,7 @@
   "line": 33,
   "word": "foldr",
   "clause": "by-axiom",
-  "effect": "foldr: [..A] Z [A B -- C] == foldr([A B -- C], ..A, Z) +CONS",
+  "effect": "foldr: [..A] Z [A B -- C] == foldr([A B -- C], ..A, Z) +CONS requires lookup defs 0 = some []",
   "justification": "foldr! callee proven; foldr word head Spec cannot compose exact callee framed; prover-gap",
   "category": "prover-gap",
   "refs": []
@@ -762,7 +762,7 @@
   "line": 34,
   "word": "foldl",
   "clause": "by-axiom",
-  "effect": "foldl: [..A] Z [A B -- C] == foldl([A B -- C], ..A, Z) +CONS",
+  "effect": "foldl: [..A] Z [A B -- C] == foldl([A B -- C], ..A, Z) +CONS requires lookup defs 0 = some []",
   "justification": "foldl! callee conditional on reduce_l! admission; exact +CONS statement elaborates; head cons/compose/in composition does not close under default automation; prover-gap",
   "category": "prover-gap",
   "refs": [

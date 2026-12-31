@@ -3524,6 +3524,18 @@ class Effect:
     def emit(self):
         """Write the doc comment and the `fbm_effect` declaration.
         Returns True when a declaration was emitted."""
+        # Capability-combination validation runs before emission-path
+        # selection, so shape/quot admissions cannot bypass it.
+        if "CONS" in self.caps and self.is_error:
+            return self.problem(
+                "+CONS cannot combine with an ERROR effect "
+                "(statement kinds are mutually exclusive)")
+        if "CONS" in self.caps and self.name in (
+                "eval", "?", "rand", "clock", "getc", "exit"):
+            return self.problem(
+                f"+CONS cannot combine with the {self.name} "
+                "quotation/io/exit statement kind; declare +CONS "
+                "on the constructing caller")
         if self.by_shape is not None and not self.force_general:
             return self._emit_shape()
         if self.name in ("eval", "cons", "?") and not self.force_general:
@@ -3583,6 +3595,9 @@ class Effect:
         parts = [f"fbm_effect {self.theorem_name or f'{self.ln}_effect{suffix}'}", prog]
         if with_items:
             parts.append("with " + with_items)
+        if "CONS" in self.caps:
+            # Shape admission still carries the extension post.
+            parts.append("grow")
         parts.append(f'@by-shape "{just}"')
         self.out_lines.append(f"-- ASSUMED: {self.by_shape}")
         self.out_lines.append(self.doc_override or
@@ -4172,15 +4187,6 @@ class Effect:
                 "+CONS on the RHS of the @effect picture "
                 "(defs-extension postcondition), e.g. `@effect "
                 f"{self.name}: inputs == outputs +CONS`")
-        if "CONS" in self.caps and self.is_error:
-            return self.problem(
-                "+CONS cannot combine with an ERROR effect "
-                "(statement kinds are mutually exclusive)")
-        if "CONS" in self.caps and self.name in (
-                "rand", "clock", "getc", "exit"):
-            return self.problem(
-                f"+CONS cannot combine with the {self.name} "
-                "io/exit statement kind")
         if "CONS" in self.caps and self.force_flag is ...:
             # +CONS: defs grows by extension instead of staying equal.
             parts.append("exactgrow" if self.head == "SpecExact" else "grow")
@@ -4191,6 +4197,12 @@ class Effect:
         elif "CONS" in self.caps and self.force_flag == "exact" \
                 and self.head == "SpecExact":
             parts.append("exactgrow")
+        elif "CONS" in self.caps and self.force_flag == "exact":
+            return self.problem(
+                "+CONS segment forced to exact with non-SpecExact "
+                "head: defs extension cannot ride the exact "
+                "postcondition; snapshot composition under +CONS "
+                "is not supported here")
         elif self.force_flag is not ...:
             if self.force_flag is not None:
                 parts.append(self.force_flag)
@@ -7156,11 +7168,20 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                         inner = _literal_inner_tokens(t)
                     except ValueError:
                         continue
-                    for it in inner:
-                        if isinstance(it, str):
-                            toks.add(it)
-                            if it in defs:
-                                stack.append(it)
+                    pending = list(inner)
+                    while pending:
+                        it = pending.pop()
+                        if not isinstance(it, str):
+                            continue
+                        if it.startswith("["):
+                            try:
+                                pending.extend(_literal_inner_tokens(it))
+                            except ValueError:
+                                continue
+                            continue
+                        toks.add(it)
+                        if it in defs:
+                            stack.append(it)
                 else:
                     toks.add(t)
                     if t in defs:
