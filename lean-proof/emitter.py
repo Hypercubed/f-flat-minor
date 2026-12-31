@@ -3336,14 +3336,22 @@ class Effect:
             if sl.kind == "list":
                 hyps.append(self._generic_list_hyp(sl))
             elif sl.form == "stack":
-                # Every stack-form input slot carries its body
-                # contract, not only the active one: compose/in
+                # The active slot carries its body contract under
+                # the legacy `hbody` name. Non-active slots carry
+                # theirs only when no slot is active: compose/in
                 # construct their output from two input quotations
-                # and neither slot is active. The active slot keeps
-                # the legacy `hbody` name; others are per-slot.
-                name = ("hbody" if sl is active_stack_slot
-                        else f"hbody{sl.letter}")
-                hyps.append(self._generic_stack_hyp(sl, name))
+                # and neither slot is active, so both transitions
+                # are required. When an arm is active (branch's
+                # split effects), the untaken arm must stay
+                # untyped: requiring its contract strands recursive
+                # literal bodies in induction proofs (cdw/!/ilb)
+                # and defeats short-circuit composition
+                # (or_else/and_also sealing debt).
+                if sl is active_stack_slot:
+                    hyps.append(self._generic_stack_hyp(sl, "hbody"))
+                elif active_stack_slot is None:
+                    hyps.append(self._generic_stack_hyp(
+                        sl, f"hbody{sl.letter}"))
             else:
                 hyps.append(self._generic_body_hyp(sl))
         return binders, hyps

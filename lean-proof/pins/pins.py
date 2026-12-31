@@ -1125,6 +1125,23 @@ def main():
         failures.append("quotation-contracts: unsatisfiable "
                         "fresh-stack hbody form still emitted\n"
                         f"{lean}")
+    # Split-arm effects type only the taken arm: typing the
+    # untaken arm too (hbodyC on branch_effect_1, hbodyB on
+    # branch_effect_2) strands recursive literal bodies in
+    # induction proofs (cdw/!/ilb timeouts) and breaks
+    # short-circuit sealing. Non-active slot contracts are
+    # emitted only when no slot is active (compose/in).
+    for line in lean.splitlines():
+        if line.startswith("fbm_effect branch_effect_1 ") \
+                and "hbodyC" in line:
+            failures.append("quotation-contracts: branch_effect_1 "
+                            "must leave the untaken arm untyped "
+                            f"(no hbodyC)\n{line}")
+        if line.startswith("fbm_effect branch_effect_2 ") \
+                and "hbodyB" in line:
+            failures.append("quotation-contracts: branch_effect_2 "
+                            "must leave the untaken arm untyped "
+                            f"(no hbodyB)\n{line}")
     rc, out = run_pin("quotation-contracts.ff")
     if rc != 0 or "not ok" in out or "# ASSUMED" in out:
         failures.append("quotation-contracts: ambient run must "
