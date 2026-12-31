@@ -667,10 +667,10 @@
   "file": "ff/lib/seq/seq.ffp",
   "line": 3,
   "word": "unit",
-  "clause": "by-shape",
+  "clause": "by-axiom",
   "effect": "unit: A == [ A ]",
-  "justification": "output is a newly-created quotation; the macro rejects the cons_out form",
-  "category": "shape-notation",
+  "justification": "sequence-slot statement elaborates; body contract needs defs[0] empty-quotation invariant not in statement; cons composition through grow post pending",
+  "category": "prover-gap",
   "refs": []
  },
  {
@@ -678,10 +678,10 @@
   "file": "ff/lib/seq/seq.ffp",
   "line": 4,
   "word": "stack",
-  "clause": "by-shape",
+  "clause": "by-axiom",
   "effect": "stack: ..R == [..R]",
-  "justification": "output is a newly-created quotation built by repeated cons",
-  "category": "shape-notation",
+  "justification": "sequence-slot statement elaborates; repeated-cons construction proof pending",
+  "category": "prover-gap",
   "refs": []
  },
  {
@@ -691,8 +691,8 @@
   "word": "in",
   "clause": "by-shape",
   "effect": "in: [..F -- ..F ..O] == [..X -- ..X ..O]",
-  "justification": "output is a newly-created quotation (collected sequence)",
-  "category": "shape-notation",
+  "justification": "output code-slot statement elaborates under sequence-slot notation, but exact admission breaks downstream composition: prover cannot compose through existential grow post and downstream effects claim d=defs; construction discharge is the blocker",
+  "category": "prover-gap",
   "refs": []
  },
  {
@@ -700,12 +700,12 @@
   "file": "ff/lib/seq/seq.ffp",
   "line": 6,
   "word": "pair",
-  "clause": "by-shape",
+  "clause": "by-axiom",
   "effect": "pair: A B == [A B]",
-  "justification": "output is a nested cons; the emitter cons_out form does not nest",
-  "category": "shape-notation",
+  "justification": "sequence-slot statement elaborates; nested cons composition through grow post pending",
+  "category": "callee-unproven",
   "refs": [
-   "not"
+   "unit"
   ]
  },
  {
@@ -715,11 +715,9 @@
   "word": "compose",
   "clause": "by-shape",
   "effect": "compose: [..F -- ..S] [..S -- ..T] == [..F -- ..T]",
-  "justification": "output is a nested cons; the emitter cons_out form does not nest",
-  "category": "shape-notation",
-  "refs": [
-   "not"
-  ]
+  "justification": "output code-slot statement elaborates under sequence-slot notation, but exact admission breaks downstream composition: prover cannot compose through existential grow post and downstream effects claim d=defs; nested-cons construction discharge is the blocker",
+  "category": "prover-gap",
+  "refs": []
  },
  {
   "id": "ADM-076",
@@ -735,45 +733,54 @@
  {
   "id": "ADM-078",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 30,
+  "line": 29,
   "word": "map",
-  "clause": "by-shape",
-  "effect": "map: [..A] [A -- B] == [..B]",
-  "justification": "output quotation element '[..B]' cannot appear in the outputs at statement elaboration; no theorem emitted; rungs 1-3 stop before proof; no seq notation changes allowed; parked callees map!/__map give no contract; blocker named exactly, no discharge claimed",
-  "category": "shape-notation",
-  "refs": []
+  "clause": "by-axiom",
+  "effect": "map: [..A] [A -- B] == [..map([A -- B], ..A)]",
+  "justification": "elementwise model statement elaborates; proof blocked on compose/in construction callees and parked map! contract",
+  "category": "callee-unproven",
+  "refs": [
+   "compose",
+   "in"
+  ]
  },
  {
   "id": "ADM-079",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 31,
+  "line": 30,
   "word": "first",
-  "clause": "by-shape",
+  "clause": "by-axiom",
   "effect": "first: [H ..T] == H",
-  "justification": "output projects a value from the input quotation; no value-projection shape is automated",
-  "category": "shape-notation",
-  "refs": []
+  "justification": "sequence-pattern statement elaborates; proof blocked on compose/in construction callees and parked head! contract",
+  "category": "callee-unproven",
+  "refs": [
+   "compose",
+   "in"
+  ]
  },
  {
   "id": "ADM-080",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 32,
+  "line": 31,
   "word": "tail",
-  "clause": "by-shape",
+  "clause": "by-axiom",
   "effect": "tail: [H ..T] == [..T]",
-  "justification": "output is a newly-created quotation (tail sequence)",
-  "category": "shape-notation",
-  "refs": []
+  "justification": "sequence-slot statement elaborates; proof blocked on compose/in construction callees and parked tail! contract",
+  "category": "callee-unproven",
+  "refs": [
+   "compose",
+   "in"
+  ]
  },
  {
   "id": "ADM-081",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 33,
+  "line": 32,
   "word": "last",
   "clause": "by-shape",
   "effect": "last: [..H T] == T",
-  "justification": "output projects a value from the input quotation; no value-projection shape is automated",
-  "category": "shape-notation",
+  "justification": "sequence-pattern statement elaborates under sequence-slot notation, but exact admission breaks length/emptyq? composition through compose/in grow post; construction discharge is the blocker",
+  "category": "prover-gap",
   "refs": []
  },
  {
@@ -803,23 +810,29 @@
  {
   "id": "ADM-084",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 36,
+  "line": 35,
   "word": "reverse",
-  "clause": "by-shape",
-  "effect": "reverse: [..E] == [..V]",
-  "justification": "output quotation element '[..V]' cannot appear in the outputs at statement elaboration; no theorem emitted; rungs 1-3 stop before proof; callee reverse! contract proven but statement elaboration still blocked quotation outputs; no seq notation changes allowed; blocker named exactly, no discharge claimed",
-  "category": "shape-notation",
-  "refs": []
+  "clause": "by-axiom",
+  "effect": "reverse: [..E] == [..reverse(..E)]",
+  "justification": "sequence-slot statement elaborates; proof blocked on compose/in construction callees, reverse! callee proven",
+  "category": "callee-unproven",
+  "refs": [
+   "compose",
+   "in"
+  ]
  },
  {
   "id": "ADM-085",
   "file": "ff/lib/seq/seq.ffp",
-  "line": 37,
+  "line": 36,
   "word": "filter",
-  "clause": "by-shape",
-  "effect": "filter: [..A] [A -- B] == [..B]",
-  "justification": "output quotation element '[..B]' cannot appear in the outputs at statement elaboration; no theorem emitted; rungs 1-3 stop before proof; no seq notation changes allowed; parked callees filter!/__filter give no contract; blocker named exactly, no discharge claimed",
-  "category": "shape-notation",
-  "refs": []
+  "clause": "by-axiom",
+  "effect": "filter: [..A] [A -- B] == [..filter([A -- B], ..A)]",
+  "justification": "selective model statement elaborates, predicate flag nonzero keeps element; proof blocked on compose/in construction callees and parked filter! contract",
+  "category": "callee-unproven",
+  "refs": [
+   "compose",
+   "in"
+  ]
  }
 ]

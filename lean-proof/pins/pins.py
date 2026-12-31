@@ -845,6 +845,27 @@ def main():
         failures.append("assume-clause-rejected: expected 0 "
                         f"theorems, 1 axiom, 2 problems\n{out}")
 
+    # Sequence-slot elaboration (sequence-slot change): output
+    # `[..EXPR]` emits existential code + lookup/body ensures with
+    # the grow flag; map/filter models name Fbm.mapFn/filterFn;
+    # head/last patterns bind their sequence rests.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "sequence-slot.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    out = proc.stdout + proc.stderr
+    for needle in (
+            "lookup d' Qseq0 = some seqBody0",
+            "Fbm.mapFn",
+            "Fbm.filterFn",
+            "List.reverse E",
+            "(T ++ [H])",
+            "(T :: H)",
+            " grow @by-axiom",
+            "0 theorem(s), 8 axiom(s), 0 problem(s)"):
+        if needle not in out:
+            failures.append(f"sequence-slot: missing {needle!r}\n{out}")
+
     # Sealed-ruleset parse problems (emitter-level).
     proc = subprocess.run(
         [sys.executable, str(ROOT / "emitter.py"),

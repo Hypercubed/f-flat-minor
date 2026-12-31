@@ -5032,6 +5032,119 @@ private theorem spec_bin_unique {qb : List Tok} {defs : Defs} {a b c1 c2 : Int}
   injection h_out with h_st _
   injection h_st
 
+/-- Determinism of a single unary `Spec` step on `[a]`. -/
+private theorem spec_unary_unique {qb : List Tok} {defs : Defs} {a c1 c2 : Int}
+    (h1 : Spec qb
+      (fun st qu _ _ acts d => st = [a] ∧ qu = [] ∧ acts = [] ∧ d = defs)
+      (fun s' q' acts' d' => s' = [c1] ∧ q' = [] ∧ acts' = [] ∧ d' = defs))
+    (h2 : Spec qb
+      (fun st qu _ _ acts d => st = [a] ∧ qu = [] ∧ acts = [] ∧ d = defs)
+      (fun s' q' acts' d' => s' = [c2] ∧ q' = [] ∧ acts' = [] ∧ d' = defs)) :
+    c1 = c2 := by
+  obtain ⟨f1, s1, q1, acts1, d1, ⟨hs1, hq1, ha1, _⟩, he1⟩ :=
+    h1 [] [] [] [] [] defs [a] [] ⟨rfl, rfl, rfl, rfl⟩
+  obtain ⟨f2, s2, q2, acts2, d2, ⟨hs2, hq2, ha2, _⟩, he2⟩ :=
+    h2 [] [] [] [] [] defs [a] [] ⟨rfl, rfl, rfl, rfl⟩
+  subst hs1; subst hq1; subst ha1; subst hs2; subst hq2; subst ha2
+  have hm1 := he1 [] []
+  have hm2 := he2 [] []
+  simp only [List.append_nil] at hm1 hm2
+  have m1 := execQ_ok_mono (Nat.le_max_left f1 f2) qb [a] [] [] [] [] defs [c1] [] [] d1 hm1
+  have m2 := execQ_ok_mono (Nat.le_max_right f1 f2) qb [a] [] [] [] [] defs [c2] [] [] d2 hm2
+  rw [m1] at m2
+  injection m2 with h_out _
+  injection h_out with h_st _
+  injection h_st
+
+/-- Relational elementwise map (`map`) over a top-first `Stack`:
+    each element `x` maps via unary `Spec qb` to `b`, order preserved. -/
+inductive mapSpec (qb : List Tok) (defs : Defs) : List Int → List Int → Prop where
+  | nil : mapSpec qb defs [] []
+  | cons (x b : Int) (xs ys : List Int) :
+      Spec qb
+        (fun st qu _ _ acts d => st = [x] ∧ qu = [] ∧ acts = [] ∧ d = defs)
+        (fun s' q' acts' d' => s' = [b] ∧ q' = [] ∧ acts' = [] ∧ d' = defs) →
+      mapSpec qb defs xs ys →
+      mapSpec qb defs (x :: xs) (b :: ys)
+
+/-- Relational selective filter (`filter`) over a top-first `Stack`:
+    element `x` is kept exactly when the predicate body's flag is
+    nonzero; order preserved, output a subsequence. -/
+inductive filterSpec (qb : List Tok) (defs : Defs) : List Int → List Int → Prop where
+  | nil : filterSpec qb defs [] []
+  | keep (x b : Int) (xs ys : List Int) :
+      b ≠ 0 →
+      Spec qb
+        (fun st qu _ _ acts d => st = [x] ∧ qu = [] ∧ acts = [] ∧ d = defs)
+        (fun s' q' acts' d' => s' = [b] ∧ q' = [] ∧ acts' = [] ∧ d' = defs) →
+      filterSpec qb defs xs ys →
+      filterSpec qb defs (x :: xs) (x :: ys)
+  | drop (x : Int) (xs ys : List Int) :
+      Spec qb
+        (fun st qu _ _ acts d => st = [x] ∧ qu = [] ∧ acts = [] ∧ d = defs)
+        (fun s' q' acts' d' => s' = [0] ∧ q' = [] ∧ acts' = [] ∧ d' = defs) →
+      filterSpec qb defs xs ys →
+      filterSpec qb defs (x :: xs) ys
+
+theorem mapSpec_unique {qb : List Tok} {defs : Defs} {xs ys1 ys2 : List Int}
+    (h1 : mapSpec qb defs xs ys1) (h2 : mapSpec qb defs xs ys2) : ys1 = ys2 := by
+  induction h1 generalizing ys2 with
+  | nil => cases h2; rfl
+  | cons x b xs ys hstep _ ih =>
+    cases h2 with
+    | cons _ b2 _ ys2 hstep2 hrec2 =>
+      have hb : b = b2 := spec_unary_unique hstep hstep2
+      subst hb
+      rw [ih hrec2]
+
+theorem filterSpec_unique {qb : List Tok} {defs : Defs} {xs ys1 ys2 : List Int}
+    (h1 : filterSpec qb defs xs ys1) (h2 : filterSpec qb defs xs ys2) : ys1 = ys2 := by
+  induction h1 generalizing ys2 with
+  | nil => cases h2; rfl
+  | keep x b xs ys hb hstep _ ih =>
+    cases h2 with
+    | keep _ b2 _ ys2 _ hstep2 hrec2 => rw [ih hrec2]
+    | drop _ _ ys2 hstep2 _ =>
+      have : b = 0 := spec_unary_unique hstep hstep2
+      exact absurd this hb
+  | drop x xs ys hstep _ ih =>
+    cases h2 with
+    | keep _ b2 _ ys2 hb2 hstep2 _ =>
+      have : (0 : Int) = b2 := spec_unary_unique hstep hstep2
+      exact absurd this.symm hb2
+    | drop _ _ ys2 _ hrec2 => exact ih hrec2
+
+/-- Noncomputable term wrapper for `mapSpec` via `Classical.choice`;
+    `[]` when no witness exists (predicate body not unary-total). -/
+noncomputable def mapFn (qb : List Tok) (defs : Defs) (xs : List Int) : List Int :=
+  letI := Classical.propDecidable
+  if h : ∃ ys, mapSpec qb defs xs ys then Classical.choose h else []
+
+/-- Noncomputable term wrapper for `filterSpec` via `Classical.choice`. -/
+noncomputable def filterFn (qb : List Tok) (defs : Defs) (xs : List Int) : List Int :=
+  letI := Classical.propDecidable
+  if h : ∃ ys, filterSpec qb defs xs ys then Classical.choose h else []
+
+theorem mapFn_eq_of_spec {qb : List Tok} {defs : Defs} {xs ys : List Int}
+    (h : mapSpec qb defs xs ys) : mapFn qb defs xs = ys := by
+  classical
+  simp only [mapFn]
+  split
+  · rename_i hex
+    exact mapSpec_unique (Classical.choose_spec hex) h
+  · rename_i hnex
+    exact absurd ⟨ys, h⟩ hnex
+
+theorem filterFn_eq_of_spec {qb : List Tok} {defs : Defs} {xs ys : List Int}
+    (h : filterSpec qb defs xs ys) : filterFn qb defs xs = ys := by
+  classical
+  simp only [filterFn]
+  split
+  · rename_i hex
+    exact filterSpec_unique (Classical.choose_spec hex) h
+  · rename_i hnex
+    exact absurd ⟨ys, h⟩ hnex
+
 /-- Relational unseeded right fold (`reduce!`, `reduce_r!`)
     over a top-first `Stack`: reduces top two elements `[x, y]` via `Spec qb`
     and continues on `xy :: rest`. Empty list has no witness (`False`). -/
