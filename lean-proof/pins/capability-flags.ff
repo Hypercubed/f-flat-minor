@@ -1,0 +1,11 @@
+/* Capability-flag pins (effect-capability-flags change): `+CONS`
+   after the `word:` prefix states defs-extension postcondition;
+   a flagged caller composes through a flagged callee's exact
+   ensures body contract; a compose-shaped exact statement
+   elaborates with lookup + body ensures and the grow flag. */
+
+mkq: 0 cons ; /* @effect mkq: +CONS A == [ A ] requires lookup defs 0 = some [] @by-axiom "pin: flagged sequence construction admitted" */
+
+useq: mkq eval ; /* @effect useq: +CONS A == A requires lookup defs 0 = some [] */
+
+composew: dup ; /* @effect composew: +CONS [..F -- ..S] [..S -- ..T] == [..F -- ..T] @by-axiom "pin: compose exact +CONS statement elaborates" */

@@ -210,6 +210,256 @@ def Spec (prog : List Tok)
       execQ fuel prog (s0 ++ R) (q0 ++ qq) inp1 orc1 acts defs =
         (Outcome.ok (s1 ++ R) (q1 ++ qq) acts1, defs1)
 
+
+/-- Defs extension: `d'` extends `defs` by appending new
+    quotation bodies. Words are never redefined and defs is
+    append-only, so this is the defs postcondition of a
+    `+CONS`-flagged effect theorem; unflagged effects keep
+    defs equality. Existing lookups are stable under
+    extension (`lookup_ext`). -/
+def DefsExt (defs d' : Defs) : Prop := ∃ extra : Defs, d' = defs ++ extra
+
+theorem DefsExt.refl (defs : Defs) : DefsExt defs defs :=
+  ⟨[], by simp⟩
+
+theorem DefsExt.trans {a b c : Defs} (h1 : DefsExt a b)
+    (h2 : DefsExt b c) : DefsExt a c := by
+  obtain ⟨x, rfl⟩ := h1
+  obtain ⟨y, rfl⟩ := h2
+  exact ⟨x ++ y, by simp [List.append_assoc]⟩
+
+/-- Extension invariance: appending new quotation bodies never
+    changes an existing lookup. -/
+theorem lookup_ext {defs : Defs} {extra : Defs} {code : Int}
+    {body : List Tok} (h : lookup defs code = some body) :
+    lookup (defs ++ extra) code = some body := by
+  unfold lookup at h ⊢
+  by_cases hc : 0 ≤ code
+  · simp only [hc, ite_true] at h ⊢
+    rw [List.getElem?_append_left] at *
+    · exact h
+    · by_contra hge
+      rw [List.getElem?_eq_none_iff.mpr (by omega)] at h
+      cases h
+  · simp [hc] at h
+
+/-- Lookup of a freshly appended body at its allocated code
+    (`cons` pushes `defs.length`). -/
+theorem lookup_append_length (defs : Defs) (body : List Tok) :
+    lookup (defs ++ [body]) (defs.length : Int) = some body := by
+  unfold lookup
+  simp
+
+/-- Lookup of the second of two freshly appended bodies. -/
+theorem lookup_append_length_succ (defs : Defs) (b1 b2 : List Tok) :
+    lookup (defs ++ [b1, b2]) ((defs.length : Int) + 1) = some b2 := by
+  unfold lookup
+  rw [if_pos (by omega)]
+  simp [List.getElem?_append_right]
+
+/-- Execution only appends to defs: the final defs extends the
+    initial defs (`cons` is the only growth). -/
+theorem execQ_extends : ∀ (fuel : Nat) (prog : List Tok) (s q : Stack)
+    (inp : In) (orc : Oracle) (acts : List IOAction) (defs : Defs),
+    ∃ extra, (execQ fuel prog s q inp orc acts defs).2 = defs ++ extra := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro prog s q inp orc acts defs
+    cases prog with
+    | nil => exact ⟨[], by simp [execQ]⟩
+    | cons t ts => exact ⟨[], by simp [execQ]⟩
+  | succ fuel ih =>
+    intro prog s q inp orc acts defs
+    cases prog with
+    | nil => exact ⟨[], by simp [execQ]⟩
+    | cons t ts =>
+      cases t
+      case eval =>
+        cases s with
+        | nil => exact ⟨[], by simp [execQ]⟩
+        | cons qv s' =>
+          cases hl : lookup defs qv with
+          | none => exact ⟨[], by simp [execQ, hl]⟩
+          | some body =>
+            obtain ⟨e, he⟩ := ih (body ++ ts) s' q inp orc acts defs
+            exact ⟨e, by simp [execQ, hl, he]⟩
+      case call code =>
+        cases hl : lookup defs code with
+        | none => exact ⟨[], by simp [execQ, hl]⟩
+        | some body =>
+          obtain ⟨e, he⟩ := ih (body ++ ts) s q inp orc acts defs
+          exact ⟨e, by simp [execQ, hl, he]⟩
+      case cons =>
+        cases s with
+        | nil => exact ⟨[], by simp [execQ]⟩
+        | cons b s1 =>
+          cases s1 with
+          | nil => exact ⟨[], by simp [execQ]⟩
+          | cons a s' =>
+            obtain ⟨e, he⟩ := ih ts (((defs.length : Int)) :: s') q inp orc acts
+              (defs ++ [[Tok.push a, Tok.call b]])
+            refine ⟨[[Tok.push a, Tok.call b]] ++ e, ?_⟩
+            simp only [execQ]
+            rw [he]; simp [List.append_assoc]
+      case cond =>
+        cases s with
+        | nil => exact ⟨[], by simp [execQ]⟩
+        | cons qv s1 =>
+          cases s1 with
+          | nil => exact ⟨[], by simp [execQ]⟩
+          | cons f s' =>
+            by_cases hf : f ≠ 0
+            · cases hl : lookup defs qv with
+              | none => exact ⟨[], by simp [execQ, hl, hf]⟩
+              | some body =>
+                obtain ⟨e, he⟩ := ih (body ++ ts) s' q inp orc acts defs
+                exact ⟨e, by simp [execQ, hl, hf, he]⟩
+            · have hf0 : f = 0 := by omega
+              obtain ⟨e, he⟩ := ih ts s' q inp orc acts defs
+              exact ⟨e, by simp [execQ, hf0, he]⟩
+      case exit =>
+        cases s with
+        | nil => exact ⟨[], by simp [execQ]⟩
+        | cons n s' => exact ⟨[], by simp [execQ]⟩
+      all_goals (
+        simp only [execQ]
+        split
+        · exact ⟨[], by simp⟩
+        · rename_i s' q' inp' orc' acts' hstep
+          obtain ⟨e, he⟩ := ih ts s' q' inp' orc' acts' defs
+          exact ⟨e, he⟩)
+
+/-- Exact-defs transport: a run that ends with defs unchanged
+    never executed `cons` (growth is append-only, so unchanged
+    final defs means no allocation), and every lookup it made
+    was in the initial defs, hence stable under extension
+    (`lookup_ext`). The same run at `defs ++ extra` therefore
+    ends at `defs ++ extra` with the same outcome. This lets a
+    quotation-body contract pinned at `defs` discharge a body
+    goal at an extended defs without weakening the contract. -/
+theorem execQ_transport_exact : ∀ (fuel : Nat) (prog : List Tok)
+    (s q : Stack) (inp : In) (orc : Oracle) (acts : List IOAction)
+    (defs extra : Defs) (s' q' : Stack) (acts' : List IOAction),
+    execQ fuel prog s q inp orc acts defs =
+      (Outcome.ok s' q' acts', defs) →
+    execQ fuel prog s q inp orc acts (defs ++ extra) =
+      (Outcome.ok s' q' acts', defs ++ extra) := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro prog s q inp orc acts defs extra s' q' acts' h
+    cases prog with
+    | nil => simpa [execQ] using h
+    | cons t ts => simp [execQ] at h
+  | succ fuel ih =>
+    intro prog s q inp orc acts defs extra s' q' acts' h
+    cases prog with
+    | nil => simpa [execQ] using h
+    | cons t ts =>
+      cases t
+      case eval =>
+        cases s with
+        | nil => simp [execQ] at h
+        | cons qv s0 =>
+          cases hl : lookup defs qv with
+          | none => simp [execQ, hl] at h
+          | some body =>
+            simp only [execQ, hl] at h
+            simp only [execQ, lookup_ext hl]
+            exact ih (body ++ ts) s0 q inp orc acts defs extra s' q' acts' h
+      case call code =>
+        cases hl : lookup defs code with
+        | none => simp [execQ, hl] at h
+        | some body =>
+          simp only [execQ, hl] at h
+          simp only [execQ, lookup_ext hl]
+          exact ih (body ++ ts) s q inp orc acts defs extra s' q' acts' h
+      case cons =>
+        cases s with
+        | nil => simp [execQ] at h
+        | cons b s1 =>
+          cases s1 with
+          | nil => simp [execQ] at h
+          | cons a s0 =>
+            simp only [execQ] at h
+            obtain ⟨e, he⟩ := execQ_extends fuel ts
+              (((defs.length : Int)) :: s0) q inp orc acts
+              (defs ++ [[Tok.push a, Tok.call b]])
+            rw [h] at he
+            simp at he
+      case cond =>
+        cases s with
+        | nil => simp [execQ] at h
+        | cons qv s1 =>
+          cases s1 with
+          | nil => simp [execQ] at h
+          | cons f s0 =>
+            by_cases hf : f ≠ 0
+            · cases hl : lookup defs qv with
+              | none => simp [execQ, hl, hf] at h
+              | some body =>
+                simp [execQ, hl, hf] at h
+                simp [execQ, lookup_ext hl, hf]
+                exact ih (body ++ ts) s0 q inp orc acts defs extra s' q' acts' h
+            · have hf0 : f = 0 := by omega
+              simp only [execQ, hf0] at h
+              simp only [execQ, hf0]
+              exact ih ts s0 q inp orc acts defs extra s' q' acts' h
+      case exit =>
+        cases s with
+        | nil => simp [execQ] at h
+        | cons n s0 => simp [execQ] at h
+      all_goals (
+        simp only [execQ] at h ⊢
+        split at h
+        · simp at h
+        · rename_i s1 q1 inp1 orc1 acts1 hstep
+          exact ih ts s1 q1 inp1 orc1 acts1 defs extra s' q' acts' h)
+
+/-- `Spec.contract_ext_exact`: transport an exact-defs body
+    contract to an extended initial defs, exact final defs. -/
+theorem Spec.contract_ext_exact {body : List Tok} {R S qq : Stack}
+    {acts : List IOAction} {defs extra : Defs}
+    (h : Spec body
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
+      (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧ d' = defs)) :
+    Spec body
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs ++ extra)
+      (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
+        d' = defs ++ extra) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  obtain ⟨fuel, s1, q1, a1, d1, hpost, hexec⟩ :=
+    h Rr qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
+  obtain ⟨hs1, hq1, ha1, hd1⟩ := hpost
+  refine ⟨fuel, s1, q1, a1, defs ++ extra,
+    ⟨hs1, hq1, ha1, rfl⟩, fun inp1 orc1 => ?_⟩
+  rw [hs, hq, ha, hd]
+  have hex := hexec inp1 orc1
+  rw [hd1] at hex
+  exact execQ_transport_exact fuel body (R ++ Rr) (qq ++ qq2) inp1 orc1
+    acts defs extra (s1 ++ Rr) (q1 ++ qq2) a1 hex
+
+/-- `Spec.contract_ext`: transport an exact-defs body contract
+    to an extended initial defs, extension post (witness
+    composed through `extra`). -/
+theorem Spec.contract_ext {body : List Tok} {R S qq : Stack}
+    {acts : List IOAction} {defs extra : Defs}
+    (h : Spec body
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
+      (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧ d' = defs)) :
+    Spec body
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs ++ extra)
+      (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
+        ∃ e : Defs, d' = defs ++ (extra ++ e)) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨fuel, s1, q1, a1, d1, hpost, hexec⟩ :=
+    Spec.contract_ext_exact h Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs1, hq1, ha1, hd1⟩ := hpost
+  exact ⟨fuel, s1, q1, a1, d1,
+    ⟨hs1, hq1, ha1, ⟨[], by rw [hd1]; simp⟩⟩, hexec⟩
+
 def SpecErr (prog : List Tok)
     (pre : Stack → Stack → In → Oracle → List IOAction → Defs → Prop) : Prop :=
   ∀ (R qq : Stack) (inp : In) (orc : Oracle) (acts : List IOAction) (defs : Defs)
@@ -324,6 +574,69 @@ theorem Spec.seqMid {p1 p2 : List Tok}
   exact ⟨f1 + f2 + 1, s2, q2, a2, d2, hp, fun inp1 orc1 =>
     execQ_append f1 p1 (s ++ R) (q ++ qq) inp1 orc1 acts defs
       (s1 ++ R) (q1 ++ qq) a1 d1 (hu1 inp1 orc1) (fun i o => hu2 i o)⟩
+
+
+/-- `Spec.seqExt`: compose two specs through the defs-extension
+    midpoint. The first segment ends in the `+CONS` post form
+    (`∃ extra, d' = d0 ++ extra`: the exact midpoint defs is
+    existentially quantified, never pinned), so the second
+    segment must hold at every extension `d0 ++ extra` of the
+    initial defs. A `+CONS` callee post cannot weaken to
+    `Spec.seq`'s exact midpoint (`d' = d1`), and pinning
+    `d1 := d0` would assert the callee allocated nothing. -/
+theorem Spec.seqExt {p1 p2 : List Tok}
+    {pre : Stack → Stack → In → Oracle → List IOAction → Defs → Prop}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    {s1 q1 : Stack} {acts1 : List IOAction} {d0 : Defs}
+    (h1 : Spec p1 pre
+      (fun s' q' acts' d' => s' = s1 ∧ q' = q1 ∧ acts' = acts1 ∧
+        ∃ extra : Defs, d' = d0 ++ extra))
+    (h2 : ∀ extra : Defs, Spec p2
+      (fun s q _ _ acts defs => s = s1 ∧ q = q1 ∧ acts = acts1 ∧
+        defs = d0 ++ extra)
+      post) :
+    Spec (p1 ++ p2) pre post := by
+  intro R qq inp orc acts defs s q hpre
+  obtain ⟨f1, t1, u1, b1, e1, hm, hu1⟩ := h1 R qq inp orc acts defs s q hpre
+  obtain ⟨hs, hq, ha, extra, hd⟩ := hm
+  rw [hs, hq, ha, hd] at hu1
+  obtain ⟨f2, s2, q2, a2, d2, hp, hu2⟩ :=
+    h2 extra R qq inp orc acts1 (d0 ++ extra) s1 q1 ⟨rfl, rfl, rfl, rfl⟩
+  exact ⟨f1 + f2 + 1, s2, q2, a2, d2, hp, fun inp1 orc1 =>
+    execQ_append f1 p1 (s ++ R) (q ++ qq) inp1 orc1 acts defs
+      (s1 ++ R) (q1 ++ qq) acts1 (d0 ++ extra) (hu1 inp1 orc1)
+      (fun i o => hu2 i o)⟩
+
+/-- `Spec.seqExtEns`: `Spec.seqExt` carrying an ensures fact
+    about the midpoint defs (the existential output-code
+    lookup/body contract a `+CONS` construction callee states
+    in its ensures). The continuation receives the fact at the
+    extended defs `d0 ++ extra`, so a following `eval` can use
+    the constructed quotation's contract. -/
+theorem Spec.seqExtEns {p1 p2 : List Tok}
+    {pre : Stack → Stack → In → Oracle → List IOAction → Defs → Prop}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    {ens : Defs → Prop}
+    {s1 q1 : Stack} {acts1 : List IOAction} {d0 : Defs}
+    (h1 : Spec p1 pre
+      (fun s' q' acts' d' => s' = s1 ∧ q' = q1 ∧ acts' = acts1 ∧
+        (∃ extra : Defs, d' = d0 ++ extra) ∧ ens d'))
+    (h2 : ∀ extra : Defs, ens (d0 ++ extra) → Spec p2
+      (fun s q _ _ acts defs => s = s1 ∧ q = q1 ∧ acts = acts1 ∧
+        defs = d0 ++ extra)
+      post) :
+    Spec (p1 ++ p2) pre post := by
+  intro R qq inp orc acts defs s q hpre
+  obtain ⟨f1, t1, u1, b1, e1, hm, hu1⟩ := h1 R qq inp orc acts defs s q hpre
+  obtain ⟨hs, hq, ha, ⟨extra, hd⟩, hens⟩ := hm
+  rw [hs, hq, ha, hd] at hu1
+  rw [hd] at hens
+  obtain ⟨f2, s2, q2, a2, d2, hp, hu2⟩ :=
+    h2 extra hens R qq inp orc acts1 (d0 ++ extra) s1 q1 ⟨rfl, rfl, rfl, rfl⟩
+  exact ⟨f1 + f2 + 1, s2, q2, a2, d2, hp, fun inp1 orc1 =>
+    execQ_append f1 p1 (s ++ R) (q ++ qq) inp1 orc1 acts defs
+      (s1 ++ R) (q1 ++ qq) acts1 (d0 ++ extra) (hu1 inp1 orc1)
+      (fun i o => hu2 i o)⟩
 
 /-- `Spec.conseq`: consequence rule — strengthen the
     precondition / weaken the postcondition around a spec.
@@ -455,6 +768,29 @@ theorem Spec.call {code : Int} {body : List Tok}
     Spec [Tok.call code]
     (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
     (fun s' q' acts' d' => s' = S ∧ q' = qq ∧ acts' = acts ∧ d' = defs') := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
+    hbody Rr qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
+  refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
+  intro inp1 orc1
+  simp only [execQ, hlookup]
+  simpa using hue inp1 orc1
+
+
+/-- `Spec.call_post`: `Spec.call` with an arbitrary postcondition
+    predicate (the `+CONS` extension post rides here). -/
+theorem Spec.call_post {code : Int} {body : List Tok}
+    {R qq : Stack} {acts : List IOAction} {defs : Defs}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    (hlookup : lookup defs code = some body)
+    (hbody : Spec body
+      (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+      post) :
+    Spec [Tok.call code]
+    (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    post := by
   intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
   obtain ⟨hs, hq, ha, hd⟩ := hpre
   rw [hs, hq, ha, hd]
@@ -794,6 +1130,81 @@ theorem SpecExact.seqMid {p1 p2 : List Tok}
   exact ⟨f1 + f2 + 1, s2, q2, a2, d2, hp, fun inp1 orc1 =>
     execQ_append f1 p1 s (q ++ qq) inp1 orc1 acts defs
       s1 (q1 ++ qq) a1 d1 (hu1 inp1 orc1) (fun i o => hu2 i o)⟩
+
+
+/-- `SpecExact.seqExt`: `Spec.seqExt` for the exact family. -/
+theorem SpecExact.seqExt {p1 p2 : List Tok}
+    {pre : Stack → Stack → In → Oracle → List IOAction → Defs → Prop}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    {s1 q1 : Stack} {acts1 : List IOAction} {d0 : Defs}
+    (h1 : SpecExact p1 pre
+      (fun s' q' acts' d' => s' = s1 ∧ q' = q1 ∧ acts' = acts1 ∧
+        ∃ extra : Defs, d' = d0 ++ extra))
+    (h2 : ∀ extra : Defs, SpecExact p2
+      (fun s q _ _ acts defs => s = s1 ∧ q = q1 ∧ acts = acts1 ∧
+        defs = d0 ++ extra)
+      post) :
+    SpecExact (p1 ++ p2) pre post := by
+  intro qq inp orc acts defs s q hpre
+  obtain ⟨f1, t1, u1, b1, e1, hm, hu1⟩ := h1 qq inp orc acts defs s q hpre
+  obtain ⟨hs, hq, ha, extra, hd⟩ := hm
+  rw [hs, hq, ha, hd] at hu1
+  obtain ⟨f2, s2, q2, a2, d2, hp, hu2⟩ :=
+    h2 extra qq inp orc acts1 (d0 ++ extra) s1 q1 ⟨rfl, rfl, rfl, rfl⟩
+  exact ⟨f1 + f2 + 1, s2, q2, a2, d2, hp, fun inp1 orc1 =>
+    execQ_append f1 p1 s (q ++ qq) inp1 orc1 acts defs
+      s1 (q1 ++ qq) acts1 (d0 ++ extra) (hu1 inp1 orc1)
+      (fun i o => hu2 i o)⟩
+
+/-- `SpecExact.seqExtEns`: `Spec.seqExtEns` for the exact family. -/
+theorem SpecExact.seqExtEns {p1 p2 : List Tok}
+    {pre : Stack → Stack → In → Oracle → List IOAction → Defs → Prop}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    {ens : Defs → Prop}
+    {s1 q1 : Stack} {acts1 : List IOAction} {d0 : Defs}
+    (h1 : SpecExact p1 pre
+      (fun s' q' acts' d' => s' = s1 ∧ q' = q1 ∧ acts' = acts1 ∧
+        (∃ extra : Defs, d' = d0 ++ extra) ∧ ens d'))
+    (h2 : ∀ extra : Defs, ens (d0 ++ extra) → SpecExact p2
+      (fun s q _ _ acts defs => s = s1 ∧ q = q1 ∧ acts = acts1 ∧
+        defs = d0 ++ extra)
+      post) :
+    SpecExact (p1 ++ p2) pre post := by
+  intro qq inp orc acts defs s q hpre
+  obtain ⟨f1, t1, u1, b1, e1, hm, hu1⟩ := h1 qq inp orc acts defs s q hpre
+  obtain ⟨hs, hq, ha, ⟨extra, hd⟩, hens⟩ := hm
+  rw [hs, hq, ha, hd] at hu1
+  rw [hd] at hens
+  obtain ⟨f2, s2, q2, a2, d2, hp, hu2⟩ :=
+    h2 extra hens qq inp orc acts1 (d0 ++ extra) s1 q1 ⟨rfl, rfl, rfl, rfl⟩
+  exact ⟨f1 + f2 + 1, s2, q2, a2, d2, hp, fun inp1 orc1 =>
+    execQ_append f1 p1 s (q ++ qq) inp1 orc1 acts defs
+      s1 (q1 ++ qq) acts1 (d0 ++ extra) (hu1 inp1 orc1)
+      (fun i o => hu2 i o)⟩
+
+/-- `SpecExact.contract_ext_exact`: `Spec.contract_ext_exact`
+    for the exact family. -/
+theorem SpecExact.contract_ext_exact {body : List Tok} {R S qq : Stack}
+    {acts : List IOAction} {defs extra : Defs}
+    (h : SpecExact body
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
+      (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧ d' = defs)) :
+    SpecExact body
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs ++ extra)
+      (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
+        d' = defs ++ extra) := by
+  intro qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  obtain ⟨fuel, s1, q1, a1, d1, hpost, hexec⟩ :=
+    h qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
+  obtain ⟨hs1, hq1, ha1, hd1⟩ := hpost
+  refine ⟨fuel, s1, q1, a1, defs ++ extra,
+    ⟨hs1, hq1, ha1, rfl⟩, fun inp1 orc1 => ?_⟩
+  rw [hs, hq, ha, hd]
+  have hex := hexec inp1 orc1
+  rw [hd1] at hex
+  exact execQ_transport_exact fuel body R (qq ++ qq2) inp1 orc1
+    acts defs extra s1 (q1 ++ qq2) a1 hex
 
 /-- `Spec.toExact`: a framed spec holds on the exact stack
     (empty frame). Lets a `Spec` callee effect (`zero?` under
@@ -1354,6 +1765,58 @@ theorem Spec.cond_nonzero_head {qv F : Int} {body rest : List Tok}
       (fun s q _ _ a d => s = qv :: F :: R ∧ q = qq ∧ a = acts ∧ d = defs) post :=
   Spec.seq (Spec.cond_nonzero hf hlookup hbody) hrest
 
+
+/-- Extension-midpoint heads (`+CONS` composition): the head
+    segment ends in the extension post form, so the
+    continuation holds at every extension `defs ++ extra`.
+    `eval`/`call`/`cond` body contracts keep exact defs
+    (`d' = defs'`); only the segment boundary is existential. -/
+theorem Spec.eval_head_ext {qv : Int} {body rest : List Tok}
+    {R S qq : Stack} {acts : List IOAction} {defs : Defs} {post}
+    (hlookup : lookup defs qv = some body)
+    (hbody : Spec body
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
+      (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
+        ∃ extra : Defs, d' = defs ++ extra))
+    (hrest : ∀ extra : Defs, Spec rest
+      (fun s q _ _ a d => s = S ∧ q = qq ∧ a = acts ∧
+        d = defs ++ extra) post) :
+    Spec ([Tok.eval] ++ rest)
+      (fun s q _ _ a d => s = qv :: R ∧ q = qq ∧ a = acts ∧ d = defs)
+      post :=
+  Spec.seqExt (Spec.eval_post hlookup hbody) hrest
+
+theorem Spec.call_head_ext {code : Int} {body rest : List Tok}
+    {R S qq : Stack} {acts : List IOAction} {defs : Defs} {post}
+    (hlookup : lookup defs code = some body)
+    (hbody : Spec body
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
+      (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
+        ∃ extra : Defs, d' = defs ++ extra))
+    (hrest : ∀ extra : Defs, Spec rest
+      (fun s q _ _ a d => s = S ∧ q = qq ∧ a = acts ∧
+        d = defs ++ extra) post) :
+    Spec ([Tok.call code] ++ rest)
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
+      post :=
+  Spec.seqExt (Spec.call_post hlookup hbody) hrest
+
+theorem Spec.cond_nonzero_head_ext {qv F : Int} {body rest : List Tok}
+    {R S qq : Stack} {acts : List IOAction} {defs : Defs} {post}
+    (hf : F ≠ 0) (hlookup : lookup defs qv = some body)
+    (hbody : Spec body
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
+      (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
+        ∃ extra : Defs, d' = defs ++ extra))
+    (hrest : ∀ extra : Defs, Spec rest
+      (fun s q _ _ a d => s = S ∧ q = qq ∧ a = acts ∧
+        d = defs ++ extra) post) :
+    Spec ([Tok.cond] ++ rest)
+      (fun s q _ _ a d => s = qv :: F :: R ∧ q = qq ∧ a = acts ∧
+        d = defs)
+      post :=
+  Spec.seqExt (Spec.cond_nonzero_post hf hlookup hbody) hrest
+
 /-- `SpecExact` head-peeling continuations (for `fbm_verify`):
     peel one head token off `([t] ++ rest)`, computing the
     exact mid-state from the pre. -/
@@ -1673,6 +2136,118 @@ theorem SpecExact.cond_zero_head {qv F : Int} {rest : List Tok} {R qq : Stack}
       (fun s q _ _ a d => s = qv :: F :: R ∧ q = qq ∧ a = acts ∧ d = defs) post :=
   SpecExact.seq (SpecExact.cond_zero hf) hrest
 
+
+/-- `SpecExact.eval_post` / `call_post` / `cond_nonzero_post`:
+    arbitrary-post variants (the `+CONS` extension post rides
+    here), and the extension-midpoint heads built on them. -/
+theorem SpecExact.eval_post {qv : Int} {body : List Tok}
+    {R qq : Stack} {acts : List IOAction} {defs : Defs}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    (hlookup : lookup defs qv = some body)
+    (hbody : SpecExact body
+      (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+      post) :
+    SpecExact [Tok.eval]
+    (fun s q _ _ acts' d => s = qv :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    post := by
+  intro qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
+    hbody qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
+  refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
+  intro inp1 orc1
+  have hstack : ((qv :: R) ++ []) = (qv :: (R ++ [])) := by simp
+  simp only [execQ, hlookup]
+  simpa using hue inp1 orc1
+
+theorem SpecExact.call_post {code : Int} {body : List Tok}
+    {R qq : Stack} {acts : List IOAction} {defs : Defs}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    (hlookup : lookup defs code = some body)
+    (hbody : SpecExact body
+      (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+      post) :
+    SpecExact [Tok.call code]
+    (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    post := by
+  intro qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
+    hbody qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
+  refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
+  intro inp1 orc1
+  simp only [execQ, hlookup]
+  simpa using hue inp1 orc1
+
+theorem SpecExact.cond_nonzero_post {qv F : Int} {body : List Tok}
+    {R qq : Stack} {acts : List IOAction} {defs : Defs}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    (hf : F ≠ 0) (hlookup : lookup defs qv = some body)
+    (hbody : SpecExact body
+      (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+      post) :
+    SpecExact [Tok.cond]
+    (fun s q _ _ acts' d => s = qv :: F :: R ∧ q = qq ∧ acts' = acts ∧
+      d = defs)
+    post := by
+  intro qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
+    hbody qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
+  refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
+  intro inp1 orc1
+  simp [execQ, hlookup, hf]
+  simpa using hue inp1 orc1
+
+theorem SpecExact.eval_head_ext {qv : Int} {body rest : List Tok}
+    {R S qq : Stack} {acts : List IOAction} {defs : Defs} {post}
+    (hlookup : lookup defs qv = some body)
+    (hbody : SpecExact body
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
+      (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
+        ∃ extra : Defs, d' = defs ++ extra))
+    (hrest : ∀ extra : Defs, SpecExact rest
+      (fun s q _ _ a d => s = S ∧ q = qq ∧ a = acts ∧
+        d = defs ++ extra) post) :
+    SpecExact ([Tok.eval] ++ rest)
+      (fun s q _ _ a d => s = qv :: R ∧ q = qq ∧ a = acts ∧ d = defs)
+      post :=
+  SpecExact.seqExt (SpecExact.eval_post hlookup hbody) hrest
+
+theorem SpecExact.call_head_ext {code : Int} {body rest : List Tok}
+    {R S qq : Stack} {acts : List IOAction} {defs : Defs} {post}
+    (hlookup : lookup defs code = some body)
+    (hbody : SpecExact body
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
+      (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
+        ∃ extra : Defs, d' = defs ++ extra))
+    (hrest : ∀ extra : Defs, SpecExact rest
+      (fun s q _ _ a d => s = S ∧ q = qq ∧ a = acts ∧
+        d = defs ++ extra) post) :
+    SpecExact ([Tok.call code] ++ rest)
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
+      post :=
+  SpecExact.seqExt (SpecExact.call_post hlookup hbody) hrest
+
+theorem SpecExact.cond_nonzero_head_ext {qv F : Int} {body rest : List Tok}
+    {R S qq : Stack} {acts : List IOAction} {defs : Defs} {post}
+    (hf : F ≠ 0) (hlookup : lookup defs qv = some body)
+    (hbody : SpecExact body
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
+      (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
+        ∃ extra : Defs, d' = defs ++ extra))
+    (hrest : ∀ extra : Defs, SpecExact rest
+      (fun s q _ _ a d => s = S ∧ q = qq ∧ a = acts ∧
+        d = defs ++ extra) post) :
+    SpecExact ([Tok.cond] ++ rest)
+      (fun s q _ _ a d => s = qv :: F :: R ∧ q = qq ∧ a = acts ∧
+        d = defs)
+      post :=
+  SpecExact.seqExt (SpecExact.cond_nonzero_post hf hlookup hbody) hrest
+
 /-- Base case: the empty program preserves everything, so a
     `Spec []` goal follows from the pure implication
     `pre → post`. `fbm_verify` discharges the implication by
@@ -1886,6 +2461,39 @@ syntax "fbm_verify_sealed" "[" ident,* "]" : tactic
     Every top-level goal-type dissection must use this. -/
 def FbmVerify.goalTy (mvar : MVarId) : TacticM Expr := do
   return (← instantiateMVars (← mvar.getType)).consumeMData
+
+/-- Whether an expression carries the `+CONS` defs-extension
+    conjunct (`∃ extra : Defs, d' = defs ++ extra`). Gates every
+    extension-composition automation path, so unflagged proof
+    search does not move. -/
+def FbmVerify.postHasExt (e : Expr) : Bool :=
+  (e.find? fun x =>
+    x.isAppOf `Exists && (x.getAppArgs[0]!).isConstOf `Defs).isSome
+
+/-- Whether the main goal is a `Spec`-family goal whose post
+    carries the `+CONS` extension conjunct. -/
+def FbmVerify.goalPostHasExt : TacticM Bool := do
+  try
+    let mvar ← getMainGoal
+    let ty ← FbmVerify.goalTy mvar
+    let args := ty.getAppArgs
+    if args.size != 3 then return false
+    return FbmVerify.postHasExt args[2]!
+  catch _ => return false
+
+/-- Whether the main goal's pre pins defs to an append
+    (`d = defs ++ extra`): the shape a `+CONS` continuation or
+    a transported body contract presents. Gates contract
+    transport automation. -/
+def FbmVerify.goalPreHasAppend : TacticM Bool := do
+  try
+    let mvar ← getMainGoal
+    let ty ← FbmVerify.goalTy mvar
+    let args := ty.getAppArgs
+    if args.size != 3 then return false
+    return (args[1]!.find? fun x =>
+      x.isAppOf `HAppend.hAppend || x.isAppOf `List.append).isSome
+  catch _ => return false
 
 def FbmVerify.falsePresent : TacticM Bool := do
   try
@@ -2323,6 +2931,21 @@ def FbmVerify.splitConjHyp : TacticM Bool := do
       if ldecl.isImplementationDetail then continue
       let ty ← instantiateMVars (← inferType ldecl.toExpr)
       if (← whnfR ty).isAppOfArity `And 2 then
+        return ← FbmVerify.atomic do
+          evalTactic (← `(tactic| cases $(mkIdent ldecl.userName):ident))
+          return true
+    return false
+  catch _ => return false
+
+/-- Obtain an existential hypothesis (the output-code
+    lookup/body contract a `+CONS` callee's ensures carries):
+    `cases` it into witness plus facts for `assumption`. -/
+def FbmVerify.obtainExistsHyp : TacticM Bool := do
+  try
+    for ldecl in (← getLCtx) do
+      if ldecl.isImplementationDetail then continue
+      let ty ← instantiateMVars (← inferType ldecl.toExpr)
+      if (← whnfR ty).isAppOf `Exists then
         return ← FbmVerify.atomic do
           evalTactic (← `(tactic| cases $(mkIdent ldecl.userName):ident))
           return true
@@ -2781,6 +3404,11 @@ def FbmVerify.tryCallSplit : TacticM Bool := do
     for t in postToks do
       let td ← Lean.PrettyPrinter.delab t
       postTerms := postTerms.push td
+    if ← FbmVerify.goalPostHasExt then
+      if ← FbmVerify.tryApply (← `(tactic| refine Spec.seqExtEns (p1 := [$preTerms,*]) (p2 := [$postTerms,*]) ?_ ?_)) then return true
+      if ← FbmVerify.tryApply (← `(tactic| refine SpecExact.seqExtEns (p1 := [$preTerms,*]) (p2 := [$postTerms,*]) ?_ ?_)) then return true
+      if ← FbmVerify.tryApply (← `(tactic| refine Spec.seqExt (p1 := [$preTerms,*]) (p2 := [$postTerms,*]) ?_ ?_)) then return true
+      if ← FbmVerify.tryApply (← `(tactic| refine SpecExact.seqExt (p1 := [$preTerms,*]) (p2 := [$postTerms,*]) ?_ ?_)) then return true
     if ← FbmVerify.tryApply (← `(tactic| refine Spec.seq (p1 := [$preTerms,*]) (p2 := [$postTerms,*]) ?_ ?_)) then return true
     if ← FbmVerify.tryApply (← `(tactic| refine SpecExact.seq (p1 := [$preTerms,*]) (p2 := [$postTerms,*]) ?_ ?_)) then return true
     return false
@@ -3191,6 +3819,47 @@ elab_rules : command
     token, or `Prog` constant, and the nested verify only on
     `∀`-quantified `Spec` goals. Anything else fails, leaving
     the caller's atomic rollback to discard the callee attempt. -/
+/- Close a defs-extension goal (`∃ extra, d = defs ++ extra`)
+    from context equalities: the witness is `[]` when defs is
+    unchanged, else the appended suffix the hypotheses name
+    (composed through append associativity). Must-close only:
+    `fbm_verify` tries it through `tryClose` rollback. -/
+syntax "fbm_ext_close" : tactic
+
+elab_rules : tactic
+  | `(tactic| fbm_ext_close) => do
+    let g ← getMainGoal
+    let ty ← FbmVerify.goalTy g
+    if !(ty.isAppOf `Exists &&
+        (ty.getAppArgs[0]!).isConstOf `Defs) then
+      throwError "fbm_ext_close: goal is not a defs-extension existential"
+    evalTactic (← `(tactic| first
+      | exact ⟨[], by simp_all⟩
+      | exact ⟨_, by simp_all [List.append_assoc]⟩
+      | refine ⟨?_, by simp_all [List.append_assoc]⟩))
+
+/-- Close a `lookup` equality goal across a defs extension:
+    a freshly appended body at its allocated code
+    (`lookup_append_length`), or an existing lookup transported
+    over an append (`lookup_ext` + assumption). Gated to lookup
+    goals: unguarded `apply lookup_ext` unification on arbitrary
+    equality side goals is expensive enough to heartbeat-timeout
+    unrelated induction proofs. -/
+syntax "fbm_lookup_close" : tactic
+
+elab_rules : tactic
+  | `(tactic| fbm_lookup_close) => do
+    let g ← getMainGoal
+    let ty ← FbmVerify.goalTy g
+    let isLookupEq := match ty.eq? with
+      | some (_, lhs, _) => lhs.getAppFn.isConstOf `lookup
+      | none => false
+    if !isLookupEq then
+      throwError "fbm_lookup_close: goal is not a lookup equality"
+    evalTactic (← `(tactic| first
+      | exact lookup_append_length _ _
+      | (apply lookup_ext <;> assumption)))
+
 syntax "fbm_side_close" : tactic
 
 elab_rules : tactic
@@ -3881,7 +4550,7 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
       if !branchUnderIH then
         let ok ← FbmVerify.atomic do
           try
-            evalTactic (← `(tactic| apply $t <;> (first | rfl | assumption | contradiction | omega | fbm_side_close | decide)))
+            evalTactic (← `(tactic| apply $t <;> (first | rfl | assumption | contradiction | omega | fbm_side_close | decide | fbm_lookup_close | fbm_ext_close)))
             -- The closers can succeed as tactics while leaving
             -- a wrong arm's contradictory `requires` simplified
             -- to `False`, or a determined pure side goal no
@@ -3912,6 +4581,17 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
       -- side goals are all main-loop shapes and at least one is
       -- a quotation-body hypothesis, so sibling-case attempts
       -- without a body hypothesis keep strict backtracking.
+      -- `+CONS` callee: no okBody commit. Its ensures/body
+      -- side goals can be genuinely unprovable at the call
+      -- site (compose's depth-body contract in `length` is a
+      -- framed `Spec` a `clr` body cannot satisfy), and
+      -- committing strands them; the strict attempt above
+      -- (with extension closers) is the only commit path, so
+      -- a failing composition rolls back to peeling.
+      let candExt ← match (← getEnv).find? d with
+        | some ci => pure (FbmVerify.postHasExt ci.type)
+        | none => pure false
+      if candExt then continue
       let okBody ← FbmVerify.atomic do
         try
           evalTactic (← `(tactic| apply $t))
@@ -4178,9 +4858,17 @@ def FbmVerify.tryMidChainSplit (auto : Array Name)
           if h1 == gh1 && (h2 == gh2 || h2.isNone) then out := out ++ ds
         pure out
     let mut hasCandidate := false
+    let mut calleeExt := false
     for d in cands do
       match ← FbmVerify.lemmaProg d with
-      | some lp => if ← isDefEq lp head then hasCandidate := true; break
+      | some lp =>
+        if ← isDefEq lp head then
+          hasCandidate := true
+          let env ← getEnv
+          match env.find? d with
+          | some ci => calleeExt := FbmVerify.postHasExt ci.type
+          | none => pure ()
+          break
       | none => pure ()
     if !hasCandidate then return false
     let headTerm ← Lean.PrettyPrinter.delab head
@@ -4199,6 +4887,15 @@ def FbmVerify.tryMidChainSplit (auto : Array Name)
         `(tactic| apply SpecExact.seq (p1 := $p1) (p2 := $p2))
       else
         `(tactic| apply Spec.seq (p1 := $p1) (p2 := $p2))
+    -- `+CONS` callee: the head segment ends in the extension
+    -- post, so the continuation holds at every extension
+    -- (`Spec.seqExt`); the deterministic token prefix still
+    -- splits through the exact midpoint (`seqTac` above).
+    let seqExtTac (p1 p2 : Term) : TacticM (TSyntax `tactic) :=
+      if isExact then
+        `(tactic| apply SpecExact.seqExtEns (p1 := $p1) (p2 := $p2))
+      else
+        `(tactic| apply Spec.seqExtEns (p1 := $p1) (p2 := $p2))
     let ok ← FbmVerify.atomic do
       try
         if !pre.isEmpty then
@@ -4247,7 +4944,10 @@ def FbmVerify.tryMidChainSplit (auto : Array Name)
             if !(← g.isAssigned) then return false
           setGoals (sg :: others)
         if !FbmVerify.isNilList rest then
-          evalTactic (← seqTac headTerm restTerm)
+          if calleeExt then
+            evalTactic (← seqExtTac headTerm restTerm)
+          else
+            evalTactic (← seqTac headTerm restTerm)
         -- Main goal is now the callee segment; composition
         -- must close it (side goals from a quotation-body
         -- callee may remain for the main loop, as in
@@ -4468,6 +5168,14 @@ def FbmVerify.runInner (_deps : Array Term)
   -- `apply`: `body`/`S`/`defs'` are undetermined by the
   -- conclusion (as with `eval_head`).
   let nonzeroTac ← `(tactic| apply Spec.cond_nonzero_head)
+  -- Extension-midpoint heads, selected only when the goal post
+  -- carries the `+CONS` extension conjunct (`postHasExt`).
+  let evalExtTac ← `(tactic| apply Spec.eval_head_ext)
+  let callExtTac ← `(tactic| apply Spec.call_head_ext)
+  let nonzeroExtTac ← `(tactic| apply Spec.cond_nonzero_head_ext)
+  let exactEvalExtTac ← `(tactic| apply SpecExact.eval_head_ext)
+  let exactCallExtTac ← `(tactic| apply SpecExact.call_head_ext)
+  let exactNonzeroExtTac ← `(tactic| apply SpecExact.cond_nonzero_head_ext)
   -- Normalize `++`: right-associate and eliminate `[]`. Includes
   -- `List.append` itself: `refine` unification exposes raw
   -- `List.append` heads (delta-unfolding `HAppend` instances)
@@ -4561,9 +5269,15 @@ def FbmVerify.runInner (_deps : Array Term)
         if (← inferType ty) == mkSort Level.zero then
           if ← FbmVerify.tryApply rflTac then return true
           if ← FbmVerify.atomicAssumption then return true
+          if ← FbmVerify.tryClose
+              (← `(tactic| fbm_lookup_close)) then
+            return true
+          if ← FbmVerify.tryClose (← `(tactic| fbm_ext_close)) then
+            return true
           if ← FbmVerify.tryApply contradictionTac then return true
           if ← FbmVerify.introFresh then return true
           if ← FbmVerify.splitConjHyp then return true
+          if ← FbmVerify.obtainExistsHyp then return true
           if ← FbmVerify.tryApply simpAllTac then return true
           if ← FbmVerify.tryArithUnfold allowance then return true
           if ← FbmVerify.tryApply omegaTac then return true
@@ -4579,6 +5293,18 @@ def FbmVerify.runInner (_deps : Array Term)
     -- hyp) and exact duplicates; each failed hypothesis is
     -- rolled back, so a wrong hyp never poisons the right one.
     if ← FbmVerify.atomicAssumption then return true
+    -- `+CONS` contract transport: a body contract pinned at
+    -- exact defs discharging a goal at extended defs
+    -- (`Spec.contract_ext` / `contract_ext_exact`). Gated on
+    -- the append-shaped pre so unflagged search does not move.
+    if ← FbmVerify.goalPreHasAppend then
+      if ← FbmVerify.tryApply
+          (← `(tactic| apply Spec.contract_ext)) then return true
+      if ← FbmVerify.tryApply
+          (← `(tactic| apply Spec.contract_ext_exact)) then return true
+      if ← FbmVerify.tryApply
+          (← `(tactic| apply SpecExact.contract_ext_exact)) then
+        return true
     -- Primitive-recursion branch backtracking: try the arm whose flag
     -- is decided in context (`have hN0`/`have hNe` from the skeleton),
     -- instead of committing to the first dep (which dooms the zero case).
@@ -4699,11 +5425,21 @@ def FbmVerify.runInner (_deps : Array Term)
     | `Tok.pow => if ← FbmVerify.tryApply powTac then return true
     | `Tok.cons => if ← FbmVerify.tryApply consTac then return true
     | `Tok.eval =>
+        if ← FbmVerify.goalPostHasExt then
+          if ← FbmVerify.qvOk then
+            if ← FbmVerify.tryApply evalExtTac then return true
+          if ← FbmVerify.qvOk then
+            if ← FbmVerify.tryApply exactEvalExtTac then return true
         if ← FbmVerify.qvOk then
           if ← FbmVerify.tryApply evalTac then return true
         if ← FbmVerify.qvOk then
           if ← FbmVerify.tryApply exactEvalTac then return true
     | `Tok.call =>
+        if ← FbmVerify.goalPostHasExt then
+          if ← FbmVerify.qvOk then
+            if ← FbmVerify.tryApply callExtTac then return true
+          if ← FbmVerify.qvOk then
+            if ← FbmVerify.tryApply exactCallExtTac then return true
         if ← FbmVerify.qvOk then
           if ← FbmVerify.tryApply callTac then return true
         if ← FbmVerify.qvOk then
@@ -4719,6 +5455,9 @@ def FbmVerify.runInner (_deps : Array Term)
           if ← FbmVerify.splitSingle then return true
           else return false
         if ← FbmVerify.condOk true then
+          if ← FbmVerify.goalPostHasExt then
+            if ← FbmVerify.tryApply nonzeroExtTac then return true
+            if ← FbmVerify.tryApply exactNonzeroExtTac then return true
           if ← FbmVerify.tryApply nonzeroTac then return true
           if ← FbmVerify.tryApply exactNonzeroTac then return true
         if ← FbmVerify.condOk false then
