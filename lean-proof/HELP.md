@@ -809,7 +809,7 @@ become extra `not ok` tests. Assumed axioms report as passing
 tests with the assumption visible: `ok N - <effect text>` plus
 a `# ASSUMED: <justification>` diagnostic (the suite stays green
 while every open assumption is named). Each run also prints a
-`# proven N, assumed M` comment after its plan, so a per-file
+`# proven N, assumed M, primitives K` comment after its plan, so a per-file
 run's conditional nature is visible at a glance (a source
 `@by-axiom` word and an imported word are both assumed; paste-in
 `@lean` blocks are not theorems and are not counted). TAP is the
@@ -875,8 +875,9 @@ The set of runs is the unit of trust. `test:lean` runs one `check`
 per annotated source file — 21 of them, in the hardcoded order of
 the `test:lean` run line in `lean-proof/chompfile.toml`, which
 respects direct imports (`pred` before `arith` before `precision`,
-callees before callers; `primitives.test.ffp` runs first and
-transitively imports `core` via `tap.ffp`). Every file runs even
+callees before callers; `ff/lib/primitives.ff` runs first and
+proves the primitive effects every other run assumes as its
+trusted-base prelude). Every file runs even
 when an earlier one fails — perl `prove` does not stop at the
 first failure — so a failing file fails the whole gate (prove
 exits non-zero, `ok-only` validation) but its importers still run
@@ -885,7 +886,7 @@ word's effects are proven in its own file's run exactly once per
 effect (a word with two effects proves two theorems in its run);
 imported words are assumed there and proven in their own files'
 runs. Each run prints
-`# proven N, assumed M` and reports each assumed word with
+`# proven N, assumed M, primitives K` and reports each assumed word with
 `# ASSUMED: <justification>`. A single-file run is CONDITIONAL: its
 imported words are axioms, so it can pass while a dependency is
 broken (and a failing file fails the whole gate). A cyclic

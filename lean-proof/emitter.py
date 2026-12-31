@@ -443,6 +443,12 @@ PRIMS = {
 
 IO_PRIMS = {"putc", "putn", ".", "exit", "rand", "clock", "getc"}
 
+# Primitive effect declarations (primitives-prelude): one
+# effect-only file, loaded implicitly as a prelude for every
+# check. Assumed there (trusted base), proven when it is itself
+# the check target.
+PRIMITIVES_PATH = (REPO_ROOT / "ff" / "lib" / "primitives.ff").resolve()
+
 # `attribute [-simp] Order.lt_two_iff` insulates every generated file from
 # simp-set pollution via the Mathlib import chain in Fbm.Arith: importing
 # Trigonometric.Arctan activates Order.lt_two_iff (`x < 2 <-> x <= 1`, needs
@@ -954,10 +960,14 @@ def _check_lean_safe(body, where):
 # with a placement error. `+CONS` is implemented: the
 # postcondition states defs extension (`∃ extra, d' = defs ++
 # extra`) instead of equality, and callers cascade the flag.
-# `+IO` (acts/input/oracle posts may change) and `+QUEUE` (net
-# queue growth) are specified with the same syntax/cascade shape
-# but not yet implemented -- neither is the defs-extension
-# mechanism -- so they are rejected here rather than ignored.
+# `+IO` is implemented as declaration + cascade (primitives-
+# prelude): the IO primitives declare it in ff/lib/primitives.ff
+# and callers cascade it; statement kinds (macro io/exit/exact
+# flags) are unchanged, and a proved defined word using an IO
+# primitive is still refused while the trace is not modeled.
+# `+QUEUE` (net queue growth) is specified with the same
+# syntax/cascade shape but not yet implemented, so it is
+# rejected here rather than ignored.
 _CAPABILITY_FLAGS = ("CONS", "IO", "QUEUE")
 _CAPABILITY_FLAG_RE = re.compile(r"^\+([A-Z]+)(?:\s+|$)")
 _CAPABILITY_TOKEN_RE = re.compile(r"(?<!\S)\+([A-Z]+)(?=\s|$)")
@@ -971,11 +981,11 @@ def _validate_capability_flag(flag, word, caps):
     if flag in caps:
         raise ValueError(
             f"duplicate capability flag +{flag} on @effect {word}")
-    if flag != "CONS":
+    if flag == "QUEUE":
         raise ValueError(
             f"+{flag} on @effect {word} is specified "
             f"(effect-capability-flags) but not yet implemented; "
-            f"only +CONS is implemented")
+            f"only +CONS and +IO are implemented")
 
 
 def _parse_capability_flags(core, word):
@@ -1010,7 +1020,7 @@ def _parse_capability_flags(core, word):
     # requires/ensures keyword.
     kw_at = None
     depth = 0
-    for km in re.finditer(r"\[|\]|\b(?:requires|ensures)\b", right):
+    for km in re.finditer(r"\[|\]|\{|\b(?:requires|ensures)\b", right):
         tok = km.group(0)
         if tok == "[":
             depth += 1
@@ -2154,7 +2164,10 @@ def _discover_sidecars(segments, load_regions, target_file, problems):
             if rp not in seen:
                 seen.add(rp)
                 file_order.append((path, rp, False))
-    elif target_file is not None:
+    if target_file is not None and Path(target_file).resolve() not in \
+            {rp for _p, rp, _l in file_order}:
+        # Markerless input (or only the primitives prelude segment):
+        # the target file's own sidecar still discovers.
         file_order.append((None, Path(target_file).resolve(), False))
     for load_path, load_start, _load_end in load_regions:
         owner = _segment_at(segments, load_start)
@@ -3544,6 +3557,15 @@ class Effect:
         if "CONS" in self.caps and self.is_error:
             return self.problem(
                 "+CONS cannot combine with an ERROR effect "
+                "(statement kinds are mutually exclusive)")
+        if "CONS" in self.caps and "IO" in self.caps:
+            return self.problem(
+                "+CONS cannot combine with +IO yet (statement kinds "
+                "are mutually exclusive); split the word or admit "
+                "the constructing/printing halves separately")
+        if "IO" in self.caps and self.is_error:
+            return self.problem(
+                "+IO cannot combine with an ERROR effect "
                 "(statement kinds are mutually exclusive)")
         if "CONS" in self.caps and self.name in (
                 "eval", "?", "rand", "clock", "getc", "exit"):
@@ -6712,10 +6734,65 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     is emitted as an axiom with the same name and statement -- trusted
     because that word is proven in its own file's run.
 
-    Returns (lean_text, problems, (proven, assumed))."""
+    Returns (lean_text, problems, (proven, assumed, primitives)).
+
+    Primitives prelude: unless the target is ff/lib/primitives.ff
+    itself (then its effects prove) or the input already contains
+    that segment, the primitives file is prepended as a marked
+    segment and its effects are assumed axioms -- the trusted
+    base, counted separately, never proven/assumed library words.
+    """
+    _target = (Path(prove_file).resolve() if prove_file
+               else Path(src_path).resolve()
+               if str(src_path) != "<stdin>" else None)
+    _prim_problem = None
+    _prim_prefix = ""
+    if _target != PRIMITIVES_PATH:
+        _already = any(
+            Path(pth).resolve() == PRIMITIVES_PATH
+            for pth, _s, _e in _file_segments(text)) \
+            if "@ff-file-begin" in text else False
+        if not _already:
+            try:
+                _prim_text = PRIMITIVES_PATH.read_text()
+            except OSError as ex:
+                _prim_problem = (
+                    f"primitives prelude {PRIMITIVES_PATH}: "
+                    f"cannot read: {ex}")
+            else:
+                _prim_prefix = (
+                    f"/* @ff-file-begin {PRIMITIVES_PATH} */\n"
+                    + _prim_text
+                    + f"\n/* @ff-file-end {PRIMITIVES_PATH} */\n")
+                text = _prim_prefix + text
     (effects_list, lean_blocks, removed_proof_blocks,
      rejected_lean_macros, snapshots, snapshot_problems,
      text2) = extract_effects(text)
+    if _prim_prefix:
+        # Report target-file line numbers, not prelude-shifted ones.
+        _off_lines = _prim_prefix.count("\n")
+        _off_chars = len(_prim_prefix)
+        effects_list = [
+            (ln - _off_lines if off >= _off_chars else ln, e, off)
+            for ln, e, off in effects_list]
+        lean_blocks = [
+            (ln - _off_lines, b.replace(
+                f"@lean block (line {ln})",
+                f"@lean block (line {ln - _off_lines})", 1), off)
+            if off >= _off_chars else (ln, b, off)
+            for ln, b, off in lean_blocks]
+        removed_proof_blocks = [
+            (ln - _off_lines if off >= _off_chars else ln, n, off)
+            for ln, n, off in removed_proof_blocks]
+        rejected_lean_macros = [
+            (ln - _off_lines if off >= _off_chars else ln, n, off)
+            for ln, n, off in rejected_lean_macros]
+        for _snap in snapshots:
+            if _snap.offset >= _off_chars:
+                _snap.line -= _off_lines
+        snapshot_problems = [
+            (off, ln - _off_lines if off >= _off_chars else ln, msg)
+            for off, ln, msg in snapshot_problems]
     defs = parse_definitions(text2)
     gen = Gen(defs)
     segments = _file_segments(text)
@@ -6730,6 +6807,8 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         target_file = None
 
     problems = []
+    if _prim_problem:
+        problems.append(_prim_problem)
     sidecar_entries = _discover_sidecars(
         segments, load_regions, target_file, problems)
     sidecar_modules = []
@@ -7162,10 +7241,12 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                         f"{w}: defined in {prove_file} but missing from "
                         f"the flattened program")
 
-    # Cascade rule (effect-capability-flags): a caller of a +CONS
-    # word or of `cons`, transitively through uneffected
-    # intermediates, declares +CONS on each effect. Token-graph
-    # check: quotation-literal mentions count (conservative).
+    # Cascade rule (effect-capability-flags, primitives-prelude):
+    # a caller of a +CONS/+IO word -- primitives included, their
+    # flags read from the loaded primitives prelude, not hardcoded
+    # seed lists -- transitively through uneffected intermediates,
+    # declares the flag on each effect. Token-graph check:
+    # quotation-literal mentions count (conservative).
     def _body_token_closure(word):
         seen_words = set()
         toks = set()
@@ -7203,32 +7284,29 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                         stack.append(t)
         return toks
 
-    _cons_words = {w for w, cs in effect_caps.items()
-                   if any("CONS" in c for c in cs)}
-    for name in list(effects):
-        if name == "cons":
-            continue
-        toks = _body_token_closure(name)
-        culprits = sorted((toks & _cons_words) |
-                          ({"cons"} if "cons" in toks else set()))
-        # A word does not cascade from itself (recursion).
-        culprits = [c for c in culprits if c != name]
-        if not culprits:
-            continue
-        bad = [i for i, c in enumerate(effect_caps.get(name, []))
-               if "CONS" not in c]
-        if bad:
-            msg = (f"{name}: cascade violation: body uses "
-                   f"{', '.join(culprits)} (+CONS) but the @effect "
-                   f"does not declare +CONS; add +CONS on the "
-                   f"RHS of the @effect picture (`{name}: inputs "
-                   f"== outputs +CONS`) or remove the "
-                   f"construction")
-            problems.append(msg)
-            out_lines.append(
-                f"-- {lean_name(name)}: no theorem emitted: {msg}")
-            out_lines.append("")
-            del effects[name]
+    for _flag in ("CONS", "IO"):
+        _flagged = {w for w, cs in effect_caps.items()
+                    if any(_flag in c for c in cs)}
+        for name in list(effects):
+            if name in PRIMS:
+                continue
+            toks = _body_token_closure(name)
+            culprits = sorted((toks & _flagged) - {name})
+            if not culprits:
+                continue
+            bad = [i for i, c in enumerate(effect_caps.get(name, []))
+                   if _flag not in c]
+            if bad:
+                msg = (f"{name}: cascade violation: body uses "
+                       f"{', '.join(culprits)} (+{_flag}) but the "
+                       f"@effect does not declare +{_flag}; add "
+                       f"+{_flag} on the RHS of the @effect picture "
+                       f"(`{name}: inputs == outputs +{_flag}`)")
+                problems.append(msg)
+                out_lines.append(
+                    f"-- {lean_name(name)}: no theorem emitted: {msg}")
+                out_lines.append("")
+                del effects[name]
 
     entries = []
     for name in effects:
@@ -7291,9 +7369,14 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                 f"-- {lean_name(name)}: no theorem emitted: {msg}")
             out_lines.append("")
             continue
-        local = prove_path is None or (
-            owner is not None
-            and Path(owner).resolve() == prove_path)
+        owner_path = Path(owner).resolve() if owner else None
+        is_primitive = owner_path == PRIMITIVES_PATH
+        if prove_path is not None:
+            local = owner_path == prove_path
+        else:
+            # Markerless/direct input: target words prove, the
+            # primitives prelude segment is assumed (trusted base).
+            local = not is_primitive
         assumed_here = False
         if not local:
             if by_shape is not None:
@@ -7312,10 +7395,14 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                 # clause for them.
                 by_proof = None
                 src = def_files.get(name)
-                by_assume = ("imported from " +
+                by_assume = ("primitive (trusted base; proven in "
+                             "ff/lib/primitives.ff's own run)"
+                             if is_primitive else
+                             "imported from " +
                              _short_path(src, prove_path.parent)
-                             if src is not None else
-                             "imported primitive (proven in its own file's run)")
+                             if src is not None and prove_path is not None
+                             else "imported primitive (proven in its "
+                             "own file's run)")
                 assumed_here = True
         by_proof_macro = (
             by_proof is not None
@@ -7337,6 +7424,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         if not ctx.prepare():
             continue
         ctx.is_assumed = assumed_here
+        ctx.is_primitive_assumed = assumed_here and is_primitive
         ctxs.append(ctx)
         seg_admit = any(
             seg.clause_kind in ("by-axiom", "by-shape")
@@ -7411,10 +7499,11 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             f"List Tok := {gen.progs[w]}")
         prog_emitted.add(w)
 
-    if prove_path is not None:
-        # Imported axioms first: the prover's same-file callee lookup only
-        # sees constants declared above the theorem that uses them.
-        ctxs.sort(key=lambda c: 0 if c.is_assumed else 1)
+    # Assumed axioms first (primitives trusted base before imported
+    # library axioms): the prover's same-file callee lookup only
+    # sees constants declared above the theorem that uses them.
+    ctxs.sort(key=lambda c: 0 if getattr(c, "is_primitive_assumed", False)
+              else 1 if c.is_assumed else 2)
     # Inferred allowances (stage 2), computed for every theorem in
     # emission order so callee candidates are exactly the effect
     # theorems declared above it. Emission of `allow [...]` is
@@ -7467,7 +7556,10 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             (ctx.idx, f"{ctx.ln}_effect{ctx.suffix}"))
     effect_thms = {
         word: [thm for _idx, thm in sorted(cases)]
-        for word, cases in effect_thms.items()}
+        for word, cases in effect_thms.items()
+        # Primitive tokens peel via Spec lemmas; their trusted-base
+        # effect axioms are not allowance candidates.
+        if word not in PRIMS}
     declared_before = set()
     for ctx in ctxs:
         # Same-file is the body-defining file; a re-annotation in
@@ -7503,11 +7595,17 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     # not inflate the proven/assumed counts. The marker is unconditional:
     # an input with only an `@lean` helper (no annotated effects) must
     # still report zero declarations rather than counting the helper.
-    out_lines.append(DECLARATIONS_MARKER)
-    proven = assumed = 0
+    proven = assumed = primitives = 0
     proven_ctxs = []
     seg_prog_emitted = set()
+    marker_emitted = False
     for ctx in ctxs:
+        if not marker_emitted and not getattr(
+                ctx, "is_primitive_assumed", False):
+            # Trusted-base primitive axioms sit before the marker:
+            # check.py reports/counts only declarations after it.
+            out_lines.append(DECLARATIONS_MARKER)
+            marker_emitted = True
         if ctx.snapshots:
             try:
                 seg_lines, tactic, assumed_labels = \
@@ -7536,19 +7634,23 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         # `@by-shape` clause, or a word imported from another
         # file in prove-file mode. A snapshotted word with an admitted
         # segment counts assumed once, however many segments admitted.
-        if ctx.by_assume is not None or ctx.by_shape is not None \
+        if getattr(ctx, "is_primitive_assumed", False):
+            primitives += 1
+        elif ctx.by_assume is not None or ctx.by_shape is not None \
                 or ctx.snapshot_assumed:
             assumed += 1
         else:
             proven += 1
             proven_ctxs.append(ctx)
+    if not marker_emitted:
+        out_lines.append(DECLARATIONS_MARKER)
     if os.environ.get("FBM_SEALING_AUDIT") == "1":
         out_lines.extend(_audit_lines(
             proven_ctxs, defs, lean_blocks, sidecar_entries,
             segments, prove_path, snap_by_word, admitted_words))
 
     output = "\n".join(out_lines)
-    return output, problems, (proven, assumed)
+    return output, problems, (proven, assumed, primitives)
 
 
 def emit(text):
@@ -7560,7 +7662,7 @@ def emit(text):
 def main():
     src_path, out_path, from_stdin, prove_file = _parse_args(sys.argv)
     text = sys.stdin.read() if from_stdin else src_path.read_text()
-    output, problems, (proven, assumed) = generate(
+    output, problems, (proven, assumed, primitives) = generate(
         text, src_path=src_path, prove_file=prove_file)
     if problems:
         print("generator: problems (no theorem emitted for these):", file=sys.stderr)
@@ -7572,7 +7674,8 @@ def main():
         out_path.write_text(output)
     where = "stdout" if out_path is None else str(out_path)
     print(f"generator: wrote {where} ({proven} theorem(s), {assumed} axiom(s), "
-          f"{len(problems)} problem(s))", file=sys.stderr)
+          f"{primitives} primitive(s), {len(problems)} problem(s))",
+          file=sys.stderr)
     return 1 if problems else 0
 
 

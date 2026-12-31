@@ -6,7 +6,7 @@
     ../shell/ff-preprocess.sh --pp node FILE | python3 check.py --stdin --prove-file FILE
 
 Two input modes: a real file on disk (read directly -- the flat
-prelude cache and standalone files like the primitives test), or
+prelude cache and standalone files like primitives.ff), or
 the already-flattened program on stdin (the shell helper inlines
 all definitions; the chomp layer runs it, never this file).
 check.py pipes the text via `emitter.py` (file arg or `--stdin`
@@ -92,7 +92,8 @@ ASSUMED_RE = re.compile(r"^-- ASSUMED:\s*(.*)$")
 # source comment the generator writes above them).
 FBM_ASSUME_RE = re.compile(r"@(?:by-axiom|assume)\s+\"((?:[^\"\\\\]|\\\\.)*)\"")
 SUMMARY_RE = re.compile(
-    r"(\d+) theorem\(s\), (\d+) assumed, (\d+) problem\(s\)")
+    r"(\d+) theorem\(s\), (\d+) axiom\(s\), "
+    r"(\d+) primitive\(s\), (\d+) problem\(s\)")
 # Lean sorry warnings: "declaration uses `sorry`" (explicit sorry/sorryAx
 # in a proof term) in either quoting style, or any warning naming sorryAx.
 _SORRY_WARN_RE = re.compile(r"declaration uses .?sorry|\bsorryAx\b", re.I)
@@ -376,6 +377,10 @@ def write_proven_modulo(theorems, grouped, axioms_by_name, prefixes,
     except ValueError:
         rel = Path(prove_file).as_posix()
     if "/ff/lib/" not in "/" + rel and not rel.startswith("ff/lib/"):
+        return
+    if rel == "ff/lib/primitives.ff":
+        # Trusted base: proven in its own run, reported separately;
+        # never inflates the public proven-clean headline.
         return
     ledger_path = HERE / "admissions.json"
     try:
@@ -708,9 +713,12 @@ def main():
     # them) are reported as-is; the Lean run below still checks
     # the theorems that were emitted.
     n_theorems = n_problems = None
+    n_primitives = 0
     summary = SUMMARY_RE.search(gen_stderr)
     if summary:
-        n_theorems, n_problems = int(summary.group(1)), int(summary.group(2))
+        n_theorems = int(summary.group(1))
+        n_primitives = int(summary.group(3))
+        n_problems = int(summary.group(4))
     problem_lines = [l for l in gen_stderr.splitlines()
                      if l.strip().startswith("- ")]
 
@@ -952,7 +960,11 @@ def main():
     # How much of this run was actually proven: with --prove-file the
     # imported words are axioms, so the run is conditional on their own
     # files' runs. Zero assumed is the whole-program (flat suite) mode.
-    print(f"# proven {n_proven}, assumed {n_assumed}")
+    # Primitives are the trusted base (assumed from
+    # ff/lib/primitives.ff, proven in its own run), reported
+    # separately: never proven or assumed library words.
+    print(f"# proven {n_proven}, assumed {n_assumed}, "
+          f"primitives {n_primitives}")
     print(debt_line)
     conditional = conditional_admitted(theorems, set(grouped.keys()),
                                        axioms_by_name, prefixes)
