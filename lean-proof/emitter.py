@@ -3337,19 +3337,26 @@ class Effect:
                 hyps.append(self._generic_list_hyp(sl))
             elif sl.form == "stack":
                 # The active slot carries its body contract under
-                # the legacy `hbody` name. Non-active slots carry
-                # theirs only when no slot is active: compose/in
-                # construct their output from two input quotations
-                # and neither slot is active, so both transitions
-                # are required. When an arm is active (branch's
-                # split effects), the untaken arm must stay
-                # untyped: requiring its contract strands recursive
-                # literal bodies in induction proofs (cdw/!/ilb)
-                # and defeats short-circuit composition
-                # (or_else/and_also sealing debt).
+                # the legacy `hbody` name. A non-active slot is
+                # omitted only when it is an established untaken
+                # arm: it shares the active slot's input rest, as
+                # in branch's split effects, where exactly one of
+                # the two same-input quotations runs. The untaken
+                # arm must stay untyped: requiring its contract
+                # strands recursive literal bodies in induction
+                # proofs (cdw/!/ilb) and defeats short-circuit
+                # composition (or_else/and_also sealing debt).
+                # Every other non-active slot keeps its contract:
+                # compose/in construct their output from two input
+                # quotations and neither slot is active, and a
+                # sequential combinator
+                # (`..R [..R -- ..S] [..S -- ..T] == ..T`) runs the
+                # first slot before the active second one, whose
+                # input rest differs.
                 if sl is active_stack_slot:
                     hyps.append(self._generic_stack_hyp(sl, "hbody"))
-                elif active_stack_slot is None:
+                elif (active_stack_slot is None
+                        or sl.in_rest != active_stack_slot.in_rest):
                     hyps.append(self._generic_stack_hyp(
                         sl, f"hbody{sl.letter}"))
             else:

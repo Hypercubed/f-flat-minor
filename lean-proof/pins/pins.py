@@ -151,6 +151,8 @@ snapshot.ff — snapshot segment obligations (snapshot task 4.3):
       `∀ (R0 S0 qq0 : Stack)` form); frame-preserving (`sipw`,
       `usew`), value-form (`biw`), and concrete-quotation
       (`dupdipw`) callers prove sealed through the combinators;
+      split-arm `branch` effects leave the untaken arm untyped
+      while sequential `seqw` carries both slot contracts;
       a recursive word with a `branch` body (`cdw`) still proves
       inside its induction skeleton — since the exp/core sealed
       migration by composing `branch` through the okBody path
@@ -1129,8 +1131,10 @@ def main():
     # untaken arm too (hbodyC on branch_effect_1, hbodyB on
     # branch_effect_2) strands recursive literal bodies in
     # induction proofs (cdw/!/ilb timeouts) and breaks
-    # short-circuit sealing. Non-active slot contracts are
-    # emitted only when no slot is active (compose/in).
+    # short-circuit sealing. Omission is narrowed to slots
+    # sharing the active slot's input rest (the untaken arm);
+    # a sequential combinator's first slot, whose output feeds
+    # the active second, keeps its contract (hbodyB on seqw).
     for line in lean.splitlines():
         if line.startswith("fbm_effect branch_effect_1 ") \
                 and "hbodyC" in line:
@@ -1142,6 +1146,11 @@ def main():
             failures.append("quotation-contracts: branch_effect_2 "
                             "must leave the untaken arm untyped "
                             f"(no hbodyB)\n{line}")
+        if line.startswith("fbm_effect seqw_effect ") \
+                and ("hbodyB" not in line or "(hbody :" not in line):
+            failures.append("quotation-contracts: seqw must "
+                            "carry both slot contracts "
+                            f"(hbodyB and hbody)\n{line}")
     rc, out = run_pin("quotation-contracts.ff")
     if rc != 0 or "not ok" in out or "# ASSUMED" in out:
         failures.append("quotation-contracts: ambient run must "
@@ -1159,7 +1168,7 @@ def main():
                         f"fully prove, nothing assumed "
                         f"(rc {proc.returncode})\n{out}")
     for word in ("slipw", "dipw", "sipw", "sipdw", "biw", "usew",
-                 "dupdipw", "branch", "cdw", "collw"):
+                 "dupdipw", "branch", "seqw", "cdw", "collw"):
         if not has_ok(out, word):
             failures.append(f"quotation-contracts: {word} must "
                             f"prove sealed\n{out}")
