@@ -6776,8 +6776,17 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             (ln - _off_lines if off >= _off_chars else ln, e, off)
             for ln, e, off in effects_list]
         lean_blocks = [
-            (ln - _off_lines if off >= _off_chars else ln, b, off)
+            (ln - _off_lines, b.replace(
+                f"@lean block (line {ln})",
+                f"@lean block (line {ln - _off_lines})", 1), off)
+            if off >= _off_chars else (ln, b, off)
             for ln, b, off in lean_blocks]
+        removed_proof_blocks = [
+            (ln - _off_lines if off >= _off_chars else ln, n, off)
+            for ln, n, off in removed_proof_blocks]
+        rejected_lean_macros = [
+            (ln - _off_lines if off >= _off_chars else ln, n, off)
+            for ln, n, off in rejected_lean_macros]
         for _snap in snapshots:
             if _snap.offset >= _off_chars:
                 _snap.line -= _off_lines

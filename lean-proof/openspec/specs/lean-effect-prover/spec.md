@@ -874,7 +874,7 @@ An effect SHALL declare IO capability with the `+IO` flag on the RHS of the pict
 #### Scenario: IO cascade violation rejected
 
 - **WHEN** a word's body calls `putc` (or a `+IO` word) and its effect does not declare `+IO`
-- **THEN** the emitter reports a cascade violation problem and emits no theorem for that effect; adding `+IO` restores emission
+- **THEN** the emitter reports a cascade violation problem and emits no theorem for that effect; adding `+IO` clears the cascade violation; an admitted caller then emits its axiom, while an unadmitted caller remains blocked by the unmodeled IO trace
 
 #### Scenario: Rand chain declares +IO
 
