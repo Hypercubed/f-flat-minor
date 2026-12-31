@@ -1,0 +1,22 @@
+/* Sequence-slot pins (sequence-slot change): output `[..EXPR]`
+   elaborates to an existential quotation code with lookup + body
+   contract in the post and the macro `grow` flag; input patterns
+   `[H ..T]` / `[..H T]` bind head/tail and init/last. Statements
+   are admitted here — the pin is elaboration shape, not discharge
+   (seq.ffp carries the real words). */
+
+unitw: 0 cons ; /* @effect unitw: A == [ A ] @by-axiom "pin: singleton sequence output elaborates" */
+
+pairw: unitw cons ; /* @effect pairw: A B == [A B] @by-axiom "pin: pair sequence output elaborates" */
+
+revw: dup ; /* @effect revw: [..E] == [..reverse(..E)] @by-axiom "pin: model sequence output elaborates" */
+
+mapw: dup ; /* @effect mapw: [..A] [A -- B] == [..map([A -- B], ..A)] @by-axiom "pin: elementwise model output elaborates" */
+
+filterw: dup ; /* @effect filterw: [..A] [A -- B] == [..filter([A -- B], ..A)] @by-axiom "pin: selective model output elaborates" */
+
+firstw: dup ; /* @effect firstw: [H ..T] == H @by-axiom "pin: head pattern elaborates" */
+
+lastw: dup ; /* @effect lastw: [..H T] == T @by-axiom "pin: last pattern elaborates" */
+
+tailw: dup ; /* @effect tailw: [H ..T] == [..T] @by-axiom "pin: tail sequence output elaborates" */

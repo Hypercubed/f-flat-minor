@@ -845,6 +845,41 @@ def main():
         failures.append("assume-clause-rejected: expected 0 "
                         f"theorems, 1 axiom, 2 problems\n{out}")
 
+    # Sequence-slot elaboration (sequence-slot change): output
+    # `[..EXPR]` emits existential code + lookup/body ensures with
+    # the grow flag; map/filter models name Fbm.mapFn/filterFn;
+    # head/last patterns bind their sequence rests.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "sequence-slot.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    out = proc.stdout + proc.stderr
+    # Per-word statement checks: extract each generated fbm_effect
+    # declaration and verify its own output-body stack, lookup, and
+    # growth flag (pair ordering [B, A] is top-first, so a swapped
+    # pair fails here even if both names appear somewhere).
+    stmts = {}
+    for m in re.finditer(r"fbm_effect (\w+_effect) .*?(?=\n\n|\Z)",
+                         proc.stdout, re.S):
+        stmts[m.group(1)] = m.group(0)
+    for word, needles in (
+            ("unitw_effect", ("lookup d' Qseq0 = some seqBody0",
+                              "s' = ([A]) ++ R0", " grow @by-axiom")),
+            ("pairw_effect", ("s' = ([B, A]) ++ R0", " grow @by-axiom")),
+            ("revw_effect", ("List.reverse E", " grow @by-axiom")),
+            ("mapw_effect", ("Fbm.mapFn", " grow @by-axiom")),
+            ("filterw_effect", ("Fbm.filterFn", " grow @by-axiom")),
+            ("firstw_effect", ("(T ++ [H])",)),
+            ("lastw_effect", ("(T :: H)",)),
+            ("tailw_effect", ("lookup d'", " grow @by-axiom"))):
+        stmt = stmts.get(word, "")
+        for needle in needles:
+            if needle not in stmt:
+                failures.append(
+                    f"sequence-slot: {word} missing {needle!r}\n{out}")
+    if "0 theorem(s), 8 axiom(s), 0 problem(s)" not in out:
+        failures.append(f"sequence-slot: counts drifted\n{out}")
+
     # Sealed-ruleset parse problems (emitter-level).
     proc = subprocess.run(
         [sys.executable, str(ROOT / "emitter.py"),

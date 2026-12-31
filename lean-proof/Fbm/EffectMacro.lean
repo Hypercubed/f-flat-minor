@@ -27,7 +27,7 @@ syntax fbmElem* : fbmStack
 
 syntax (name := fbmEffect) "fbm_effect " ident term
   (" requires " term)? (" ensures " term)?
-  (" error" <|> " exact" <|> " io" <|> " exit")?
+  (" error" <|> " exact" <|> " io" <|> " exit" <|> " grow" <|> " exactgrow")?
   (" with " bracketedBinder*)?
   ((" @by-proof " tacticSeq) <|> (" @by-induction " term) <|> (" @by-axiom " str) <|> (" @by-shape " str))?
   " : " fbmStack " == " fbmStack
@@ -51,6 +51,8 @@ def FbmEff.stoplist : List Name :=
    `iterates, `fact, `ilog2, `ilog10, `hornerP, `hornerQ, `nexpCalc, `nexpM, `nexpK,
    `Tok, `IOAction, `List, `Int, `Nat, `Stack, `Oracle, `In, `Defs, `Spec,
    `True, `False, `hw, `qq, `defs, `rest, `tail, `o,
+   `lookup, `some, `none, Name.mkSimple "d'", Name.mkSimple "s'",
+   Name.mkSimple "q'", Name.mkSimple "acts'", Name.mkSimple "d''",
    `tetration, `pentation, `buckF, `mathlibAck, `ack]
 
 def FbmEff.atomVal : Syntax → String
@@ -1130,14 +1132,22 @@ def FbmEff.elabGeneric (stx thmStx progStx : Syntax)
       -- no trailing conjunct at all (2.1c-ii: the Python `_spec_post`
       -- emits none, and callers composing over the lemma — e.g. `isqrt`
       -- over `__next_effect` — diverge on a stray `∧ True`).
+      -- `grow` / `exactgrow` (sequence-slot change): the word allocates
+      -- quotations at runtime, so defs grows by extension instead of
+      -- staying equal. The ensures clause pins the allocated code's
+      -- lookup in `d'` and its body contract.
+      let defsPost : Term ←
+        if flag? == some "grow" || flag? == some "exactgrow" then
+          `(term| ∃ extra : Defs, d' = $defsR ++ extra)
+        else `(term| d' = $defsR)
       let mut postBody ← match ens? with
-        | some e => `(term| s' = $outStack ∧ q' = $qqR ∧ acts' = $trace ∧ d' = $defsR ∧ $e)
-        | none => `(term| s' = $outStack ∧ q' = $qqR ∧ acts' = $trace ∧ d' = $defsR)
+        | some e => `(term| s' = $outStack ∧ q' = $qqR ∧ acts' = $trace ∧ $defsPost ∧ $e)
+        | none => `(term| s' = $outStack ∧ q' = $qqR ∧ acts' = $trace ∧ $defsPost)
       for v in freshEnsOutVars.reverse do
         let vi := mkIdent v
         postBody ← `(term| Exists (fun ($vi : Int) => $postBody))
       let post ← `(term| fun s' q' acts' d' => $postBody)
-      if flag? == some "exact" then `(term| SpecExact ($prog) $pre $post)
+      if flag? == some "exact" || flag? == some "exactgrow" then `(term| SpecExact ($prog) $pre $post)
       else `(term| Spec ($prog) $pre $post)
   -- Proof body: spliced `@by-proof` tactic sequence (2.1c-i) or bare
   -- `fbm_verify` (the tactic resolves callees itself via whnf + auto-apply).

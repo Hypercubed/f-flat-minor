@@ -1,10 +1,10 @@
 .import ../core/core.ff
 
-unit: 0 cons ; /* @effect unit: A == [ A ] @by-shape "output is a newly-created quotation; the macro rejects the cons_out form" */
-stack: depth 0 swap [cons] swap times ; /* @effect stack: ..R == [..R] @by-shape "output is a newly-created quotation built by repeated cons" */
-in: [stack] dip dip [stack] dip dip ; /* @effect in: [..F -- ..F ..O] == [..X -- ..X ..O] @by-shape "output is a newly-created quotation (collected sequence)" */
-pair: unit cons ; /* @effect pair: A B == [A B] @by-shape "output is a nested cons; the emitter cons_out form does not nest" */
-compose: [ [eval] dip eval ] cons cons ; /* @effect compose: [..F -- ..S] [..S -- ..T] == [..F -- ..T] @by-shape "output is a nested cons; the emitter cons_out form does not nest" */
+unit: 0 cons ; /* @effect unit: A == [ A ] requires lookup defs 0 = some [] @by-axiom "sequence-slot statement elaborates; empty-quotation premise stated; cons composition through grow post pending" */
+stack: depth 0 swap [cons] swap times ; /* @effect stack: ..R == [..R] requires lookup defs 0 = some [] @by-axiom "sequence-slot statement elaborates; repeated-cons construction proof pending" */
+in: [stack] dip dip [stack] dip dip ; /* @effect in: [..F -- ..F ..O] == [..X -- ..X ..O] @by-shape "output code-slot statement elaborates under sequence-slot notation, but exact admission breaks downstream composition: prover cannot compose through existential grow post and downstream effects claim d=defs; construction discharge is the blocker" */
+pair: unit cons ; /* @effect pair: A B == [A B] requires lookup defs 0 = some [] @by-axiom "sequence-slot statement elaborates; nested cons composition through grow post pending" */
+compose: [ [eval] dip eval ] cons cons ; /* @effect compose: [..F -- ..S] [..S -- ..T] == [..F -- ..T] @by-shape "output code-slot statement elaborates under sequence-slot notation, but exact admission breaks downstream composition: prover cannot compose through existential grow post and downstream effects claim d=defs; nested-cons construction discharge is the blocker" */
 
 __map: depth 2 > [ swap q< __map dup slip q> swap ] ? ; /* -effect __map: ..F ..E [..F A -- ..F B] == ..F ..M (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
 map!: depth 1 > [ __map eval ] [drop] branch ; /* -effect map!: ..A [A -- B] == ..B (PARKED: macro rejects rests named differently on input and output; needs a Lean mapFn helper like reduceFn before the elementwise statement can elaborate) */
@@ -26,14 +26,14 @@ filter!: depth 1 > [ __filter dupd eval not [drop] ? ] [drop] branch ; /* -effec
 
 __seq=: over emptyq? [ dup emptyq? [ drop2 true ] [ drop2 false ] branch ] [ dup emptyq? [ drop2 false ] [ over first over first = [ swap tail swap tail __seq= ] [ drop2 false ] branch ] branch ] branch ; /* [A] [B] __seq= == flag */ /* -effect __seq=: ..F [..F -- ..F ..E] [..F -- ..F ..D] == ..F B (PARKED: emitter cannot generate quotation inputs with bare-rest element lists; unexpected token in generated Lean) */
 
-map: [map!] cons compose in ; /* @effect map: [..A] [A -- B] == [..B] @by-shape "output quotation element '[..B]' cannot appear in the outputs at statement elaboration; no theorem emitted; rungs 1-3 stop before proof; no seq notation changes allowed; parked callees map!/__map give no contract; blocker named exactly, no discharge claimed" */
-first: [head!] compose in eval ; /* @effect first: [H ..T] == H @by-shape "output projects a value from the input quotation; no value-projection shape is automated" */
-tail: [tail!] compose in ; /* @effect tail: [H ..T] == [..T] @by-shape "output is a newly-created quotation (tail sequence)" */
-last: [last!] compose in eval ; /* @effect last: [..H T] == T @by-shape "output projects a value from the input quotation; no value-projection shape is automated" */
+map: [map!] cons compose in ; /* @effect map: [..A] [A -- B] == [..map([A -- B], ..A)] requires lookup defs 0 = some [] @by-axiom "elementwise model statement elaborates; proof blocked on compose/in construction callees and parked map! contract" */
+first: [head!] compose in eval ; /* @effect first: [H ..T] == H requires lookup defs 0 = some [] @by-axiom "sequence-pattern statement elaborates; proof blocked on compose/in construction callees and parked head! contract" */
+tail: [tail!] compose in ; /* @effect tail: [H ..T] == [..T] requires lookup defs 0 = some [] @by-axiom "sequence-slot statement elaborates; proof blocked on compose/in construction callees and parked tail! contract" */
+last: [last!] compose in eval ; /* @effect last: [..H T] == T @by-shape "sequence-pattern statement elaborates under sequence-slot notation, but exact admission breaks length/emptyq? composition through compose/in grow post; construction discharge is the blocker" */
 foldr: [ swap foldr! ] cons cons compose in eval ; /* @effect foldr: [..A] Z [A B -- C] == foldr([A B -- C], ..A, Z) @by-axiom "foldr! callee proven; foldr word head Spec cannot compose exact callee framed; prover-gap" */
 foldl: [ swap foldl! ] cons cons compose in eval ; /* @effect foldl: [..A] Z [A B -- C] == foldl([A B -- C], ..A, Z) @by-axiom "foldl! callee proven; foldl word head cons/compose conses grow defs beyond effect post d=defs; head Spec cannot compose exact callee framed; prover-gap" */
-reverse: [reverse!] compose in ; /* @effect reverse: [..E] == [..V] @by-shape "output quotation element '[..V]' cannot appear in the outputs at statement elaboration; no theorem emitted; rungs 1-3 stop before proof; callee reverse! contract proven but statement elaboration still blocked quotation outputs; no seq notation changes allowed; blocker named exactly, no discharge claimed" */
-filter: [filter!] cons compose in ; /* @effect filter: [..A] [A -- B] == [..B] @by-shape "output quotation element '[..B]' cannot appear in the outputs at statement elaboration; no theorem emitted; rungs 1-3 stop before proof; no seq notation changes allowed; parked callees filter!/__filter give no contract; blocker named exactly, no discharge claimed" */
+reverse: [reverse!] compose in ; /* @effect reverse: [..E] == [..reverse(..E)] requires lookup defs 0 = some [] @by-axiom "sequence-slot statement elaborates; proof blocked on compose/in construction callees, reverse! callee proven" */
+filter: [filter!] cons compose in ; /* @effect filter: [..A] [A -- B] == [..filter([A -- B], ..A)] requires lookup defs 0 = some [] @by-axiom "selective model statement elaborates, predicate flag nonzero keeps element; proof blocked on compose/in construction callees and parked filter! contract" */
 
 sum!: [+] reduce! ;  /* @effect sum!: ..E == sum(..E) requires 1 <= #E @by-proof sum_proof */
 product!: [*] 1 foldr! ; /* @effect product!: ..E == product(..E) @by-proof product_x21_proof */
