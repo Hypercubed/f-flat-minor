@@ -1,0 +1,76 @@
+/* Primitive effect declarations: the trusted base.
+
+   This file is effect-only (primitives are Tok vocabulary, no
+   bodies). The Lean emitter loads it implicitly as a prelude for
+   every check: its effects are assumed axioms there, counted
+   separately as primitives, never as proven or admitted library
+   words. When this file itself is the check target, the effects
+   are proven against the Lean interpreter semantics instead --
+   the gate runs it first in prove mode, so the contracts are
+   validated, not short-circuited. No lib file includes this file
+   explicitly.
+
+   Capability flags: cons +CONS; the IO primitives +IO. q< and q>
+   carry no effect yet: the effect grammar has no queue picture. */
+
+/* @effect nop: ... == ... */
+
+/* @effect putc: N == +IO { prints char(N) } */
+
+/* @effect getc: == N +IO { reads char } ensures 0 <= N ∧ N < 256 */
+
+/* @effect putn: N == +IO { prints N } */
+
+/* @effect clock: == T +IO { pushes the current time T } */
+
+/* @effect drop: ... A == ... */
+
+/* @effect <<: A B == A<<B */
+
+/* @effect >>: A B == A>>B */
+
+/* @effect clr: ... == ∅ */
+
+/* @effect rand: M == N +IO requires 0 < M ensures 0 <= N ∧ N < M */
+
+/* @effect exit: N == +IO { exits with code N } */
+
+/* @effect dup: A == A A */
+
+/* @effect depth: ..R == ..R #R */
+
+/* @effect swap: A B == B A */
+
+/* @effect %: A B == A%B requires B != 0 else ERROR */
+
+/* @effect &: A B == A&B */
+
+/* @effect *: A B == A*B */
+
+/* @effect +: A B == A+B */
+
+/* @effect -: A B == A-B */
+
+/* @effect .: == +IO { prints stack } */
+
+/* @effect /: A B == ⌊A/B⌋₀ requires B != 0 else ERROR */
+
+/* @effect <: A B == A<B */
+
+/* @effect =: A B == A=B */
+
+/* @effect >: A B == A>B */
+
+/* @effect ^: A B == A^B requires 0 <= B else ERROR */
+
+/* @effect |: A B == A|B */
+
+/* @effect ~: A == ~A */
+
+/* @effect cons: ..R A [B] == ..R [A B] +CONS */
+
+/* @effect eval: ..R [..R -- ..S] == ..S */
+
+/* @effect ?: ..R F [..R -- ..S] == ..S requires F != 0 */
+
+/* @effect ?: ..R F [..R -- ..S] == ..R requires F == 0 */

@@ -1,7 +1,7 @@
 {
- "ff/__tests__/primitives.test.ffp": {
+ "ff/lib/primitives.ff": {
   "proven": 34,
-  "assumed": 54
+  "assumed": 0
  },
  "ff/lib/core/core.ff": {
   "proven": 54,

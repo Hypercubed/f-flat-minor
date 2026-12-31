@@ -801,7 +801,7 @@ The system SHALL provide `mapFn` and `filterFn` helpers in `Fbm/Prover.lean` mir
 
 ### Requirement: Grow-flag defs-growth postcondition
 
-An effect SHALL declare defs growth explicitly with the `+CONS` capability flag on the RHS of the `@effect` picture, immediately after the output stack and before any `requires`/`ensures` clause (e.g. `@effect compose: [..F -- ..S] [..S -- ..T] == [..F -- ..T] +CONS`); LHS placement SHALL be rejected with a placement error. A `+CONS` effect's postcondition SHALL state defs extension (`∃ extra : Defs, d' = defs ++ extra`, existing lookups stable via `lookup_ext`) instead of defs equality. An unflagged effect SHALL keep the `d' = defs` postcondition unchanged. Growth SHALL NOT be inferred: a sequence/code-slot output without `+CONS` SHALL be an emitter error naming the missing flag. A caller of a `+CONS` word or of the `cons` primitive, transitively through uneffected intermediates, SHALL declare `+CONS` on each of its effects (cascade rule); the emitter SHALL check this over the definition token graph (quotation-literal mentions count) and report violations as problems with no theorem emitted. The `cons` primitive SHALL declare `+CONS` and keep its exact appended-body statement. `+CONS` SHALL NOT combine with `ERROR`/`io`/`exit` statement kinds, and `eval`/`?` SHALL reject it. The capability-flag syntax SHALL also specify `+IO` (the word may perform IO — print/put/read/write/open/close/exit/rand/clock — so acts/input/oracle postconditions may change) and `+QUEUE` (net queue growth: the queue postcondition is extension rather than `q' = qq`), with the same cascade shape; until their postcondition mechanisms land, the emitter SHALL reject `+IO`/`+QUEUE` as specified but not yet implemented, and SHALL reject unknown or duplicated capability flags.
+An effect SHALL declare defs growth explicitly with the `+CONS` capability flag on the RHS of the `@effect` picture, immediately after the output stack and before any `requires`/`ensures` clause (e.g. `@effect compose: [..F -- ..S] [..S -- ..T] == [..F -- ..T] +CONS`); LHS placement SHALL be rejected with a placement error. A `+CONS` effect's postcondition SHALL state defs extension (`∃ extra : Defs, d' = defs ++ extra`, existing lookups stable via `lookup_ext`) instead of defs equality. An unflagged effect SHALL keep the `d' = defs` postcondition unchanged. Growth SHALL NOT be inferred: a sequence/code-slot output without `+CONS` SHALL be an emitter error naming the missing flag. A caller of a `+CONS` word or of the `cons` primitive, transitively through uneffected intermediates, SHALL declare `+CONS` on each of its effects (cascade rule); the emitter SHALL check this over the definition token graph (quotation-literal mentions count) and report violations as problems with no theorem emitted. The `cons` primitive SHALL declare `+CONS` and keep its exact appended-body statement. `+CONS` SHALL NOT combine with `ERROR`/`io`/`exit` statement kinds, and `eval`/`?` SHALL reject it. The capability-flag syntax SHALL also specify `+IO` (the word may perform IO — print/put/read/write/open/close/exit/rand/clock — so acts/input/oracle postconditions may change) and `+QUEUE` (net queue growth: the queue postcondition is extension rather than `q' = qq`), with the same cascade shape; `+IO` SHALL be implemented as declaration plus cascade (see primitives-prelude requirement); until its postcondition mechanism lands, the emitter SHALL reject `+QUEUE` as specified but not yet implemented, and SHALL reject unknown or duplicated capability flags.
 
 #### Scenario: Construction word declares +CONS
 
@@ -828,10 +828,10 @@ An effect SHALL declare defs growth explicitly with the `+CONS` capability flag 
 - **WHEN** an effect does not declare `+CONS`
 - **THEN** its postcondition still requires `d' = defs` exactly, and existing proofs and caller obligations do not move
 
-#### Scenario: +IO and +QUEUE specified, not implemented
+#### Scenario: +QUEUE specified, not implemented
 
-- **WHEN** an effect declares `+IO` or `+QUEUE`
-- **THEN** the emitter reports that the flag is specified but not yet implemented (only `+CONS` is implemented) and emits no theorem for that effect
+- **WHEN** an effect declares `+QUEUE`
+- **THEN** the emitter reports that the flag is specified but not yet implemented (only `+CONS` and `+IO` are implemented) and emits no theorem for that effect
 
 ### Requirement: Seq construction and wrapper words restated at full statement strength
 
@@ -846,3 +846,37 @@ The eleven public words `unit`, `pair`, `stack`, `compose`, `in`, `map`, `filter
 
 - **WHEN** a restated word's proof does not close, e.g. `map` routing through parked `map!`/`__map` giving no contract
 - **THEN** the word stands `@by-axiom` with the full elaborated statement and a justification naming that exact blocker, and no discharge is claimed
+
+
+### Requirement: Primitives prelude, target proves
+
+Primitive `@effect` declarations SHALL live in one effect-only file, `ff/lib/primitives.ff`, and nowhere else. The emitter SHALL load it implicitly as a prelude for every check whose target is not the primitives file itself, without any lib file including it explicitly: its effects SHALL be emitted as assumed axioms (the trusted base) with the same names and statements, counted separately as primitives and never in proven or assumed totals, and SHALL NOT enter the admissions ledger, the public admission cap, or proven-modulo closure. When `ff/lib/primitives.ff` is itself the check target, no prelude SHALL be prepended and its effects SHALL be proven against the Lean interpreter semantics, so the primitive contracts are validated rather than assumed in their own run; the gate SHALL check the primitives file directly in prove mode. An input already containing the primitives segment SHALL NOT load it twice.
+
+#### Scenario: Library check assumes primitives
+
+- **WHEN** a library file is checked and its words use primitive tokens
+- **THEN** the primitive effect axioms are present in the generated Lean as the trusted base, the count line reports them separately as primitives, and proven/assumed counts cover only the target and imported library words
+
+#### Scenario: Primitives check proves primitives
+
+- **WHEN** `ff/lib/primitives.ff` is the check target
+- **THEN** every primitive effect is proven against interpreter semantics and none is assumed, so a false primitive contract fails its own run
+
+#### Scenario: Trusted base is not an admission
+
+- **WHEN** the admissions ledger and proven-modulo headline are derived
+- **THEN** primitive assumptions appear in neither, and the trusted-base size is reported beside the headline derived from `primitives.ff`
+
+### Requirement: +IO capability flag
+
+An effect SHALL declare IO capability with the `+IO` flag on the RHS of the picture, immediately after the output stack and before any `requires`/`ensures` clause, with the same placement, unknown-flag, and duplicate-flag rejection as `+CONS`. The IO primitives `putc`, `getc`, `putn`, `.`, `clock`, `rand`, and `exit` SHALL declare `+IO` in `primitives.ff`, and `cons` SHALL declare `+CONS` there. A caller of a `+IO` word or IO primitive, transitively through uneffected intermediates with quotation-literal mentions counted, SHALL declare `+IO` on each of its effects; the emitter SHALL check this over the definition token graph, with flagged-word seeds read from the loaded effects including the primitives prelude rather than hardcoded lists, and SHALL report violations as problems with no theorem emitted. `+IO` SHALL NOT by itself make a proved defined word using an IO primitive provable: while the IO trace is not modeled, such a word is refused unless admitted, with the blocker named. `+QUEUE` SHALL remain rejected as specified but not yet implemented.
+
+#### Scenario: IO cascade violation rejected
+
+- **WHEN** a word's body calls `putc` (or a `+IO` word) and its effect does not declare `+IO`
+- **THEN** the emitter reports a cascade violation problem and emits no theorem for that effect; adding `+IO` restores emission
+
+#### Scenario: Rand chain declares +IO
+
+- **WHEN** the primes rand-oracle chain and its exact caller `prime?` carry effects
+- **THEN** each declares `+IO`, since execution draws `rand`, while their admitted/exact contract status is unchanged

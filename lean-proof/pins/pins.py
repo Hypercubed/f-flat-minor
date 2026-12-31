@@ -92,9 +92,12 @@ snapshot.ff — snapshot segment obligations (snapshot task 4.3):
       capability flags (effect-capability-flags): a flagged caller
       composes through a flagged callee and proves, a compose-shaped
       exact statement elaborates with lookup/body ensures + grow;
-      missing flag on a sequence output, cascade violation,
-      specified-but-unimplemented +IO/+QUEUE, unknown and duplicate
-      flags are clean emitter problems with no theorem emitted.
+      missing flag on a sequence output, +CONS/+IO cascade
+      violations, specified-but-unimplemented +QUEUE, unknown and
+      duplicate flags are clean emitter problems with no theorem
+      emitted. Every run loads ff/lib/primitives.ff as assumed
+      trusted base (34 primitives, counted separately); its own
+      gate run proves them.
   assume-clause-rejected.ff — the legacy assume clause is
       eliminated: an effect and a snapshot segment using it are
       clean problems naming `@by-axiom`, no theorem emitted for
@@ -461,7 +464,8 @@ def check_ledger_accounting(failures, report_path):
     for r in _scan_all_effects():
         w = r.get("word", "")
         if (w and not w.startswith("_") and r.get("file")
-                and r["file"].startswith("ff/lib/")):
+                and r["file"].startswith("ff/lib/")
+                and r["file"] != "ff/lib/primitives.ff"):
             owner_files.add(r["file"])
     rows_by_file = {}
     for row in rows:
@@ -475,7 +479,14 @@ def check_ledger_accounting(failures, report_path):
                        if e.get("word", "").startswith("_")]
     public_entries = [e for e in ledger
                       if not e.get("word", "").startswith("_")]
+    prim_text = (ROOT.parent / "ff" / "lib" / "primitives.ff").read_text()
+    prim_decls = len(re.findall(r"/\*\s*@effect", prim_text)) + \
+        len(re.findall(r"else ERROR", prim_text))
+    if any(e.get("file") == "ff/lib/primitives.ff" for e in ledger):
+        failures.append("ledger-accounting: primitive assumption "
+                        "entered in admissions ledger")
     report = {
+        "trusted_base_primitives": prim_decls,
         "generated_by": "lean-proof/pins/pins.py "
                         "check_ledger_accounting (gate proof-term "
                         "closure report)",
@@ -623,7 +634,7 @@ def main():
     if "@by-proof (inc2_proof)" not in out:
         failures.append("proof-macro-rejected-comment: theorem "
                         f"not emitted with live macro\n{out}")
-    if "1 theorem(s), 0 axiom(s), 1 problem(s)" not in out:
+    if "1 theorem(s), 0 axiom(s), 34 primitive(s), 1 problem(s)" not in out:
         failures.append("proof-macro-rejected-comment: expected "
                         f"exactly the @lean rejection problem\n{out}")
     if "ambiguously" in out or "defined twice" in out:
@@ -711,7 +722,7 @@ def main():
             "unbound name 'Z'",
             "snapshot names were "
             "removed; drop the `name:` prefix",
-            "0 theorem(s), 0 axiom(s), 3 problem(s)",
+            "0 theorem(s), 0 axiom(s), 34 primitive(s), 3 problem(s)",
     ):
         if needle not in out:
             failures.append(f"snapshot-clean: missing {needle!r}\n{out}")
@@ -850,7 +861,7 @@ def main():
     if "fbm_effect controlw_effect controlwProg" not in proc.stdout:
         failures.append("assume-clause-rejected: @by-axiom control "
                         f"did not emit\n{out}")
-    if "0 theorem(s), 1 axiom(s), 2 problem(s)" not in out:
+    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 2 problem(s)" not in out:
         failures.append("assume-clause-rejected: expected 0 "
                         f"theorems, 1 axiom, 2 problems\n{out}")
 
@@ -890,7 +901,7 @@ def main():
             if needle not in stmt:
                 failures.append(
                     f"sequence-slot: {word} missing {needle!r}\n{out}")
-    if "0 theorem(s), 8 axiom(s), 0 problem(s)" not in out:
+    if "0 theorem(s), 8 axiom(s), 34 primitive(s), 0 problem(s)" not in out:
         failures.append(f"sequence-slot: counts drifted\n{out}")
 
     # Capability flags (effect-capability-flags): +CONS parses on
@@ -904,9 +915,9 @@ def main():
     if not has_ok(out, "useq"):
         failures.append("capability-flags: useq must prove through "
                         f"the flagged mkq callee\n{out}")
-    if "# proven 1, assumed 2" not in out:
+    if "# proven 1, assumed 4, primitives 34" not in out:
         failures.append("capability-flags: counts drifted "
-                        f"(proven 1, assumed 2)\n{out}")
+                        f"(proven 1, assumed 4, primitives 34)\n{out}")
     proc = subprocess.run(
         [sys.executable, str(ROOT / "emitter.py"),
          str(HERE / "capability-flags.ff"), "-"],
@@ -929,12 +940,12 @@ def main():
             if needle not in stmt:
                 failures.append(
                     f"capability-flags: {word} missing {needle!r}\n{out}")
-    if "1 theorem(s), 2 axiom(s), 0 problem(s)" not in out:
+    if "1 theorem(s), 4 axiom(s), 34 primitive(s), 0 problem(s)" not in out:
         failures.append(f"capability-flags: counts drifted\n{out}")
 
-    # Capability-flag rejections: missing flag, cascade violation,
-    # +IO/+QUEUE specified-but-unimplemented, unknown, duplicate,
-    # LHS placement.
+    # Capability-flag rejections: missing flag, +CONS/+IO cascade
+    # violations, +QUEUE specified-but-unimplemented, unknown,
+    # duplicate, LHS placement.
     proc = subprocess.run(
         [sys.executable, str(ROOT / "emitter.py"),
          str(HERE / "capability-flags-rejected.ff"), "-"],
@@ -945,8 +956,8 @@ def main():
             "declare +CONS",
             "cascadew: cascade violation: body uses cons, mkq "
             "(+CONS) but the @effect does not declare +CONS",
-            "+IO on @effect iow is specified "
-            "(effect-capability-flags) but not yet implemented",
+            "iocascadew: cascade violation: body uses putc "
+            "(+IO) but the @effect does not declare +IO",
             "+QUEUE on @effect queuew is specified "
             "(effect-capability-flags) but not yet implemented",
             "unknown capability flag +FOO on @effect unknownw",
@@ -956,13 +967,13 @@ def main():
         if needle not in out:
             failures.append(
                 f"capability-flags-rejected: missing {needle!r}\n{out}")
-    for word in ("noflagw_effect", "cascadew_effect", "iow_effect",
+    for word in ("noflagw_effect", "cascadew_effect", "iocascadew_effect",
                  "queuew_effect", "unknownw_effect", "dupw_effect",
                  "lhsw_effect"):
         if word in proc.stdout:
             failures.append(f"capability-flags-rejected: {word} "
                             f"emitted despite rejection\n{out}")
-    if "0 theorem(s), 1 axiom(s), 7 problem(s)" not in out:
+    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 7 problem(s)" not in out:
         failures.append("capability-flags-rejected: expected 0 "
                         f"theorems, 1 axiom, 7 problems\n{out}")
 
@@ -986,7 +997,7 @@ def main():
             "snapw: @snapshot 1 "
             "(lean-proof/pins/sealed-ruleset-parse.ff:28): "
             "@ruleset no_such_rules: unknown ruleset",
-            "1 theorem(s), 0 axiom(s), 8 problem(s)",
+            "1 theorem(s), 0 axiom(s), 34 primitive(s), 8 problem(s)",
             "fbm_effect controlw_effect controlwProg",
     ):
         if needle not in out:
@@ -1292,14 +1303,14 @@ def main():
     entries = sealing_config.load()
     enforced = sorted(e["path"] for e in entries.values()
                       if e["mode"] == "enforced")
-    if enforced != ["ff/__tests__/primitives.test.ffp",
-                    "ff/lib/math/atan-core.ffp",
+    if enforced != ["ff/lib/math/atan-core.ffp",
                     "ff/lib/math/gcd.ffp",
                     "ff/lib/math/num.ffp",
                     "ff/lib/math/pi.ffp",
                     "ff/lib/math/pred.ffp",
                     "ff/lib/math/primes.ffp",
-                    "ff/lib/math/print.ffp"]:
+                    "ff/lib/math/print.ffp",
+                    "ff/lib/primitives.ff"]:
         failures.append("sealing-config: enforced set must be the "
                         f"eight audit-clean files, got {enforced!r}")
     for entry in entries.values():
@@ -1805,7 +1816,9 @@ def main():
               f"public-ledger {ledger_report['public_ledger_entries']}"
               f"/cap {ledger_report['public_admission_cap']}, "
               f"private-ledger "
-              f"{ledger_report['private_ledger_entries']} uncapped")
+              f"{ledger_report['private_ledger_entries']} uncapped; "
+              f"trusted-base primitives "
+              f"{ledger_report.get('trusted_base_primitives')}")
     print("PINS OK: sugar-explicit 2/2 ok; "
           "caught-false mynip refused (GOAL: B = A), mynip2 ok; "
           "proof-macro inc2/inc3 ok, badinc refused (Unknown "

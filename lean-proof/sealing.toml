@@ -53,7 +53,7 @@
 # respect. No other file's debt moved.
 
 [[file]]
-path = "ff/__tests__/primitives.test.ffp"
+path = "ff/lib/primitives.ff"
 mode = "enforced"
 debt = 0
 

@@ -1,6 +1,7 @@
 /* Capability-flag rejection pins (effect-capability-flags
    change): missing flag on a sequence-slot output, cascade
-   violation, specified-but-unimplemented +IO/+QUEUE, unknown
+   violation, +IO cascade violation, specified-but-
+   unimplemented +QUEUE, unknown
    flag, duplicate flag, and LHS flag placement are clean
    emitter problems with no
    theorem emitted for any of them. Emitter-level pin. */
@@ -11,7 +12,7 @@ noflagw: dup ; /* @effect noflagw: A == [ A ] requires lookup defs 0 = some [] @
 
 cascadew: mkq eval ; /* @effect cascadew: A == A requires lookup defs 0 = some [] */
 
-iow: dup ; /* @effect iow: A == A A +IO */
+iocascadew: putc ; /* @effect iocascadew: N == @by-axiom "pin: missing +IO" */
 
 queuew: dup ; /* @effect queuew: A == A A +QUEUE */
 
