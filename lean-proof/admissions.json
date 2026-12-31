@@ -668,8 +668,8 @@
   "line": 3,
   "word": "unit",
   "clause": "by-axiom",
-  "effect": "unit: A == [ A ]",
-  "justification": "sequence-slot statement elaborates; body contract needs defs[0] empty-quotation invariant not in statement; cons composition through grow post pending",
+  "effect": "unit: A == [ A ] requires lookup defs 0 = some []",
+  "justification": "sequence-slot statement elaborates; empty-quotation premise stated; cons composition through grow post pending",
   "category": "prover-gap",
   "refs": []
  },
@@ -679,7 +679,7 @@
   "line": 4,
   "word": "stack",
   "clause": "by-axiom",
-  "effect": "stack: ..R == [..R]",
+  "effect": "stack: ..R == [..R] requires lookup defs 0 = some []",
   "justification": "sequence-slot statement elaborates; repeated-cons construction proof pending",
   "category": "prover-gap",
   "refs": []
@@ -701,7 +701,7 @@
   "line": 6,
   "word": "pair",
   "clause": "by-axiom",
-  "effect": "pair: A B == [A B]",
+  "effect": "pair: A B == [A B] requires lookup defs 0 = some []",
   "justification": "sequence-slot statement elaborates; nested cons composition through grow post pending",
   "category": "callee-unproven",
   "refs": [
@@ -736,7 +736,7 @@
   "line": 29,
   "word": "map",
   "clause": "by-axiom",
-  "effect": "map: [..A] [A -- B] == [..map([A -- B], ..A)]",
+  "effect": "map: [..A] [A -- B] == [..map([A -- B], ..A)] requires lookup defs 0 = some []",
   "justification": "elementwise model statement elaborates; proof blocked on compose/in construction callees and parked map! contract",
   "category": "callee-unproven",
   "refs": [
@@ -750,7 +750,7 @@
   "line": 30,
   "word": "first",
   "clause": "by-axiom",
-  "effect": "first: [H ..T] == H",
+  "effect": "first: [H ..T] == H requires lookup defs 0 = some []",
   "justification": "sequence-pattern statement elaborates; proof blocked on compose/in construction callees and parked head! contract",
   "category": "callee-unproven",
   "refs": [
@@ -764,7 +764,7 @@
   "line": 31,
   "word": "tail",
   "clause": "by-axiom",
-  "effect": "tail: [H ..T] == [..T]",
+  "effect": "tail: [H ..T] == [..T] requires lookup defs 0 = some []",
   "justification": "sequence-slot statement elaborates; proof blocked on compose/in construction callees and parked tail! contract",
   "category": "callee-unproven",
   "refs": [
@@ -813,7 +813,7 @@
   "line": 35,
   "word": "reverse",
   "clause": "by-axiom",
-  "effect": "reverse: [..E] == [..reverse(..E)]",
+  "effect": "reverse: [..E] == [..reverse(..E)] requires lookup defs 0 = some []",
   "justification": "sequence-slot statement elaborates; proof blocked on compose/in construction callees, reverse! callee proven",
   "category": "callee-unproven",
   "refs": [
@@ -827,7 +827,7 @@
   "line": 36,
   "word": "filter",
   "clause": "by-axiom",
-  "effect": "filter: [..A] [A -- B] == [..filter([A -- B], ..A)]",
+  "effect": "filter: [..A] [A -- B] == [..filter([A -- B], ..A)] requires lookup defs 0 = some []",
   "justification": "selective model statement elaborates, predicate flag nonzero keeps element; proof blocked on compose/in construction callees and parked filter! contract",
   "category": "callee-unproven",
   "refs": [

@@ -660,7 +660,7 @@ def _parse_quot_slot(elem):
     # evaluation pushes the list EXPR (a rest, or a model expression
     # like `map([A -- B], ..A)` / `reverse(..E)`). Checked before the
     # `--` split, which the nested operator quotation would break.
-    if inner.startswith("..") and "(" in inner:
+    if re.match(r"\.\.[A-Za-z_][A-Za-z0-9_']*\s*\(", inner):
         return ("seq", inner[2:].strip())
     if "--" in inner:
         left, right = inner.split("--", 1)
@@ -3004,10 +3004,17 @@ class Effect:
                     f"requires condition {self.cond!r} is manifestly "
                     f"unsatisfiable ({unsat}); a vacuous hypothesis can "
                     f"never count as proven")
-            try:
-                self.cond_lean = translate_expr(self.cond)
-            except ExprError as ex:
-                return self.problem(str(ex))
+            if self.cond.strip() == "lookup defs 0 = some []":
+                # Empty-quotation invariant: code 0 is the empty
+                # quotation (cons-onto-0 constructors unit/stack).
+                # A defs premise, not an Int condition, so it rides
+                # verbatim as the requires term.
+                self.cond_lean = "lookup defs 0 = some []"
+            else:
+                try:
+                    self.cond_lean = translate_expr(self.cond)
+                except ExprError as ex:
+                    return self.problem(str(ex))
         # Recursive frontier deps (self code vars + hself hyps).
         self.deps = gen.frontier_deps(self.name)
         return True
@@ -3214,13 +3221,19 @@ class Effect:
             if sl.kind == "list":
                 hyps.append(self._generic_list_hyp(sl))
             elif sl.form == "stack":
-                if sl is active_stack_slot:
-                    hyps.append(self._generic_stack_hyp(sl))
+                # Every stack-form input slot carries its body
+                # contract, not only the active one: compose/in
+                # construct their output from two input quotations
+                # and neither slot is active. The active slot keeps
+                # the legacy `hbody` name; others are per-slot.
+                name = ("hbody" if sl is active_stack_slot
+                        else f"hbody{sl.letter}")
+                hyps.append(self._generic_stack_hyp(sl, name))
             else:
                 hyps.append(self._generic_body_hyp(sl))
         return binders, hyps
 
-    def _generic_stack_hyp(self, slot):
+    def _generic_stack_hyp(self, slot, hyp_name="hbody"):
         """The generic body contract for a stack-form quot slot (its
         output rest is the statement's output rest): the slot's
         named rests are bound, and only the queue qq0 is quantified
@@ -3255,7 +3268,7 @@ class Effect:
         qq0, st, qu, acts, d = (fresh(n) for n in
                                 ("qq0", "st", "qu", "acts", "d"))
         s2, q2, acts2, d2 = (fresh(n) for n in ("s'", "q'", "acts'", "d'"))
-        return (f"(hbody : ∀ ({qq0} : Stack), Spec {slot.body} "
+        return (f"({hyp_name} : ∀ ({qq0} : Stack), Spec {slot.body} "
                 f"(fun {st} {qu} _ _ {acts} {d} => {st} = {in_stack} ∧ "
                 f"{qu} = {qq0} ∧ {acts} = [] ∧ {d} = defs) "
                 f"(fun {s2} {q2} {acts2} {d2} => {s2} = {slot.out_rest} ∧ "
@@ -3662,6 +3675,24 @@ class Effect:
         # an existential quotation code whose lookup in the post defs
         # carries the body contract (evaluating it pushes the list).
         self._seq_ensures = []
+        # Fresh generated names for sequence-slot ensures: never
+        # capture an effect variable (a user `Qseq0`/`R0`/`qq0`).
+        _taken = set(re.findall(r"[A-Za-z_][A-Za-z0-9_']*",
+                                " ".join(self.in_elems + self.out_elems
+                                         + ([self.cond] if self.cond else [])
+                                         + ([self.where_text]
+                                            if self.where_text else []))))
+        _taken.update(re.findall(r"[A-Za-z_][A-Za-z0-9_']*",
+                                 " ".join(wit.values())))
+
+        def _fresh(base):
+            name, k = base, 0
+            while name in _taken:
+                k += 1
+                name = f"{base}_{k}"
+            _taken.add(name)
+            return name
+
         out_vals_btt = []
         for e in self.out_elems:
             if self.is_error:
@@ -3727,33 +3758,50 @@ class Effect:
                         for rn in (sl.in_rest, sl.out_rest):
                             if rn:
                                 bound_rests.add(rn)
+                        for v in (getattr(sl, "in_vals", [])
+                                  + getattr(sl, "out_vals", [])):
+                            rn = _quot_rest_name(v)
+                            if rn:
+                                bound_rests.add(rn)
                     fresh = [rn for rn in dict.fromkeys(
                         [p_in_rest, p_out_rest]
                         + [_quot_rest_name(v)
                            for v in p_in_vals + p_out_vals])
                         if rn and rn not in bound_rests
                         and rn not in rest_names]
+                    def _scalar(v):
+                        if v in wit:
+                            return wit[v]
+                        return translate_expr(
+                            _rename(v), coerce_cmp=True,
+                            slot_lookup=self._resolve_fold_quot,
+                            rest_names=rest_names)
+
                     def _slot_stack(vals, rest):
                         acc = rest if rest else "[]"
                         for v in vals:
                             r = _quot_rest_name(v)
                             acc = (f"({r} ++ {acc})" if r is not None
-                                   else f"({v}) :: {acc}")
+                                   else f"({_scalar(v)}) :: {acc}")
                         return acc
-                    in_stack = _slot_stack(p_in_vals, p_in_rest)
-                    out_stack = _slot_stack(p_out_vals, p_out_rest)
+                    try:
+                        in_stack = _slot_stack(p_in_vals, p_in_rest)
+                        out_stack = _slot_stack(p_out_vals, p_out_rest)
+                    except ExprError as ex:
+                        return self.problem(str(ex))
                     quant = "".join(f"({rn} : Stack) " for rn in fresh)
                     k = len(self._seq_ensures)
-                    code = f"Qseq{k}"
-                    body = f"seqBody{k}"
+                    code = _fresh(f"Qseq{k}")
+                    body = _fresh(f"seqBody{k}")
+                    qq0 = _fresh("qq0")
                     self._seq_ensures.append(
                         f"(∃ ({body} : List Tok), lookup d' {code} = "
-                        f"some {body} ∧ ∀ {quant}(qq0 : Stack), "
+                        f"some {body} ∧ ∀ {quant}({qq0} : Stack), "
                         f"Spec {body} "
                         f"(fun st qu _ _ acts d => st = {in_stack} ∧ "
-                        f"qu = qq0 ∧ acts = [] ∧ d = d') "
+                        f"qu = {qq0} ∧ acts = [] ∧ d = d') "
                         f"(fun s' q' acts' d'' => s' = {out_stack} ∧ "
-                        f"q' = qq0 ∧ acts' = [] ∧ d'' = d'))")
+                        f"q' = {qq0} ∧ acts' = [] ∧ d'' = d'))")
                     out_vals_btt.append(code)
                     continue
                 if s[0] in ("seq", "list", "cons_out", "var",
@@ -3777,26 +3825,39 @@ class Effect:
                                     f"`[..EXPR]` or bind `..{s[1]}` on "
                                     f"the input side")
                             pushed = s[1]
-                        elif s[0] == "cons_out":
-                            pushed = f"[{s[2]}, {s[1]}]"
-                        elif s[0] == "var":
-                            pushed = f"[{s[1]}]"
-                        elif s[0] == "seq_head":
-                            pushed = f"({s[2]} ++ [{s[1]}])"
-                        else:
-                            pushed = f"({s[2]} :: {s[1]})"
+                        elif s[0] in ("cons_out", "var", "seq_head",
+                                      "seq_last"):
+                            def _scalar(v):
+                                if v in wit:
+                                    return wit[v]
+                                return translate_expr(
+                                    _rename(v), coerce_cmp=True,
+                                    slot_lookup=self._resolve_fold_quot,
+                                    rest_names=rest_names)
+                            if s[0] == "cons_out":
+                                pushed = (f"[{_scalar(s[2])}, "
+                                          f"{_scalar(s[1])}]")
+                            elif s[0] == "var":
+                                pushed = f"[{_scalar(s[1])}]"
+                            elif s[0] == "seq_head":
+                                pushed = f"({s[2]} ++ [{_scalar(s[1])}])"
+                            else:
+                                pushed = f"({_scalar(s[2])} :: {s[1]})"
                     except ExprError as ex:
                         return self.problem(str(ex))
                     k = len(self._seq_ensures)
-                    code = f"Qseq{k}"
-                    body = f"seqBody{k}"
+                    code = _fresh(f"Qseq{k}")
+                    body = _fresh(f"seqBody{k}")
+                    r0 = _fresh("R0")
+                    qq0 = _fresh("qq0")
                     self._seq_ensures.append(
                         f"(∃ ({body} : List Tok), lookup d' {code} = "
-                        f"some {body} ∧ ∀ (R0 qq0 : Stack), Spec {body} "
-                        f"(fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ "
-                        f"acts = [] ∧ d = d') "
-                        f"(fun s' q' acts' d'' => s' = ({pushed}) ++ R0 ∧ "
-                        f"q' = qq0 ∧ acts' = [] ∧ d'' = d'))")
+                        f"some {body} ∧ ∀ ({r0} {qq0} : Stack), "
+                        f"Spec {body} "
+                        f"(fun st qu _ _ acts d => st = {r0} ∧ "
+                        f"qu = {qq0} ∧ acts = [] ∧ d = d') "
+                        f"(fun s' q' acts' d'' => s' = ({pushed}) ++ {r0} ∧ "
+                        f"q' = {qq0} ∧ acts' = [] ∧ d'' = d'))")
                     out_vals_btt.append(code)
                     continue
                 return self.problem(
@@ -3975,6 +4036,14 @@ class Effect:
         if seq_ens and self.force_flag is ...:
             # Sequence-slot output allocates quotations: defs grows.
             parts.append("exactgrow" if self.head == "SpecExact" else "grow")
+        elif seq_ens and self.force_flag is None \
+                and self.head != "SpecExact":
+            # Segment statement (forced flag None): sequence output
+            # still allocates, so the grow post rides the segment.
+            parts.append("grow")
+        elif seq_ens and self.force_flag == "exact" \
+                and self.head == "SpecExact":
+            parts.append("exactgrow")
         elif self.force_flag is not ...:
             if self.force_flag is not None:
                 parts.append(self.force_flag)
