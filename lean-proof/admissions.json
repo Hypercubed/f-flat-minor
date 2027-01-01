@@ -674,17 +674,6 @@
   "refs": []
  },
  {
-  "id": "ADM-067",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 5,
-  "word": "in",
-  "clause": "by-axiom",
-  "effect": "in: [..F -- ..F ..O] == [..X -- ..X ..O] +CONS requires lookup defs 0 = some []",
-  "justification": "exact +CONS statement elaborates and downstream +CONS cascade composes; discharge blocked on missing Spec.dip_exact_ext lemma (dip over a SpecExact +CONS quotation body such as stack, carrying the existential output code/body contract through defs extension): dip_effect only composes framed exact-defs bodies, and default automation with stack_effect/dip_effect hints times out at isDefEq",
-  "category": "prover-gap",
-  "refs": []
- },
- {
   "id": "ADM-076",
   "file": "ff/lib/seq/seq.ffp",
   "line": 21,
@@ -702,11 +691,9 @@
   "word": "map",
   "clause": "by-axiom",
   "effect": "map: [..A] [A -- B] == [..map([A -- B], ..A)] +CONS requires lookup defs 0 = some []",
-  "justification": "elementwise model statement elaborates; proof blocked on in construction callee and parked map! contract",
+  "justification": "elementwise model statement elaborates; in discharged conditional on admitted stack; proof blocked on parked map! contract",
   "category": "callee-unproven",
-  "refs": [
-   "in"
-  ]
+  "refs": []
  },
  {
   "id": "ADM-079",
@@ -715,11 +702,9 @@
   "word": "first",
   "clause": "by-axiom",
   "effect": "first: [H ..T] == H +CONS requires lookup defs 0 = some []",
-  "justification": "sequence-pattern statement elaborates; proof blocked on in construction callee and parked head! contract",
+  "justification": "sequence-pattern statement elaborates; in discharged conditional on admitted stack; proof blocked on parked head! contract",
   "category": "callee-unproven",
-  "refs": [
-   "in"
-  ]
+  "refs": []
  },
  {
   "id": "ADM-080",
@@ -728,21 +713,8 @@
   "word": "tail",
   "clause": "by-axiom",
   "effect": "tail: [H ..T] == [..T] +CONS requires lookup defs 0 = some []",
-  "justification": "sequence-slot statement elaborates; proof blocked on in construction callee and parked tail! contract",
+  "justification": "sequence-slot statement elaborates; in discharged conditional on admitted stack; proof blocked on parked tail! contract",
   "category": "callee-unproven",
-  "refs": [
-   "in"
-  ]
- },
- {
-  "id": "ADM-081",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 32,
-  "word": "last",
-  "clause": "by-axiom",
-  "effect": "last: [..H T] == T +CONS requires lookup defs 0 = some []",
-  "justification": "exact +CONS statement elaborates and downstream +CONS cascade composes; compose callee discharged, discharge blocked on in construction callee (exact admitted, not discharged)",
-  "category": "prover-gap",
   "refs": []
  },
  {
@@ -770,30 +742,15 @@
   ]
  },
  {
-  "id": "ADM-084",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 35,
-  "word": "reverse",
-  "clause": "by-axiom",
-  "effect": "reverse: [..E] == [..reverse(..E)] +CONS requires lookup defs 0 = some []",
-  "justification": "sequence-slot statement elaborates; proof blocked on in construction callee, reverse! callee proven",
-  "category": "callee-unproven",
-  "refs": [
-   "in"
-  ]
- },
- {
   "id": "ADM-085",
   "file": "ff/lib/seq/seq.ffp",
   "line": 36,
   "word": "filter",
   "clause": "by-axiom",
   "effect": "filter: [..A] [A -- B] == [..filter([A -- B], ..A)] +CONS requires lookup defs 0 = some []",
-  "justification": "selective model statement elaborates, predicate flag nonzero keeps element; proof blocked on in construction callee and parked filter! contract",
+  "justification": "selective model statement elaborates, predicate flag nonzero keeps element; in discharged conditional on admitted stack; proof blocked on parked filter! contract",
   "category": "callee-unproven",
-  "refs": [
-   "in"
-  ]
+  "refs": []
  },
  {
   "id": "ADM-086",
