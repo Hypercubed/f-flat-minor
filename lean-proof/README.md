@@ -244,8 +244,19 @@ direct `run … = Outcome.ok …` theorems. Recursive words stay
 out of scope: they need human induction (`@rec-effect` /
 proof-macro territory, see `PLAN.md` §3.5).
 - `Fbm/Main.lean` — standalone executable entrypoint importing only
-  `Fbm.Interp` (sample program printing its `Outcome`); build with
-  `lake build fbm-interp`, run with `lake exe fbm-interp`.
+  `Fbm.Interp`: `fbm-interp [--fuel N] [file|-]` parses a
+  preprocessed ff token stream and runs it in the Lean model,
+  rendering the IO trace to stdout and the outcome to stderr
+  (no arguments runs the README factorial demo). Build with
+  `lake build fbm-interp`. Preprocessing `.ffp` stays with the
+  TS preprocessor.
+- `differential_tests.py` — model-fidelity harness: every TAP
+  suite preprocessed once, identical token stream run on the TS
+  engine and `fbm-interp`, stdout/outcome/exit compared, plus a
+  curated edge-case corpus (18 suites + 36 cases, ~1 min). Wired
+  into the gate as chomp `test:differential`, a `test:lean`
+  dependency. Known divergences (quotation code identity) are
+  documented in its docstring.
 - `lakefile.toml` / `lean-toolchain` — Lake package pinning
   `leanprover/lean4:v4.36.0` with Mathlib v4.36.0 as a direct
   dependency: Mathlib is load-bearing through `Fbm/Arith.lean`

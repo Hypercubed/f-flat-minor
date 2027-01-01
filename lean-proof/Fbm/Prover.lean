@@ -196,7 +196,7 @@ theorem execQ_append {F2 : Nat} {p2 : List Tok}
    true for the pure stack combinators, which never consult
    `inp`/`orc`. `clr` (which wipes `R`) has no `Spec`; it keeps
    its direct `run` theorem. `SpecErr` is the `ERROR`
-   counterpart: the program fails (`Outcome.err`) under the
+   counterpart: the program fails (`Outcome.err`, carrying the trace printed before failure) under the
    framed preconditions. Axioms: standard only. -/
 def Spec (prog : List Tok)
     (pre : Stack → Stack → In → Oracle → List IOAction → Defs → Prop)
@@ -486,8 +486,8 @@ def SpecErr (prog : List Tok)
   ∀ (R qq : Stack) (inp : In) (orc : Oracle) (acts : List IOAction) (defs : Defs)
     (s0 q0 : Stack),
     pre s0 q0 inp orc acts defs →
-    ∃ (fuel : Nat) (defs' : Defs),
-      execQ fuel prog (s0 ++ R) (q0 ++ qq) inp orc acts defs = (Outcome.err, defs')
+    ∃ (fuel : Nat) (acts' : List IOAction) (defs' : Defs),
+      execQ fuel prog (s0 ++ R) (q0 ++ qq) inp orc acts defs = (Outcome.err acts', defs')
 
 /-- `SpecExact`: exact-stack spec for words that observe or
     wipe the whole stack (`clr` wipes, `depth` pushes the
@@ -1092,7 +1092,7 @@ theorem SpecErr.div_err {A B : Int} {R qq : Stack} {acts : List IOAction} {defs 
   intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
   obtain ⟨hs, hq, ha, hd⟩ := hpre
   rw [hs, hq, ha, hd, h]
-  exact ⟨1, defs, by simp [execQ, step]⟩
+  exact ⟨1, acts, defs, by simp [execQ, step]⟩
 
 theorem SpecErr.mod_err {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs}
     (h : B = 0) :
@@ -1102,7 +1102,7 @@ theorem SpecErr.mod_err {A B : Int} {R qq : Stack} {acts : List IOAction} {defs 
   intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
   obtain ⟨hs, hq, ha, hd⟩ := hpre
   rw [hs, hq, ha, hd, h]
-  exact ⟨1, defs, by simp [execQ, step]⟩
+  exact ⟨1, acts, defs, by simp [execQ, step]⟩
 
 theorem SpecErr.pow_err {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs}
     (h : B < 0) :
@@ -1112,7 +1112,7 @@ theorem SpecErr.pow_err {A B : Int} {R qq : Stack} {acts : List IOAction} {defs 
   intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
   obtain ⟨hs, hq, ha, hd⟩ := hpre
   rw [hs, hq, ha, hd]
-  exact ⟨1, defs, by simp [execQ, step, h]⟩
+  exact ⟨1, acts, defs, by simp [execQ, step, h]⟩
 
 /-- `SpecExact.seq`: compose two exact specs. The midpoint is
     pinned by explicit equalities (like `Spec.seq`); only the

@@ -217,6 +217,32 @@ run = '''
   python3 interp_tests.py
 '''
 
+# Differential interpreter fidelity: the Lean model is trusted by
+# every effect proof, so it is tested against the reference TS
+# engine. Each TAP suite is preprocessed once (node preprocessor,
+# trusted/shared) and the identical token stream runs on both
+# engines; stdout, outcome class, and exit code must agree, plus
+# a curated edge-case corpus. 18 suites + 36 cases, ~1 min
+# (node startup and the math suites dominate). :test:lean
+# depends on it.
+[[task]]
+name = 'test:differential'
+deps = [
+  ':build',
+  './differential_tests.py',
+  '../ff/__tests__/*.test.ffp',
+  '../ff/lib/**/*.ff',
+  '../ff/lib/**/*.ffp',
+  '../node/bin/ff-preprocess.ts',
+  '../node/bin/ff-run.ts',
+  '../node/src/**/*.ts',
+]
+invalidation = 'always'
+validation = 'ok-only'
+run = '''
+  python3 differential_tests.py
+'''
+
 # Per-file verification: the source file is the unit of verification.
 # :test:lean runs `prove --exec ../shell/ff-prove.sh` over one annotated
 # source file per arg, in dependency order (core before everything that
@@ -242,6 +268,7 @@ deps = [
   ':build',
   ':pins',
   ':test:interp',
+  ':test:differential',
   './check.py',
   './emitter.py',
   './sealing.toml',
