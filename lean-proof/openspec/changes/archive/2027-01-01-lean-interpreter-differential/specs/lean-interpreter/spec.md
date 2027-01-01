@@ -16,7 +16,7 @@ The `fbm-interp` executable SHALL accept a preprocessed ff token stream from a f
 
 ### Requirement: TAP suites pass in the Lean interpreter
 
-The gate SHALL pipe each TAP suite through the existing preprocessor shell script (`shell/ff-preprocess.sh`) into `fbm-interp` and require TAP pass (plan present, no non-TODO `not ok`, exit 0). The suites already pass on the reference TS engine; passing in the Lean interpreter is the model-fidelity verification. No output comparison and no embedded test corpus. Semantic mismatches SHALL be fixed in the model with regression cases in the TAP suites; divergences that remain (such as raw opcode identity) SHALL be documented exactly in the gate task.
+The gate SHALL run each TAP suite in the Lean interpreter through the existing ff engine dispatch (`shell/ff-run.sh --run lean`, `prove --exec` like other engines' `test:tap`) and require TAP pass. The suites already pass on the reference TS engine; passing in the Lean interpreter is the model-fidelity verification. No output comparison and no embedded test corpus. Semantic mismatches SHALL be fixed in the model with regression cases in the TAP suites; divergences that remain (such as raw opcode identity) SHALL be documented exactly in the gate task.
 
 #### Scenario: Model divergence caught
 
@@ -26,4 +26,4 @@ The gate SHALL pipe each TAP suite through the existing preprocessor shell scrip
 #### Scenario: Gate covers fidelity
 
 - **WHEN** `chomp test:lean` runs
-- **THEN** the differential task runs as part of the gate with its suite count reported
+- **THEN** the differential task runs as part of the gate with its suites reported
