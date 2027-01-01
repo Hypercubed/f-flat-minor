@@ -79,6 +79,19 @@ structure PState where
   unsafeCodes : List Nat := []
   lastDef : Option Nat := none
   lastDefCodes : List Nat := []
+  /-- Codes of primitive-pointer wrapper bodies (`[q<]`), exempt
+      from queue-balance validation: the wrapper is synthetic,
+      not a source quotation. -/
+  wrapperCodes : List Nat := []
+  /-- Names whose definition has been reached in execution order. -/
+  definedNames : List String := []
+  /-- Quotation/definition nesting: calls here are deferred, so
+      forward references are allowed. At depth 0 (main sequence)
+      a call before its definition errors, as in the runtimes. -/
+  deferDepth : Nat := 0
+  /-- Anonymous bodies allocated inside the current definition
+      (owned by it for `.unsafe`), excluding named placeholders. -/
+  ownedCodes : List Nat := []
 
 def PState.init : PState where
   defs := #[some []]
@@ -97,7 +110,7 @@ def PState.codeFor (st : PState) (name : String) : Nat × PState :=
     (c, { st with defs := st.defs.push none, names := (name, c) :: st.names })
 
 def PState.allocAnon (st : PState) (body : List Tok) : Nat × PState :=
-  (st.defs.size, { st with defs := st.defs.push (some body) })
+  (st.defs.size, { st with defs := st.defs.push (some body), ownedCodes := st.defs.size :: st.ownedCodes })
 
 def systemTok : String → Option Tok
   | "nop" => some .nop
@@ -166,44 +179,79 @@ def parseNumber (tok : String) : Option Int :=
     | '0' :: 'o' :: rest => if rest.isEmpty then none else parseDigits 8 rest
     | '0' :: 'O' :: rest => if rest.isEmpty then none else parseDigits 8 rest
     | _ =>
-      -- decimal, optional exponent
+      -- decimal, optional fraction/exponent. Mirrors
+      -- `BigInt(+str)`: a fractional mantissa is accepted only
+      -- when the exponent makes the value an integer (`1.5e1`
+      -- is 15, `10e-1` is 1, `15e-1` is rejected), and empty
+      -- mantissa/exponent digit lists are rejected (`e`, `1e`).
       match cs.span (fun c => c != 'e' ∧ c != 'E') with
-      | (ds, []) => if ds.isEmpty then none else parseDigits 10 ds
+      | (ds, []) =>
+        if ds.isEmpty ∨ ds.contains '.' then none else parseDigits 10 ds
       | (ds, _ :: exp) =>
         let (eneg, exp) := match exp with
           | '-' :: r => (true, r)
           | '+' :: r => (false, r)
           | _ => (false, exp)
-        match parseDigits 10 ds, parseDigits 10 exp with
+        let (intDs, fracDs) := match ds.span (· != '.') with
+          | (i, '.' :: f) => (i, f)
+          | (i, _) => (i, [])
+        if (intDs.isEmpty ∧ fracDs.isEmpty) ∨ exp.isEmpty ∨ fracDs.contains '.' then none
+        else match parseDigits 10 (intDs ++ fracDs), parseDigits 10 exp with
         | some m, some e =>
-          if eneg then some (m / 10 ^ e) else some (m * 10 ^ e)
+          let scale : Int := (if eneg then -(e : Int) else (e : Int)) - fracDs.length
+          if 0 ≤ scale then some (m * 10 ^ scale.toNat)
+          else if m % 10 ^ (-scale).toNat = 0 then some (m / 10 ^ (-scale).toNat)
+          else none
         | _, _ => none
   mag.map fun m => if neg then -(m : Int) else (m : Int)
 
-/-- String literal unescaping, mirroring `unescapeString` in the
-    TS core for the escapes ff source uses. -/
-def unescapeChars : List Char → List Char
+/-- UTF-16 code units of a code point, as JS `charCodeAt`
+    sees them: supplementary characters are a surrogate pair. -/
+def utf16Units (n : Nat) : List Nat :=
+  if n ≤ 0xffff then [n]
+  else
+    let m := n - 0x10000
+    [0xd800 + m / 0x400, 0xdc00 + m % 0x400]
+
+/-- String literal unescaping to UTF-16 code units, mirroring
+    `unescapeString` in the TS core: only recognized escapes
+    consume the backslash; an unknown escape keeps both
+    characters. -/
+def unescapeUnits : List Char → List Nat
   | [] => []
   | '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: rest =>
     match parseDigits 16 [a, b, c, d, e, f, g, h] with
-    | some n => Char.ofNat n :: unescapeChars rest
-    | none => unescapeChars rest
+    | some n =>
+      if n ≤ 0x10ffff then utf16Units n ++ unescapeUnits rest
+      else
+        -- TS hex2char inserts this error text for out-of-range.
+        let msg := s!"hex2Char error: Code point out of range: {String.ofList (Nat.toDigits 16 n |>.map Char.toUpper)}"
+        (msg.toList.map Char.toNat) ++ unescapeUnits rest
+    | none => '\\'.toNat :: 'U'.toNat :: unescapeUnits (a :: b :: c :: d :: e :: f :: g :: h :: rest)
   | '\\' :: 'u' :: a :: b :: c :: d :: rest =>
     match parseDigits 16 [a, b, c, d] with
-    | some n => Char.ofNat n :: unescapeChars rest
-    | none => unescapeChars rest
+    | some n => n :: unescapeUnits rest
+    | none => '\\'.toNat :: 'u'.toNat :: unescapeUnits (a :: b :: c :: d :: rest)
   | '\\' :: c :: rest =>
-    let r : Char := match c with
-      | '0' => '\x00' | 'b' => '\x08' | 't' => '\t' | 'n' => '\n'
-      | 'v' => '\x0b' | 'f' => '\x0c' | 'r' => '\r' | 's' => ' '
-      | _ => c
-    r :: unescapeChars rest
-  | c :: rest => c :: unescapeChars rest
+    match c with
+    | '0' => 0 :: unescapeUnits rest
+    | 'b' => 8 :: unescapeUnits rest
+    | 't' => 9 :: unescapeUnits rest
+    | 'n' => 10 :: unescapeUnits rest
+    | 'v' => 11 :: unescapeUnits rest
+    | 'f' => 12 :: unescapeUnits rest
+    | 'r' => 13 :: unescapeUnits rest
+    | 's' => 32 :: unescapeUnits rest
+    | '\'' => 39 :: unescapeUnits rest
+    | '"' => 34 :: unescapeUnits rest
+    | '\\' => 92 :: unescapeUnits rest
+    | _ => '\\'.toNat :: c.toNat :: unescapeUnits rest
+  | c :: rest => utf16Units c.toNat ++ unescapeUnits rest
 
 def stringLiteralToks (tok : String) : List Tok :=
   let inner := (tok.toList).drop 1
   let inner := if inner.getLast? = some '\'' then inner.dropLast else inner
-  (unescapeChars inner).map fun c => Tok.push (c.toNat : Int)
+  (unescapeUnits inner).map fun n => Tok.push (Int.ofNat n)
 
 /-- Skip a `/* ... */` comment; tokens after the closing `*/`. -/
 def skipComment : Nat → List String → Except String (List String)
@@ -224,7 +272,8 @@ def parseSeq : Nat → List String → PState → List Tok →
       let rest ← skipComment fuel rest
       parseSeq fuel rest st acc
   | fuel + 1, "[" :: rest, st, acc => do
-      let (body, rest, st) ← parseSeq fuel rest st []
+      let (body, rest, st) ← parseSeq fuel rest { st with deferDepth := st.deferDepth + 1 } []
+      let st := { st with deferDepth := st.deferDepth - 1 }
       match rest with
       | "]" :: rest =>
         let (c, st) := st.allocAnon body
@@ -243,6 +292,7 @@ def parseSeq : Nat → List String → PState → List Tok →
           match systemTok name with
           | some t =>
             let (c, st) := st.allocAnon [t]
+            let st := { st with wrapperCodes := c :: st.wrapperCodes }
             parseSeq fuel rest st (Tok.push (c : Int) :: acc)
           | none =>
             let (c, st) := st.codeFor name
@@ -256,12 +306,16 @@ def parseSeq : Nat → List String → PState → List Tok →
           if (st.defs[c]?).join.isSome then
             .error s!"cannot redefine {name}"
           else do
-            let startSize := st.defs.size
-            let (body, rest, st) ← parseSeq fuel rest st []
+            let outerOwned := st.ownedCodes
+            let (body, rest, st) ← parseSeq fuel rest
+              { st with deferDepth := st.deferDepth + 1, ownedCodes := [] } []
             match rest with
             | ";" :: rest =>
-              let codes := c :: (List.range (st.defs.size - startSize)).map (· + startSize)
-              let st := { st with defs := st.defs.set! c (some body), lastDef := some c, lastDefCodes := codes }
+              -- `.unsafe` owns this definition and the anonymous
+              -- bodies allocated inside it, not named forward
+              -- placeholders allocated in the same range.
+              let codes := c :: st.ownedCodes
+              let st := { st with defs := st.defs.set! c (some body), lastDef := some c, lastDefCodes := codes, deferDepth := st.deferDepth - 1, ownedCodes := outerOwned, definedNames := name :: st.definedNames }
               parseSeq fuel rest st acc
             | _ => .error s!"unterminated definition {name}"
       else if tok = ".unsafe" then
@@ -272,11 +326,17 @@ def parseSeq : Nat → List String → PState → List Tok →
       else if tok = ".push" then
         match acc with
         | Tok.call c :: acc => parseSeq fuel rest st (Tok.push c :: acc)
+        | Tok.push _ :: _ => parseSeq fuel rest st acc
         | _ => .error ".push without preceding call"
       else if tok = ".call" then
         match acc with
         | Tok.push n :: acc => parseSeq fuel rest st (Tok.call n :: acc)
+        | Tok.call _ :: _ => parseSeq fuel rest st acc
         | _ => .error ".call without preceding push"
+      else if tok.startsWith "." ∧ tok.length > 1 then
+        -- Unsupported directive: TS compiler ignores unknown
+        -- `.-tokens`; bare `.` is the print primitive below.
+        parseSeq fuel rest st acc
       else if tok.startsWith "'" ∧ tok.length > 1 then
         parseSeq fuel rest st ((stringLiteralToks tok).reverse ++ acc)
       else match parseNumber tok with
@@ -286,8 +346,15 @@ def parseSeq : Nat → List String → PState → List Tok →
           match systemTok name with
           | some t => parseSeq fuel rest st (t :: acc)
           | none =>
-            let (c, st) := st.codeFor name
-            parseSeq fuel rest st (Tok.call (c : Int) :: acc)
+            if st.deferDepth = 0 ∧ name ∉ st.definedNames then
+              -- Execution has not reached this definition yet (or
+              -- it never exists): error at call time, matching
+              -- the runtimes, without binding the later body.
+              let (c, st) := st.allocAnon [Tok.call (-1)]
+              parseSeq fuel rest st (Tok.call (c : Int) :: acc)
+            else
+              let (c, st) := st.codeFor name
+              parseSeq fuel rest st (Tok.call (c : Int) :: acc)
 
 /-- Queue-balance validation, mirroring the TS compiler's
     `validateDef`: within one sequence (main, a definition, or a
@@ -317,19 +384,35 @@ def parseProgram (src : String) : Except String (List Tok × Defs) := do
     validateSeq "main" prog
     let mut i := 0
     for body in defs do
-      if i ∉ st.unsafeCodes then
+      if i ∉ st.unsafeCodes ∧ i ∉ st.wrapperCodes then
         validateSeq s!"definition {i} {(st.names.find? (·.2 = i)).map (·.1) |>.getD "anon"}" body
       i := i + 1
     .ok (prog, defs)
   | t :: _ => .error s!"unexpected {t}"
 
+/-- Round a magnitude to binary64 precision (53-bit significand,
+    round-to-nearest-even), as JS `Number(bigint)` does before
+    `String.fromCharCode` truncates. -/
+def roundBinary64 (m : Nat) : Nat :=
+  if m < 2 ^ 53 then m
+  else
+    let shift := Nat.log2 m - 52
+    let kept := m >>> shift
+    let rem := m - (kept <<< shift)
+    let half := 2 ^ (shift - 1)
+    let kept := if rem > half ∨ (rem = half ∧ kept % 2 = 1) then kept + 1 else kept
+    kept <<< shift
+
 /-- Render the IO trace exactly as the TS engine writes it. -/
 def renderActs (acts : List IOAction) : String :=
   acts.foldl (fun out a => out ++ match a with
     | .putc n =>
-      -- TS: String.fromCharCode truncates mod 65536; a lone
+      -- TS: Number(n) rounds to binary64 first, then
+      -- String.fromCharCode truncates mod 65536; a lone
       -- surrogate UTF-8-encodes as U+FFFD.
-      let c := (n % 65536).toNat
+      let rounded : Int := if n < 0 then -(roundBinary64 n.natAbs : Int)
+        else (roundBinary64 n.natAbs : Int)
+      let c := (rounded % 65536).toNat
       if 0xD800 ≤ c ∧ c ≤ 0xDFFF then "\uFFFD"
       else String.singleton (Char.ofNat c)
     | .putn n => toString n
@@ -385,22 +468,28 @@ def main (args : List String) : IO UInt32 := do
     let (out, _) := runQ 2000 readmeProg [] [] [] readmeDefs
     IO.println (repr out)
     return 0
-  let (src, inp) ← match file with
+  let (src, fromFile) ← match file with
     | some "-" =>
       let bytes ← readAllStdin
-      pure (String.fromUTF8! bytes, [])
+      pure (String.fromUTF8! bytes, false)
     | some f =>
       let src ← IO.FS.readFile f
-      let bytes ← readAllStdin
-      pure (src, bytes.toList.map fun b => (b.toNat : Int))
+      pure (src, true)
     | none =>
       let bytes ← readAllStdin
-      pure (String.fromUTF8! bytes, [])
+      pure (String.fromUTF8! bytes, false)
   match parseProgram src with
   | .error e =>
     IO.eprintln s!"parse error: {e}"
     return 2
   | .ok (prog, defs) =>
+    -- File mode: stdin supplies getc bytes only when the
+    -- program can call getc; otherwise do not wait for EOF.
+    let needsGetc := (prog ++ defs.flatten).contains Tok.getc
+    let inp ← if fromFile ∧ needsGetc then
+        let bytes ← readAllStdin
+        pure (bytes.toList.map fun b => (b.toNat : Int))
+      else pure []
     let (out, _) := runQ fuel prog [] inp (oracleStream 1000000) defs
     let stdout ← IO.getStdout
     stdout.write (renderActs (actsOf out)).toUTF8
@@ -409,4 +498,4 @@ def main (args : List String) : IO UInt32 := do
     match out with
     | .ok _ _ _ => return 0
     | .err _ => return 1
-    | .exit n _ => return n.toNat.toUInt32
+    | .exit n _ => return (n % 256).toNat.toUInt32
