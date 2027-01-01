@@ -62,7 +62,7 @@ symbol pushes, string literals, comments, `.inline`/`.unsafe`
 directives) into `Tok`/`Defs` and executes with `execQ`.
 Preprocessing `.ffp` is not a goal; the TS preprocessor is
 trusted and shared, and the differential harness
-(`lean-proof/differential_tests.py`) feeds the identical stream
+(`lean-proof/differential.sh`) feeds the identical stream
 to the TS engine and to this executable.
 
 Quotation codes are `Defs` indices (code 0 is the empty

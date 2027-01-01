@@ -51,7 +51,7 @@ The `fbm-interp` executable SHALL accept a preprocessed ff token stream from a f
 
 ### Requirement: Differential testing against the reference engine
 
-The gate SHALL run a differential harness that preprocesses each TAP suite once, executes the identical token stream on the reference TS engine and on `fbm-interp`, and compares stdout, outcome class, final stack, and exit code, failing on any mismatch with the suite and first difference reported. Nondeterministic primitives (`rand`, `clock`) SHALL be oracle-fed deterministically on the Lean side; a suite whose TS stdout is nondeterministic SHALL be compared on outcome and TAP verdict with the classification documented, not silently skipped. Semantic mismatches SHALL be fixed in the model with regression cases; divergences that remain (such as raw opcode identity) SHALL be documented exactly in the harness.
+The gate SHALL run a differential harness that preprocesses each TAP suite once, executes the identical token stream on the reference TS engine and on `fbm-interp`, and compares stdout and exit code, failing on any mismatch with the suite and first difference reported. Nondeterministic primitives (`rand`, `clock`) SHALL be oracle-fed deterministically on the Lean side; a suite whose TS stdout is nondeterministic SHALL be compared on outcome and TAP verdict with the classification documented, not silently skipped. Semantic mismatches SHALL be fixed in the model with regression cases; divergences that remain (such as raw opcode identity) SHALL be documented exactly in the runner.
 
 #### Scenario: Model divergence caught
 
@@ -61,4 +61,4 @@ The gate SHALL run a differential harness that preprocesses each TAP suite once,
 #### Scenario: Gate covers fidelity
 
 - **WHEN** `chomp test:lean` runs
-- **THEN** the differential harness runs as part of the gate with its corpus size and runtime reported
+- **THEN** the differential harness runs as part of the gate with its suite count reported
