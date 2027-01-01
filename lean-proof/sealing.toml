@@ -155,7 +155,7 @@ debt = 5
 [[file]]
 path = "ff/lib/seq/seq.ffp"
 mode = "audit"
-debt = 13
+debt = 18
 
 # seq-left foldl! discharge 2026-12-27: measured audit debt 13 (was 12) after foldl! hand branch-arm proof composing admitted reduce_l! callee axiom; leak is the branchProg peel forced by the pushtop arm composition (branch effect cannot compose the pushtop arm framed; pushtop is frame-sensitive); measured leak, recorded not silenced until the arm composes only direct callees.
 
@@ -169,3 +169,11 @@ debt = 13
 # the measured leak until the joint proof is reworked to compose only direct callees.
 
 # seq last! discharge 2026-12-26: @by-axiom ADM-071 removed, default proof under the exact flag; measured audit debt rose 9 -> 11 (last! peels dipProg/slipProg: composing dip_effect/slip_effect framed slot contracts cannot host the frame-wiping [clr] body truthfully, so the peel is the honest proof); baseline raised to match the measured leak, recorded not silenced.
+
+# seq in/last/reverse discharge 2027-01-01: measured audit debt 18 (was 13)
+# after hand proofs via Spec.dip_exact_ext/Spec.in_empty_ext; leaks are
+# loopProg/timesProg traversals from supplying admitted stack_effect at
+# defs extensions (in/last/reverse) plus inProg peels and non-direct
+# stack_effect applications (last/reverse, whose framed in contract cannot
+# host the exact-stack composed body); measured leak, recorded not silenced
+# until stack discharges and the empty-body composition is a direct contract.

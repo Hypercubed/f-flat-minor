@@ -1,0 +1,48 @@
+/* Named RHS hypotheses + nameable bound objects (Option C1,
+   rhs-hypotheses change), pins (a) and (b): (a) ensures-side
+   naming over the allocated output quotation (`out_code` /
+   `out_body`, author ensures inside the output-body existential)
+   proves on `mkqw` and composes downstream through `useqw`;
+   (b) requires-side named hypotheses discharge from caller
+   context -- arithmetic (`hpos`, witness caller `oneposw`) and
+   a body contract restated over `B_body`/`defs` (`hcontract`,
+   witness caller `useapplyw` discharging it from its own
+   `hbody`, sealed included). The undischarged-caller half of
+   (b) is rhs-hypotheses-undischarged.ff. */
+
+/* @lean
+macro "mkqw_proof" : tactic => `(tactic| fbm_unscoped (
+  refine Spec.push_head (n := 0) ?_
+  refine Spec.cons_head ?_
+  apply Spec.nil_close
+  intro s q inp orc acts d hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  refine ⟨(defs.length : Int), hs, hq, ha, ⟨[[Tok.push A, Tok.call 0]], hd⟩, ?_⟩
+  refine ⟨[Tok.push A, Tok.call 0], ?_, ?_, ?_⟩
+  · rw [hd]; exact lookup_append_length defs _
+  · intro R0 qq0
+    refine Spec.push_head (n := A) ?_
+    refine Spec.call_head (defs' := d) (S := A :: R0) (body := []) ?_ ?_ ?_
+    · rw [hd]; exact lookup_ext hw
+    · apply Spec.nil_close
+      intro s q inp orc acts d hpre
+      obtain ⟨hs, hq, ha, hd⟩ := hpre
+      exact ⟨hs, hq, ha, hd⟩
+    · apply Spec.nil_close
+      intro s q inp orc acts d hpre
+      obtain ⟨hs, hq, ha, hd⟩ := hpre
+      exact ⟨by simpa using hs, hq, ha, hd⟩
+  · rw [hd]; exact lookup_append_length defs _
+)) */
+
+mkqw: 0 cons ; /* @effect mkqw: A == [ A ] +CONS requires lookup defs 0 = some [] ensures lookup d' out_code = some out_body @by-proof mkqw_proof */
+
+useqw: mkqw eval ; /* @effect useqw: A == A +CONS requires lookup defs 0 = some [] */
+
+needposw: dup ; /* @effect needposw: N == N N requires hpos : 0 < N */
+
+oneposw: 1 needposw ; /* @effect oneposw: ..R == ..R 1 1 */
+
+applyqw: eval ; /* @effect applyqw: ..R [..R -- ..S] == ..S requires hcontract : ∀ (qq0 : Stack), Spec B_body (fun st qu _ _ acts d => st = R ∧ qu = qq0 ∧ acts = [] ∧ d = defs) (fun s' q' acts' d' => s' = S ∧ q' = qq0 ∧ acts' = [] ∧ d' = defs) */
+
+useapplyw: applyqw ; /* @effect useapplyw: ..R [..R -- ..S] == ..S */

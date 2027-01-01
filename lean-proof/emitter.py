@@ -942,6 +942,158 @@ def _manifestly_unsat_source(text):
     return None
 
 
+# Named RHS hypotheses (Option C1, rhs-hypotheses change):
+# `requires hname : <Lean prop>` binds `hname` in the proof context
+# (emitted as a trailing `with` binder after the slot contracts, so
+# the proposition may reference `hbody*`, slot bodies/codes, rests,
+# input variables, and `defs`). Unnamed `requires` keeps the macro
+# `hw` hypothesis. Bound objects are nameable in requires/ensures
+# Lean text; sequence/constructed-quotation outputs expose the
+# allocated code/body as the reserved stable names `out_code` /
+# `out_body` (later outputs numbered from 1). Referencing an
+# unbound reserved name is a clean problem, never silent universal
+# quantification (the model-function trap must not repeat here).
+_NAMED_HYP_RE = re.compile(
+    r"^(h[A-Za-z0-9][A-Za-z0-9_']*)\s*:\s*(.+)$", re.S)
+_RESERVED_BOUND_RE = re.compile(
+    r"^(?:hbody\w*|hlookup\w*|hself_\w+|out_body\d*|out_code\d*|"
+    r"Qseq\d+|seqBody\d+|lit\d+|self_\w+|[A-Z]_body|body|"
+    r"R0|qq0)$")
+_INTERNAL_BOUND_RE = re.compile(
+    r"^(?:lit\d+|self_\w+|hlookupLit\d+|hlookup\w+Lit\d+|"
+    r"hself_\w+)$")
+_KNOWN_LEAN_HEADS = {
+    "Spec", "SpecExact", "SpecErr", "SpecIO", "SpecExit", "Stack",
+    "List", "Tok", "Int", "Nat", "Defs", "True", "False", "IOAction",
+    "Fbm", "Oracle", "In", "Exists", "And", "Or", "Not",
+}
+
+
+def _split_requires(cond):
+    """Split a requires condition into (unnamed texts, named hyps).
+
+    Several `requires` clauses may appear; each segment is either an
+    unnamed condition (today's `hw` form) or `hname : <Lean prop>`.
+    The words `requires`/`when`/`ensures`/`where` are reserved in
+    clause text, as they already are for clause splitting."""
+    unnamed, named = [], []
+    for seg in re.split(r"\s+(?:requires|when)\s+", cond.strip()):
+        seg = seg.strip()
+        if not seg:
+            continue
+        m = _NAMED_HYP_RE.match(seg)
+        if m:
+            named.append((m.group(1), m.group(2).strip()))
+        else:
+            unnamed.append(seg)
+    return unnamed, named
+
+
+def _clause_idents(text):
+    """Identifier heads referenced in raw Lean clause text (dotted
+    names contribute their head and full form; binder-introduced
+    names are not distinguished -- validation only rejects reserved
+    or effect-variable-shaped names, which authors do not bind)."""
+    out = []
+    for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*",
+                         text):
+        out.append(m.group(0))
+        if "." in m.group(0):
+            out.append(m.group(0).split(".")[0])
+    return out
+
+
+def _clause_free_idents(text):
+    """Free identifier heads in raw Lean clause text, scope-aware:
+    names bound by a `∀`/`∃`/`fun` binder are local only inside
+    that binder's scope (to the closing paren of the enclosing
+    group, or end of text at top level), so a free occurrence of
+    the same name outside the scope is still reported. Binder
+    types contribute their own free idents (earlier binders in
+    the same binder list are in scope there). Consecutive
+    separate binders (`∀ (R0 : Stack) (qq0 : Stack), ...`) and
+    grouped binders (`∀ (R0 qq0 : Stack), ...`) both bind."""
+    refs = []
+    # scope stack: (names, paren depth at which scope opened)
+    scopes = []
+    depth = 0
+    i, n = 0, len(text)
+    ident_re = re.compile(
+        r"[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*")
+
+    def bound(name):
+        return any(name in names for names, _ in scopes)
+
+    def add_ref(name):
+        if not bound(name.split(".")[0]):
+            refs.append(name)
+            if "." in name:
+                refs.append(name.split(".")[0])
+
+    while i < n:
+        c = text[i]
+        if c in "([{":
+            depth += 1
+            i += 1
+            continue
+        if c in ")]}":
+            depth -= 1
+            scopes = [(names, d) for names, d in scopes if d <= depth]
+            i += 1
+            continue
+        m = ident_re.match(text, i)
+        if c in "∀∃" or (m and m.group(0) == "fun"
+                         and not bound("fun")):
+            is_fun = c not in "∀∃"
+            j = i + (3 if is_fun else 1)
+            # Parse binder list up to top-level `,` (∀/∃) or `=>`.
+            names = []
+            d = 0
+            seg_start = j
+            while j < n:
+                cj = text[j]
+                if cj in "([{":
+                    d += 1
+                elif cj in ")]}":
+                    if d == 0:
+                        break
+                    d -= 1
+                elif d == 0 and (cj == "," and not is_fun):
+                    break
+                elif d == 0 and is_fun and text.startswith("=>", j):
+                    break
+                j += 1
+            seg = text[seg_start:j]
+            # Binder names: idents before `:` in each parenthesized
+            # group, or bare idents in an unbracketed list; type
+            # idents (after `:`) are free refs modulo earlier names.
+            earlier = set()
+            for gm in re.finditer(r"\(([^()]*)\)|([^()]+)", seg):
+                grp = gm.group(1) if gm.group(1) is not None \
+                    else gm.group(2)
+                if ":" in grp:
+                    lhs, rhs = grp.split(":", 1)
+                    for t in ident_re.findall(rhs):
+                        if t.split(".")[0] not in earlier:
+                            add_ref(t)
+                    grp_names = [t for t in ident_re.findall(lhs)
+                                 if "." not in t]
+                else:
+                    grp_names = [t for t in ident_re.findall(grp)
+                                 if "." not in t]
+                names.extend(grp_names)
+                earlier.update(grp_names)
+            scopes.append((set(names), depth))
+            i = j + (2 if is_fun and text.startswith("=>", j) else 1)
+            continue
+        if m:
+            add_ref(m.group(0))
+            i = m.end()
+            continue
+        i += 1
+    return refs
+
+
 def _check_lean_safe(body, where):
     m = _FORBIDDEN_LEAN_RE.search(_lean_strip_comments(body))
     if m:
@@ -2291,6 +2443,10 @@ def parse_definitions(text):
 
 def _is_list_splice_elem(elem):
     e = elem.strip()
+    if re.fullmatch(r"out_code\d*", e):
+        # Reserved allocated-code name (C1): a scalar stack element,
+        # not a lowercase list splice.
+        return False
     if re.fullmatch(r"[a-z][A-Za-z0-9_]*", e):
         # A primed lowercase name is a scalar witness (snapshot
         # pictures), not a list splice.
@@ -2841,6 +2997,7 @@ class Effect:
         self.ensures_lean = None
         self.ensures_lean_raw = None
         self.cond_lean = None
+        self.named_hyps = []  # [(hname, lean prop)] Option C1
         self.head = "Spec"
         # Snapshot segment overrides: a synthetic segment Effect
         # reuses the general statement machinery with its own theorem
@@ -2891,6 +3048,74 @@ class Effect:
         except ValueError as ex:
             return self.problem(str(ex))
         self.prog, self.lits, self.raw_lits = prog, lits, raw_lits
+        # Named RHS hypotheses (Option C1): parse first so unsupported
+        # combinations are clean problems even on paths that skip
+        # slot processing (@by-shape drops requires/ensures).
+        self._unnamed_conds = []
+        if self.cond is not None:
+            self._unnamed_conds, self.named_hyps = _split_requires(
+                self.cond)
+        if self.named_hyps:
+            hname0 = self.named_hyps[0][0]
+            if self.by_shape is not None:
+                return self.problem(
+                    f"named hypothesis {hname0} cannot ride @by-shape: "
+                    f"the shape-only statement drops requires/ensures; "
+                    f"admit the full statement with @by-axiom instead")
+            if self.name in ("eval", "cons", "?"):
+                return self.problem(
+                    f"named hypothesis {hname0} cannot ride the "
+                    f"{self.name} quotation-primitive statement form; "
+                    f"state it on the constructing/evaluating caller")
+            if "IO" in self.caps or self.name in IO_PRIMS:
+                return self.problem(
+                    f"named hypothesis {hname0} on a +IO effect is "
+                    f"rejected while the IO trace is unmodeled: a "
+                    f"hypothesis over draws/oracle values is exactly "
+                    f"what the statement kinds cannot support; admit "
+                    f"with the blocker named instead")
+            if self.has_snapshots:
+                return self.problem(
+                    f"named hypothesis {hname0} cannot ride a "
+                    f"snapshotted word yet: segment obligations do "
+                    f"not carry named hypotheses; state it on a "
+                    f"helper word or drop the snapshots")
+            if "else ERROR" in (self.effect_body or ""):
+                return self.problem(
+                    f"named hypothesis {hname0} cannot combine with "
+                    f"`else ERROR`: the error arm negates the "
+                    f"condition; split the two effects")
+            seen_h = set()
+            for hname, prop in self.named_hyps:
+                if hname == "hw" or hname in seen_h:
+                    return self.problem(
+                        f"named hypothesis {hname} is reserved or "
+                        f"duplicated; `hw` is the unnamed requires "
+                        f"hypothesis")
+                seen_h.add(hname)
+                if not prop:
+                    return self.problem(
+                        f"named hypothesis {hname} has no proposition")
+                try:
+                    _check_lean_safe(
+                        prop, f"named hypothesis {hname}")
+                except ValueError as ex:
+                    return self.problem(str(ex))
+                unsat = _manifestly_unsat_source(prop)
+                if unsat:
+                    return self.problem(
+                        f"named hypothesis {hname} : {prop!r} is "
+                        f"manifestly unsatisfiable ({unsat}); a "
+                        f"vacuous hypothesis can never count as proven")
+        # Reserved output names are never effect variables: the
+        # stable out_code/out_body naming must not be captured.
+        for v in _effect_vars(self.in_elems + self.out_elems):
+            if re.fullmatch(r"out_(?:code|body)\d*|Qseq\d+|seqBody\d+",
+                            v):
+                return self.problem(
+                    f"effect variable {v!r} is reserved for the "
+                    f"allocated output quotation (out_code/out_body); "
+                    f"rename the variable")
         if self.by_shape is not None and not self.has_snapshots:
             # Shape-only axiom: only the Prog is needed. Skip the
             # head/IO/literal-body computation and the slot processing
@@ -3083,6 +3308,196 @@ class Effect:
             if _parse_quot_slot(e) is None and _quot_rest_name(e) is None
             and e not in ("...", "∅")
         }
+        # -- Named RHS hypotheses + nameable bound objects (C1). --
+        # Bound-object sets mirror emission: slot hbody/hlookup
+        # names as `_slot_with_items` generates them (active stack
+        # slot is `hbody`, an untaken same-input arm is untyped),
+        # constructed outputs expose out_code/out_body (numbered).
+        def _elem_idents(elems):
+            out = set()
+            for e in elems:
+                if _parse_quot_slot(e) is None:
+                    out.update(_clause_idents(e))
+                r = _quot_rest_name(e)
+                if r is not None:
+                    out.add(r)
+            return out
+        in_idents = _elem_idents(self.in_elems)
+        out_idents = _elem_idents(self.out_elems)
+        in_rest0 = (_quot_rest_name(self.in_elems[0])
+                    if self.in_elems else None)
+        if self.value_form:
+            out_rest0 = in_rest0
+        elif self.out_elems and _quot_rest_name(self.out_elems[0]):
+            out_rest0 = _quot_rest_name(self.out_elems[0])
+        else:
+            out_rest0 = next(
+                (r for r in (_quot_rest_name(e) for e in self.out_elems)
+                 if r is not None), None)
+        active_slot = next(
+            (sl for sl in self.slots
+             if sl.form == "stack" and sl.out_rest == out_rest0), None)
+        hbody_names, hlookup_names = set(), set()
+        slot_names = set()
+        for sl in self.slots:
+            if sl.kind == "fun":
+                hbody_names.add("hbodyQ")
+                hlookup_names.add("hlookupQ")
+                slot_names.update({sl.code, sl.body})
+                continue
+            slot_names.update({sl.code, sl.body})
+            for rn in (getattr(sl, "in_rest", None),
+                       getattr(sl, "out_rest", None),
+                       getattr(sl, "list_name", None)):
+                if rn:
+                    slot_names.add(rn)
+            slot_names.update(
+                v[2:] if v.startswith("..") else v
+                for v in self._slot_out_value(sl))
+            hlookup_names.add(f"hlookup{sl.code}")
+            if sl.form == "stack":
+                if sl is active_slot:
+                    hbody_names.add("hbody")
+                elif (active_slot is None
+                        or sl.in_rest != active_slot.in_rest):
+                    hbody_names.add(f"hbody{sl.letter}")
+            else:
+                hbody_names.add(f"hbody{sl.letter}")
+        n_constructed = 0
+        for e in self.out_elems:
+            sform = _parse_quot_slot(e)
+            if sform is None or sform[0] == "fun":
+                continue
+            if sform[0] in ("ptr", "ptr_val"):
+                in_toks = sform[1].split()
+                p_in = _quot_rest_name(in_toks[0])
+                if sform[0] == "ptr":
+                    out_toks = sform[2].split()
+                    p_out = _quot_rest_name(out_toks[0])
+                    matched = any(
+                        sl.kind == "ptr" and sl.in_rest == p_in
+                        and sl.in_vals == in_toks[1:]
+                        and sl.out_rest == p_out
+                        and sl.out_vals == out_toks[1:]
+                        for sl in self.slots)
+                else:
+                    matched = any(
+                        sl.kind == "ptr_val" and sl.in_rest == p_in
+                        and sl.in_vals == in_toks[1:]
+                        and sl.out_val == sform[2]
+                        for sl in self.slots)
+                if not matched:
+                    n_constructed += 1
+            elif sform[0] in ("seq", "list", "cons_out", "var",
+                              "seq_head", "seq_last"):
+                n_constructed += 1
+        out_names = set()
+        for k in range(n_constructed):
+            suf = "" if k == 0 else str(k)
+            out_names.update({f"out_code{suf}", f"out_body{suf}"})
+        self._constructed_outputs = n_constructed
+        input_bound = ({"defs", "qq"} | in_idents | slot_names
+                       | hbody_names | hlookup_names)
+        if self._unnamed_conds:
+            input_bound.add("hw")
+        output_bound = (out_names | (out_idents - in_idents)) - input_bound
+        bound_all = (input_bound | output_bound | out_idents
+                     | {"rest"} | {h for h, _ in self.named_hyps})
+        self._bound_objects = (hbody_names | hlookup_names | slot_names
+                               | out_names
+                               | {h for h, _ in self.named_hyps})
+        # Strict bound objects: naming one in a clause makes it raw
+        # Lean / named-hypothesis territory. Rests, list names, and
+        # slot output values are ordinary effect variables (branch
+        # flag `B`, `#E`) and stay in unnamed requires/ensures.
+        self._strict_bound_objects = (
+            hbody_names | hlookup_names | out_names
+            | {sl.code for sl in self.slots}
+            | {sl.body for sl in self.slots}
+            | {h for h, _ in self.named_hyps})
+
+        def validate_clause(text, where, strict_upper=True):
+            """Reserved/unbound-name validation for raw clause text.
+            Returns the referenced idents, or None after recording
+            a problem. `strict_upper` (named hypotheses and
+            bound-object ensures) also rejects effect-variable-shaped
+            unbound names; ordinary equational ensures / unnamed
+            requires keep the pre-C1 behavior there (snapshot
+            segment effects legitimately reference outer-effect
+            variables their segment picture does not bind), while
+            reserved bound-object names are always checked."""
+            # Scope-aware: binder-local names (∀/∃/fun, e.g.
+            # restating an hbody contract with its R0/qq0) are
+            # not unbound references inside their scope, but a
+            # free occurrence outside it still is.
+            refs = _clause_free_idents(text)
+            for r in refs:
+                if _RESERVED_BOUND_RE.match(r) and r not in bound_all:
+                    self.problem(
+                        f"{where} references {r!r}, which this effect "
+                        f"does not bind (bound objects here: "
+                        f"{', '.join(sorted(self._bound_objects)) or 'none'}"
+                        f"); an unbound bound-object name is never "
+                        f"silently quantified")
+                    return None
+                if (strict_upper
+                        and re.fullmatch(r"[A-Z][A-Z0-9_']*", r)
+                        and r not in bound_all
+                        and r not in _KNOWN_LEAN_HEADS):
+                    self.problem(
+                        f"{where} references {r!r}, which is not an "
+                        f"input, output, rest, or bound object of "
+                        f"this effect; an unbound name would be "
+                        f"silently quantified")
+                    return None
+            return refs
+
+        public = not self.name.startswith("_")
+        # Existing input/generated binder names, before named
+        # hypotheses join: a hypothesis named e.g. `hbody` must
+        # collide with the generated body-contract binder, not
+        # be subtracted away as a named hypothesis itself.
+        existing_binders = (input_bound | output_bound | out_idents
+                            | {"rest"})
+        for hname, prop in self.named_hyps:
+            if hname in existing_binders:
+                return self.problem(
+                    f"named hypothesis {hname} collides with a bound "
+                    f"name of this effect; rename the hypothesis")
+            refs = validate_clause(
+                prop, f"named hypothesis {hname}")
+            if refs is None:
+                return False
+            refset = set(refs)
+            if refset & {n for n in out_names
+                         if n.startswith("out_body")}:
+                return self.problem(
+                    f"named hypothesis {hname} references the output "
+                    f"body, which is existential in the postcondition "
+                    f"and not in scope in requires; state the "
+                    f"relation ensures-side over out_body instead")
+            if public:
+                bad_out = sorted(refset & output_bound)
+                bad_internal = sorted(
+                    r for r in refset if _INTERNAL_BOUND_RE.match(r))
+                if bad_out or bad_internal:
+                    return self.problem(
+                        f"named hypothesis {hname} is hypothesis "
+                        f"laundering: it references "
+                        f"{', '.join(bad_out + bad_internal)}, which "
+                        f"is output/internal construction, not an "
+                        f"input of {self.name}; a public requires "
+                        f"hypothesis must be over its own inputs "
+                        f"(state output relations in ensures)")
+                if not (refset & input_bound):
+                    return self.problem(
+                        f"named hypothesis {hname} references no "
+                        f"input of {self.name} (input variables, "
+                        f"rests, slot bodies/hbody, or defs); a "
+                        f"public requires hypothesis over nothing "
+                        f"the caller supplies is laundering -- state "
+                        f"it ensures-side or admit with @by-axiom")
+        self._validate_clause = validate_clause
         # `where` / `ensures`: equational clauses only. Grammar gate
         # (W3): an ensures LHS must not be an input variable.
         # `rand`/`getc` keep their `where` range as an `ensures`
@@ -3094,7 +3509,26 @@ class Effect:
             except ExprError as ex:
                 return self.problem(str(ex))
             self.where_eqs = []
+        elif self.where_text is not None and (
+                set(_clause_idents(self.where_text))
+                & (self._strict_bound_objects | {"defs"})
+                or any(_RESERVED_BOUND_RE.match(r)
+                       for r in _clause_idents(self.where_text))):
+            # Bound-object ensures (C1): raw Lean over hbody*/slot
+            # bodies/out_code/out_body/defs/named hypotheses, never
+            # FF-translated and never output-substituted.
+            if self._validate_clause(self.where_text, "ensures") is None:
+                return False
+            try:
+                _check_lean_safe(self.where_text, "ensures clause")
+            except ValueError as ex:
+                return self.problem(str(ex))
+            self.ensures_lean_raw = self.where_text.strip()
+            self.where_eqs = []
         elif self.where_text is not None:
+            if self._validate_clause(self.where_text, "ensures",
+                                     strict_upper=False) is None:
+                return False
             try:
                 self.where_eqs = parse_where_clauses(self.where_text)
             except ValueError as ex:
@@ -3124,25 +3558,41 @@ class Effect:
                 if lhs in in_vars:
                     return self.problem(
                         f"where cannot constrain {lhs!r}, which is an input")
-        # `when` / `requires` condition.
-        if self.cond is not None:
-            unsat = _manifestly_unsat_source(self.cond)
-            if unsat:
-                return self.problem(
-                    f"requires condition {self.cond!r} is manifestly "
-                    f"unsatisfiable ({unsat}); a vacuous hypothesis can "
-                    f"never count as proven")
-            if self.cond.strip() == "lookup defs 0 = some []":
-                # Empty-quotation invariant: code 0 is the empty
-                # quotation (cons-onto-0 constructors unit/stack).
-                # A defs premise, not an Int condition, so it rides
-                # verbatim as the requires term.
-                self.cond_lean = "lookup defs 0 = some []"
-            else:
-                try:
-                    self.cond_lean = translate_expr(self.cond)
-                except ExprError as ex:
-                    return self.problem(str(ex))
+        # `when` / `requires` condition (unnamed segments only;
+        # named hypotheses ride as `with` binders at emission).
+        if self._unnamed_conds:
+            cond_parts = []
+            for seg in self._unnamed_conds:
+                refs = self._validate_clause(seg, "requires",
+                                             strict_upper=False)
+                if refs is None:
+                    return False
+                bad = sorted(set(refs) & self._strict_bound_objects)
+                if bad:
+                    return self.problem(
+                        f"unnamed requires references bound object "
+                        f"{bad[0]!r}; state it as a named hypothesis "
+                        f"`requires hname : <prop over {bad[0]}>`")
+                unsat = _manifestly_unsat_source(seg)
+                if unsat:
+                    return self.problem(
+                        f"requires condition {seg!r} is manifestly "
+                        f"unsatisfiable ({unsat}); a vacuous hypothesis "
+                        f"can never count as proven")
+                if seg.strip() == "lookup defs 0 = some []":
+                    # Empty-quotation invariant: code 0 is the empty
+                    # quotation (cons-onto-0 constructors unit/stack).
+                    # A defs premise, not an Int condition, so it
+                    # rides verbatim as the requires term.
+                    cond_parts.append("lookup defs 0 = some []")
+                else:
+                    try:
+                        cond_parts.append(translate_expr(seg))
+                    except ExprError as ex:
+                        return self.problem(str(ex))
+            self.cond_lean = " ∧ ".join(
+                f"({c})" if len(cond_parts) > 1 else c
+                for c in cond_parts)
         # Recursive frontier deps (self code vars + hself hyps).
         self.deps = gen.frontier_deps(self.name)
         return True
@@ -3857,9 +4307,14 @@ class Effect:
         # Sequence-slot outputs (Design A) collect ensures conjuncts:
         # an existential quotation code whose lookup in the post defs
         # carries the body contract (evaluating it pushes the list).
+        # Structured: [(out_body name, lookup+contract text)] so
+        # author ensures can nest inside the existential (C1).
         self._seq_ensures = []
-        # Fresh generated names for sequence-slot ensures: never
-        # capture an effect variable (a user `Qseq0`/`R0`/`qq0`).
+        # Fresh generated names for contract-internal binders: never
+        # capture an effect variable (a user `R0`/`qq0`). The
+        # allocated code/body themselves carry the reserved stable
+        # names out_code/out_body (numbered from 1), validated
+        # against effect variables in prepare.
         _taken = set(re.findall(r"[A-Za-z_][A-Za-z0-9_']*",
                                 " ".join(self.in_elems + self.out_elems
                                          + ([self.cond] if self.cond else [])
@@ -3974,17 +4429,16 @@ class Effect:
                         return self.problem(str(ex))
                     quant = "".join(f"({rn} : Stack) " for rn in fresh)
                     k = len(self._seq_ensures)
-                    code = _fresh(f"Qseq{k}")
-                    body = _fresh(f"seqBody{k}")
+                    suf = "" if k == 0 else str(k)
+                    code, body = f"out_code{suf}", f"out_body{suf}"
                     qq0 = _fresh("qq0")
-                    self._seq_ensures.append(
-                        f"(∃ ({body} : List Tok), lookup d' {code} = "
-                        f"some {body} ∧ ∀ {quant}({qq0} : Stack), "
-                        f"Spec {body} "
+                    self._seq_ensures.append((body,
+                        f"lookup d' {code} = some {body} ∧ "
+                        f"(∀ {quant}({qq0} : Stack), Spec {body} "
                         f"(fun st qu _ _ acts d => st = {in_stack} ∧ "
                         f"qu = {qq0} ∧ acts = [] ∧ d = d') "
                         f"(fun s' q' acts' d'' => s' = {out_stack} ∧ "
-                        f"q' = {qq0} ∧ acts' = [] ∧ d'' = d'))")
+                        f"q' = {qq0} ∧ acts' = [] ∧ d'' = d'))"))
                     out_vals_btt.append(code)
                     continue
                 if s[0] in ("seq", "list", "cons_out", "var",
@@ -4029,18 +4483,17 @@ class Effect:
                     except ExprError as ex:
                         return self.problem(str(ex))
                     k = len(self._seq_ensures)
-                    code = _fresh(f"Qseq{k}")
-                    body = _fresh(f"seqBody{k}")
+                    suf = "" if k == 0 else str(k)
+                    code, body = f"out_code{suf}", f"out_body{suf}"
                     r0 = _fresh("R0")
                     qq0 = _fresh("qq0")
-                    self._seq_ensures.append(
-                        f"(∃ ({body} : List Tok), lookup d' {code} = "
-                        f"some {body} ∧ ∀ ({r0} {qq0} : Stack), "
-                        f"Spec {body} "
+                    self._seq_ensures.append((body,
+                        f"lookup d' {code} = some {body} ∧ "
+                        f"(∀ ({r0} {qq0} : Stack), Spec {body} "
                         f"(fun st qu _ _ acts d => st = {r0} ∧ "
                         f"qu = {qq0} ∧ acts = [] ∧ d = d') "
                         f"(fun s' q' acts' d'' => s' = ({pushed}) ++ {r0} ∧ "
-                        f"q' = {qq0} ∧ acts' = [] ∧ d'' = d'))")
+                        f"q' = {qq0} ∧ acts' = [] ∧ d'' = d'))"))
                     out_vals_btt.append(code)
                     continue
                 return self.problem(
@@ -4198,6 +4651,12 @@ class Effect:
         if self.deps and (c_binders or c_hyps):
             with_items.extend(c_binders)
             with_items.extend(c_hyps)
+        # Named RHS hypotheses (C1) ride last: their propositions
+        # may reference hbody*/hlookup*/slot bodies and rests bound
+        # above. A caller composing through this theorem must
+        # discharge each one; there is no silent-assume path.
+        for hname, prop in self.named_hyps:
+            with_items.append(f"({hname} : FbmNamedHyp ({prop}))")
         # --- statement parts. ---
         self.snap_ins = list(ins)
         self.snap_outs = list(outs)
@@ -4207,15 +4666,18 @@ class Effect:
         if self.cond_lean is not None:
             parts.append(f"requires {self.cond_lean}")
         seq_ens = getattr(self, "_seq_ensures", [])
-        if self.ensures_lean is not None or self.ensures_lean_raw is not None:
-            base_ens = self.ensures_lean or self.ensures_lean_raw
-            if seq_ens:
-                parts.append("ensures ((" + base_ens + ") ∧ "
-                             + " ∧ ".join(seq_ens) + ")")
-            else:
-                parts.append(f"ensures ({base_ens})")
-        elif seq_ens:
-            parts.append("ensures (" + " ∧ ".join(seq_ens) + ")")
+        base_ens = self.ensures_lean or self.ensures_lean_raw
+        if base_ens is not None or seq_ens:
+            # Author ensures nests inside the output-body
+            # existential(s) (C1) so it can name out_body/out_code
+            # relationally; without author ensures this is the
+            # previous statement up to alpha-renaming.
+            ens = f"({base_ens})" if base_ens is not None else None
+            for body, contract in reversed(seq_ens):
+                ens = (f"(∃ ({body} : List Tok), {contract}"
+                       + (f" ∧ {ens}" if ens is not None else "")
+                       + ")")
+            parts.append(f"ensures {ens}")
         if seq_ens and "CONS" not in self.caps:
             # Sequence-slot output allocates quotations: growth is
             # declared, never inferred (effect-capability-flags).
@@ -6957,6 +7419,33 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             lean_body, _segment_at(segments, lean_off),
             str(src_path), line_base=lean_line)
 
+    # Helper lemmas declared in @lean blocks / sidecars (C1
+    # allowance inference): a lemma named in an effect's
+    # requires/ensures text joins that theorem's allowance, so a
+    # sealed proof is not refused for citing the lemma its own
+    # contract names. Spec-family/Mathlib names are trusted
+    # vocabulary and need no entry.
+    _lemma_names = set()
+    _lemma_re = re.compile(
+        r"^(?:private\s+|protected\s+)*(?:theorem|lemma)\s+"
+        r"([A-Za-z_][A-Za-z0-9_'.]*)", re.M)
+    for _ln, _body, _off in lean_blocks:
+        if not _body.startswith("-- ERROR:"):
+            _lemma_names.update(
+                _lemma_re.findall(_mask_lean_noncode(_body)))
+    for _entry in sidecar_entries:
+        if _entry.get("safe"):
+            _lemma_names.update(
+                _lemma_re.findall(
+                    _mask_lean_noncode(_entry["text"])))
+
+    def contract_lemmas(ctx):
+        texts = [ctx.cond or "", ctx.where_text or ""]
+        refs = set()
+        for t in texts:
+            refs.update(_clause_idents(t))
+        return sorted(refs & _lemma_names)
+
     def ruleset_lemmas(names):
         """Lemma names for declared rulesets, in clause order.
         Unknown names were already reported where the clause was
@@ -7586,7 +8075,8 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                 gen, defs, def_files, body_owner, ctx.name,
                 f"{ctx.ln}Prog", defs.get(ctx.name, []),
                 effect_thms, declared_before,
-                ruleset_lemmas(ctx.rulesets), admitted_words)
+                ruleset_lemmas(ctx.rulesets) + contract_lemmas(ctx),
+                admitted_words)
         declared_before.add(f"{ctx.ln}_effect{ctx.suffix}")
     # Everything after this line is a declaration this pipeline emits
     # (one per annotated effect); everything before it -- header, pasted

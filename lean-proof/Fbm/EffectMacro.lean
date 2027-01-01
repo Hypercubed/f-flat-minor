@@ -175,10 +175,22 @@ def FbmEff.upperInitial (n : Name) : Bool :=
   | c :: _ => c.isUpper
   | [] => false
 
+/-- Reserved allocated-output names (`out_code`, `out_code1`,
+    `out_body`, ...) are stack elements beside scalars/quotations,
+    despite their lowercase initial. -/
+def FbmEff.isOutName (n : Name) : Bool :=
+  let s := n.toString
+  (s.startsWith "out_code" || s.startsWith "out_body") &&
+    (s.dropWhile (fun c => !c.isDigit)).all (fun c => c.isDigit) &&
+    ((s == "out_code" || s == "out_body") ||
+      (s.toList.any fun c => c.isDigit))
+
 def FbmEff.termElems (t : Syntax) : List Syntax :=
   match FbmEff.splitApp t with
   | some parts =>
-    if parts.all fun p => p.isAtom || (p.isIdent && FbmEff.upperInitial p.getId) then parts
+    if parts.all fun p => p.isAtom ||
+        (p.isIdent && (FbmEff.upperInitial p.getId ||
+          FbmEff.isOutName p.getId)) then parts
     else [t]
   | none => [t]
 
@@ -231,7 +243,7 @@ partial def FbmEff.binderTypes (s : Syntax) : List Syntax :=
 
 /-- First-seen *free* ident collection over stack / requires /
     ensures terms: idents bound by an inner `fun` / `∀` / `∃`
-    (the sequence-slot ensures body contract binds `seqBody0`,
+    (the sequence-slot ensures body contract binds `out_body`,
     `R0`, `qq0`, `st`, `qu`, `acts`, `d`, `d''`) are not theorem
     binders. Field names (`length`, `toNat`) are filtered later by
     the stoplist. -/

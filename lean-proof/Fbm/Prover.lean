@@ -2269,6 +2269,270 @@ theorem SpecExact.cond_nonzero_head_ext {qv F : Int} {body rest : List Tok}
       post :=
   SpecExact.seqExt (SpecExact.cond_nonzero_post hf hlookup hbody) hrest
 
+/-- `Spec.dip_exact_ext`: `dip` (`swap q< eval q>`) over an
+    exact-stack quotation body whose postcondition is an
+    arbitrary predicate `P` on the body result stack, trace,
+    and final defs — in particular a `+CONS` body such as
+    `stack`, whose post existentially quantifies the allocated
+    output code, the defs extension, and the output body
+    contract. `dip_effect` only composes framed bodies ending
+    at exact defs, so it cannot carry that existential through
+    the dip; here the body runs on exactly `R` (the preserved
+    value `A` rides the queue, pinned in the body post so
+    `qpull` can restore it), and the conclusion existentially
+    packages the body result stack under `A` with `P` intact,
+    defs extension and output contract included. -/
+theorem Spec.dip_exact_ext {qv A : Int} {body : List Tok}
+    {R qq : Stack} {defs : Defs}
+    {P : Stack → List IOAction → Defs → Prop}
+    (hlookup : lookup defs qv = some body)
+    (hbody : SpecExact body
+      (fun s q _ _ a d => s = R ∧ q = A :: qq ∧ a = [] ∧ d = defs)
+      (fun s' q' a d' => q' = A :: qq ∧ P s' a d')) :
+    SpecExact [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull]
+      (fun s q _ _ a d => s = qv :: A :: R ∧ q = qq ∧ a = [] ∧ d = defs)
+      (fun s' q' a d' => ∃ sBody, s' = A :: sBody ∧ q' = qq ∧ P sBody a d') := by
+  refine SpecExact.seqMid (p1 := [Tok.swap, Tok.qpush, Tok.eval])
+    (p2 := [Tok.qpull])
+    (mid := fun s' q' a d' => q' = A :: qq ∧ P s' a d') ?_ ?_
+  · refine SpecExact.seqMid (p1 := [Tok.swap, Tok.qpush])
+      (p2 := [Tok.eval])
+      (mid := fun s q a d => s = qv :: R ∧ q = A :: qq ∧ a = [] ∧
+        d = defs) ?_ ?_
+    · exact SpecExact.seq SpecExact.swap SpecExact.qpush
+    · intro qq2 inp orc acts0 defs0 s0 q0 hpre
+      obtain ⟨hs, hq, ha, hd⟩ := hpre
+      exact SpecExact.eval_post hlookup hbody qq2 inp orc acts0 defs0 s0 q0
+        ⟨hs, hq, ha, hd⟩
+  · intro qq2 inp orc acts0 defs0 s0 q0 hpre
+    obtain ⟨hq, hP⟩ := hpre
+    obtain ⟨fuel, s1, q1, a1, d1, hpost, hexec⟩ :=
+      SpecExact.qpull (B := A) (S := s0) (qq := qq) (acts := acts0)
+        (defs := defs0) qq2 inp orc acts0 defs0 s0 q0 ⟨rfl, hq, rfl, rfl⟩
+    obtain ⟨hs1, hq1, ha1, hd1⟩ := hpost
+    rw [← ha1, ← hd1] at hP
+    exact ⟨fuel, s1, q1, a1, d1, ⟨s0, hs1, hq1, hP⟩, hexec⟩
+
+
+/-- `Spec.in_empty_ext`: the `in` construction
+    (`[stack] dip dip [stack] dip dip`) over a quotation body
+    whose contract is known only on the empty stack — the
+    construction runs the body exactly there (first dive
+    captures the frame, second restores it), so a framed
+    `∀ R0, R0 → Out ++ R0` contract is stronger than needed
+    and false for composed bodies such as `[last!] compose`
+    or `[reverse!] compose`, whose exact-stack callees observe
+    the whole stack. `hstack` is the `stack` capture contract
+    at every defs extension of `defs` (supplied by
+    `stack_effect` at the use site, so this lemma stays
+    independent of the library word list); the conclusion
+    existentially packages the allocated output code, the
+    defs extension, and the output body contract pushing
+    `Out`. -/
+theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
+    {Fr qq Out : Stack} {B_body stackBody : List Tok}
+    (hlookupLit0 : lookup defs lit0 = some [Tok.call self_stack])
+    (hlookupLit1 : lookup defs lit1 = some [Tok.call self_stack])
+    (hlookupStack : lookup defs self_stack = some stackBody)
+    (hstack : ∀ (extra : Defs) (Fr0 qq0 : Stack),
+      SpecExact stackBody
+        (fun s q _ _ a d => s = Fr0 ∧ q = qq0 ∧ a = [] ∧ d = defs ++ extra)
+        (fun s' q' a d' => ∃ code, s' = [code] ∧ q' = qq0 ∧ a = [] ∧
+          (∃ e : Defs, d' = (defs ++ extra) ++ e) ∧
+          ∃ body, lookup d' code = some body ∧
+            ∀ (R0 qq1 : Stack), Spec body
+              (fun st qu _ _ acts d => st = R0 ∧ qu = qq1 ∧ acts = [] ∧ d = d')
+              (fun s'' q'' acts' d'' => s'' = Fr0 ++ R0 ∧ q'' = qq1 ∧
+                acts' = [] ∧ d'' = d')))
+    (hlookupQB : lookup defs QB = some B_body)
+    (hbodyEmpty : ∀ qq0 : Stack, SpecExact B_body
+      (fun st qu _ _ acts d => st = [] ∧ qu = qq0 ∧ acts = [] ∧ d = defs)
+      (fun s' q' acts' d' => s' = Out ∧ q' = qq0 ∧
+        acts' = [] ∧ d' = defs)) :
+    SpecExact ([Tok.push lit0] ++
+        [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull] ++
+        [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull] ++
+        ([Tok.push lit1] ++ [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull]) ++
+        [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull])
+      (fun s q _ _ a d => s = QB :: Fr ∧ q = qq ∧ a = [] ∧ d = defs)
+      (fun s' q' a d' => ∃ out_code, s' = out_code :: Fr ∧ q' = qq ∧
+        a = [] ∧ (∃ extra : Defs, d' = defs ++ extra) ∧
+        ∃ out_body, lookup d' out_code = some out_body ∧
+          ∀ (X qq0 : Stack), Spec out_body
+            (fun st qu _ _ acts d => st = X ∧ qu = qq0 ∧ acts = [] ∧ d = d')
+            (fun s'' q'' acts' d'' => s'' = Out ++ X ∧ q'' = qq0 ∧
+              acts' = [] ∧ d'' = d')) := by
+  have hdip1 : ∀ Fr : Stack,
+      SpecExact [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull]
+        (fun s q _ _ a d => s = lit0 :: QB :: Fr ∧ q = qq ∧ a = [] ∧ d = defs)
+        (fun s' q' a d' => ∃ sBody, s' = QB :: sBody ∧ q' = qq ∧
+          ∃ code, sBody = [code] ∧ a = [] ∧
+            (∃ extra : Defs, d' = defs ++ extra) ∧
+            ∃ body, lookup d' code = some body ∧
+              ∀ (R0 qq0 : Stack), Spec body
+                (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧ d = d')
+                (fun s'' q'' acts' d'' => s'' = Fr ++ R0 ∧ q'' = qq0 ∧
+                  acts' = [] ∧ d'' = d')) := by
+    intro Fr
+    refine Spec.dip_exact_ext (P := fun sBody a d' =>
+      ∃ code, sBody = [code] ∧ a = [] ∧
+        (∃ extra : Defs, d' = defs ++ extra) ∧
+        ∃ body, lookup d' code = some body ∧
+          ∀ (R0 qq0 : Stack), Spec body
+            (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧ d = d')
+            (fun s'' q'' acts' d'' => s'' = Fr ++ R0 ∧ q'' = qq0 ∧
+              acts' = [] ∧ d'' = d')) hlookupLit0 ?_
+    refine SpecExact.conseq
+      (SpecExact.call_post hlookupStack
+        (SpecExact.conseq (hstack [] Fr (QB :: qq))
+          (fun s q inp orc acts d hpre => by
+            obtain ⟨hs, hq, ha, hd⟩ := hpre
+            exact ⟨hs, hq, ha, by simpa using hd⟩)
+          (fun s' q' acts' d' hpost => hpost)))
+      (fun s q inp orc acts d hpre => hpre) ?_
+    intro s' q' acts' d' hpost
+    obtain ⟨code, hs, hq, ha, ⟨e, he⟩, hens⟩ := hpost
+    exact ⟨hq, code, hs, ha, ⟨e, by simpa using he⟩, hens⟩
+  have hdip2 : ∀ (code : Int) (e1 : Defs) (Out : Stack),
+      (∀ qq0 : Stack, SpecExact B_body
+        (fun st qu _ _ acts d => st = [] ∧ qu = qq0 ∧ acts = [] ∧ d = defs)
+        (fun s' q' acts' d' => s' = Out ∧ q' = qq0 ∧
+          acts' = [] ∧ d' = defs)) →
+      SpecExact [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull]
+        (fun s q _ _ a d => s = QB :: [code] ∧ q = qq ∧ a = [] ∧
+          d = defs ++ e1)
+        (fun s' q' a d' => ∃ sBody, s' = code :: sBody ∧ q' = qq ∧
+          sBody = Out ∧ a = [] ∧ d' = defs ++ e1) := by
+    intro code e1 Out hbodyOut
+    refine Spec.dip_exact_ext (P := fun sBody a d' => sBody = Out ∧ a = [] ∧ d' = defs ++ e1) (lookup_ext hlookupQB) ?_
+    refine SpecExact.conseq
+      (SpecExact.contract_ext_exact (hbodyOut (code :: qq)))
+      (fun s q inp orc acts d hpre => hpre) ?_
+    intro s' q' acts' d' hpost
+    obtain ⟨hs, hq, ha, hd⟩ := hpost
+    exact ⟨hq, hs, ha, hd⟩
+  have hdip3 : ∀ (code : Int) (e1 : Defs) (Out : Stack),
+      SpecExact ([Tok.push lit1] ++
+          [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull])
+        (fun s q _ _ a d => s = code :: Out ∧ q = qq ∧ a = [] ∧
+          d = defs ++ e1)
+        (fun s' q' a d' => ∃ sBody, s' = code :: sBody ∧ q' = qq ∧
+          ∃ code2, sBody = [code2] ∧ a = [] ∧
+            (∃ extra : Defs, d' = (defs ++ e1) ++ extra) ∧
+            ∃ body, lookup d' code2 = some body ∧
+              ∀ (R0 qq0 : Stack), Spec body
+                (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧ d = d')
+                (fun s'' q'' acts' d'' => s'' = Out ++ R0 ∧ q'' = qq0 ∧
+                  acts' = [] ∧ d'' = d')) := by
+    intro code e1 Out
+    refine SpecExact.seq SpecExact.push ?_
+    refine Spec.dip_exact_ext (P := fun sBody a d' =>
+      ∃ code2, sBody = [code2] ∧ a = [] ∧
+        (∃ extra : Defs, d' = (defs ++ e1) ++ extra) ∧
+        ∃ body, lookup d' code2 = some body ∧
+          ∀ (R0 qq0 : Stack), Spec body
+            (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧ d = d')
+            (fun s'' q'' acts' d'' => s'' = Out ++ R0 ∧ q'' = qq0 ∧
+              acts' = [] ∧ d'' = d')) (lookup_ext hlookupLit1) ?_
+    refine SpecExact.conseq
+      (SpecExact.call_post (lookup_ext hlookupStack)
+        (hstack e1 Out (code :: qq)))
+      (fun s q inp orc acts d hpre => hpre) ?_
+    intro s' q' acts' d' hpost
+    obtain ⟨code2, hs, hq, ha, hext, hens⟩ := hpost
+    exact ⟨hq, code2, hs, ha, hext, hens⟩
+  have hdip4 : ∀ (Fr : Stack) (code code2 : Int) (e1 e2 : Defs)
+      (body1 : List Tok),
+      lookup (defs ++ e1) code = some body1 →
+      (∀ (R0 qq0 : Stack), Spec body1
+        (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧
+          d = defs ++ e1)
+        (fun s'' q'' acts' d'' => s'' = Fr ++ R0 ∧ q'' = qq0 ∧
+          acts' = [] ∧ d'' = defs ++ e1)) →
+      SpecExact [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull]
+        (fun s q _ _ a d => s = code :: [code2] ∧ q = qq ∧ a = [] ∧
+          d = (defs ++ e1) ++ e2)
+        (fun s' q' a d' => ∃ sBody, s' = code2 :: sBody ∧ q' = qq ∧
+          sBody = Fr ∧ a = [] ∧ d' = (defs ++ e1) ++ e2) := by
+    intro Fr code code2 e1 e2 body1 hlookupcode hens1
+    refine Spec.dip_exact_ext (P := fun sBody a d' => sBody = Fr ∧ a = [] ∧ d' = (defs ++ e1) ++ e2) (lookup_ext hlookupcode) ?_
+    refine SpecExact.conseq
+      (Spec.toExact (Spec.contract_ext_exact (hens1 [] (code2 :: qq))))
+      (fun s q inp orc acts d hpre => hpre) ?_
+    intro s' q' acts' d' hpost
+    obtain ⟨hs, hq, ha, hd⟩ := hpost
+    exact ⟨hq, by simpa using hs, ha, hd⟩
+  have key : SpecExact ([Tok.push lit0] ++
+        [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull] ++
+        [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull] ++
+        ([Tok.push lit1] ++ [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull]) ++
+        [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull])
+        (fun s q _ _ a d => s = QB :: Fr ∧ q = qq ∧ a = [] ∧ d = defs)
+        (fun s' q' a d' => ∃ out_code, s' = out_code :: Fr ∧ q' = qq ∧
+          a = [] ∧ (∃ extra : Defs, d' = defs ++ extra) ∧
+          ∃ out_body, lookup d' out_code = some out_body ∧
+            ∀ (X qq0 : Stack), Spec out_body
+              (fun st qu _ _ acts d => st = X ∧ qu = qq0 ∧ acts = [] ∧ d = d')
+              (fun s'' q'' acts' d'' => s'' = Out ++ X ∧ q'' = qq0 ∧
+                acts' = [] ∧ d'' = d')) := by
+    show SpecExact ([Tok.push lit0] ++
+        [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull] ++
+        [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull] ++
+        ([Tok.push lit1] ++ [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull]) ++
+        [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull]) _ _
+    refine SpecExact.seqMid
+      (p1 := [Tok.push lit0] ++ [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull])
+      (mid := fun s' q' a d' => ∃ sBody, s' = QB :: sBody ∧ q' = qq ∧
+        ∃ code, sBody = [code] ∧ a = [] ∧
+          (∃ extra : Defs, d' = defs ++ extra) ∧
+          ∃ body, lookup d' code = some body ∧
+            ∀ (R0 qq0 : Stack), Spec body
+              (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧ d = d')
+              (fun s'' q'' acts' d'' => s'' = Fr ++ R0 ∧ q'' = qq0 ∧
+                acts' = [] ∧ d'' = d')) ?_ ?_
+    · exact SpecExact.seq SpecExact.push (hdip1 Fr)
+    · intro qq2 inp orc acts0 defs0 s0 q0 hpre
+      obtain ⟨sBody, hs, hq, code, hsBody, ha, ⟨e1, hd1⟩, body1,
+        hlookupcode, hens1⟩ := hpre
+      subst hsBody
+      rw [hd1] at hlookupcode hens1
+      refine (SpecExact.seqMid
+        (p1 := [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull])
+        (mid := fun s' q' a d' => ∃ sBody, s' = code :: sBody ∧ q' = qq ∧
+          sBody = Out ∧ a = [] ∧ d' = defs ++ e1) (hdip2 code e1 Out hbodyEmpty) ?_)
+        qq2 inp orc acts0 defs0 s0 q0 ⟨hs, hq, ha, hd1⟩
+      intro qq3 inp3 orc3 acts3 defs3 s3 q3 hpre3
+      obtain ⟨sBody3, hs3, hq3, hsBody3, ha3, hd3⟩ := hpre3
+      rw [hsBody3] at hs3
+      refine (SpecExact.seqMid
+        (p1 := [Tok.push lit1] ++ [Tok.swap, Tok.qpush, Tok.eval, Tok.qpull])
+        (mid := fun s' q' a d' => ∃ sBody, s' = code :: sBody ∧ q' = qq ∧
+          ∃ code2, sBody = [code2] ∧ a = [] ∧
+            (∃ extra : Defs, d' = (defs ++ e1) ++ extra) ∧
+            ∃ body, lookup d' code2 = some body ∧
+              ∀ (R0 qq0 : Stack), Spec body
+                (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧ d = d')
+                (fun s'' q'' acts' d'' => s'' = Out ++ R0 ∧ q'' = qq0 ∧
+                  acts' = [] ∧ d'' = d')) (hdip3 code e1 Out) ?_)
+        qq3 inp3 orc3 acts3 defs3 s3 q3 ⟨hs3, hq3, ha3, hd3⟩
+      intro qq4 inp4 orc4 acts4 defs4 s4 q4 hpre4
+      obtain ⟨sBody4, hs4, hq4, code2, hsBody4, ha4, ⟨e2, hd4⟩, body2,
+        hlookupcode2, hens2⟩ := hpre4
+      subst hsBody4
+      rw [hd4] at hlookupcode2 hens2
+      refine (SpecExact.conseq (hdip4 Fr code code2 e1 e2 body1
+          hlookupcode hens1)
+        (fun s q inp orc acts d hpre => hpre) ?_)
+        qq4 inp4 orc4 acts4 defs4 s4 q4 ⟨hs4, hq4, ha4, hd4⟩
+      intro s' q' acts' d' hpost
+      obtain ⟨sBody5, hs5, hq5, hsBody5, ha5, hd5⟩ := hpost
+      subst hsBody5
+      refine ⟨code2, hs5, hq5, ha5, ⟨e1 ++ e2, ?_⟩, body2, ?_, ?_⟩
+      · rw [hd5, List.append_assoc]
+      · rw [hd5]; exact hlookupcode2
+      · rw [hd5]; exact hens2
+  exact key
+
 /-- Base case: the empty program preserves everything, so a
     `Spec []` goal follows from the pure implication
     `pre → post`. `fbm_verify` discharges the implication by
@@ -3504,6 +3768,31 @@ def FbmVerify.inductionTargetTerm : TacticM (Option Term) := do
 initialize fbmSealedSimpRef : IO.Ref (Option (Array Name)) ←
   IO.mkRef none
 
+/-- Last undischarged named RHS hypothesis (Option C1): a callee
+    side goal tagged with an author hypothesis name (`hpos`,
+    `hcontract`, ...) that discharge-from-context could not close.
+    Recorded so the sealed/no-progress failure names the hypothesis
+    instead of silently assuming it or reporting only the callee.
+    Cleared at each `FbmVerify.run`. -/
+initialize fbmUndischargedHypRef : IO.Ref (Option String) ←
+  IO.mkRef none
+
+/-- Marker for an author named RHS hypothesis (Option C1): the
+    emitter binds `requires hname : p` as `(hname : FbmNamedHyp p)`.
+    Reducible, so the hypothesis is usable as a proof of `p` in
+    `@by-proof` bodies and discharge closers see through it; the
+    head constant is how caller composition recognizes the
+    obligation precisely (goal tags alone cannot: generated side
+    goals share the `h*` shape). -/
+abbrev FbmNamedHyp (p : Prop) : Prop := p
+
+/-- The proposition inside a named-hypothesis goal type, if it is
+    one. -/
+def FbmVerify.namedHypProp? (ty : Expr) : Option Expr :=
+  if ty.getAppFn.isConstOf `FbmNamedHyp then
+    ty.getAppArgs[0]?
+  else none
+
 /-- The simp tactic for a side goal: `simp_all only` over the
     sealed simp set in sealed mode, ambient `simp_all`
     otherwise. -/
@@ -4324,6 +4613,15 @@ def FbmVerify.groundBodyGoal (g : MVarId) : TacticM Bool := do
     `false`. -/
 def FbmVerify.dischargeSideGoals (gs : List MVarId)
     (needsDischarge : Bool) : TacticM Bool := do
+  -- Per-attempt lifecycle: an undischarged-hypothesis diagnostic
+  -- belongs to this candidate attempt only. Reset here (and at
+  -- each candidate in `tryAutoCallee`, cleared on commit and in
+  -- `FbmVerify.run`'s finally) so a stale name from an earlier
+  -- candidate/goal never leaks into a later failure message.
+  -- A failed attempt's diagnostic survives its rollback until
+  -- the next attempt resets it, which is what the sealed-head
+  -- error reads.
+  fbmUndischargedHypRef.set none
   -- Ground the arm's binders first: a decided arm's flag
   -- binder (`B` in `or_else: A [A -- B] Q == 1 requires
   -- B != 0`) is determined neither by the goal pre nor post,
@@ -4366,6 +4664,21 @@ def FbmVerify.dischargeSideGoals (gs : List MVarId)
           return false
     return true
   let mut allOk := true
+  -- Named RHS hypotheses (C1) must discharge from context or the
+  -- candidate rolls back: never a silent assumption. A determined
+  -- named-hypothesis goal no closer discharges is recorded so
+  -- the failure names it; a metavariable goal defers to the
+  -- grounding phases / main loop like other side goals.
+  for g in gs do
+    if ← g.isAssigned then continue
+    let ty ← FbmVerify.goalTy g
+    if let some prop := FbmVerify.namedHypProp? ty then
+      if !ty.hasMVar then
+        if !(← FbmVerify.dischargePureGoal g) then
+          if !(← g.isAssigned) then
+            fbmUndischargedHypRef.set
+              (some s!"{← g.getTag} : {← ppExpr prop}")
+            allOk := false
   if needsDischarge then
     -- Phase 1: ground body goals by assumption against the
     -- context contracts.
@@ -4375,7 +4688,7 @@ def FbmVerify.dischargeSideGoals (gs : List MVarId)
         let _ ← FbmVerify.groundBodyGoal g
     -- Phase 2: discharge determined pure goals; the `lookup`
     -- goals assign concrete bodies by assumption unification.
-    allOk ← dischargePure
+    allOk := allOk && (← dischargePure)
     -- Phase 3: ground remaining body goals by nested verify
     -- (concrete quotation bodies), except under an induction
     -- hypothesis, where the nested verify has no `ih` dep
@@ -4397,9 +4710,27 @@ def FbmVerify.dischargeSideGoals (gs : List MVarId)
             catch _ => return false
       -- Phase 4: pure goals the grounding determined (the
       -- arm's `requires` above all) must discharge now.
-      allOk ← dischargePure
+      allOk := allOk && (← dischargePure)
   else
-    allOk ← dischargePure
+    allOk := allOk && (← dischargePure)
+  -- Final named-hypothesis retry after every grounding phase:
+  -- a hypothesis still undischarged here rolls the candidate
+  -- back and is recorded by name (try-or-rollback, C1), rather
+  -- than stranding in the main loop or being silently assumed.
+  for g in gs do
+    if ← g.isAssigned then continue
+    let ty ← FbmVerify.goalTy g
+    if let some prop := FbmVerify.namedHypProp? ty then
+      if ← isBodyGoal prop then
+        let _ ← FbmVerify.groundBodyGoal g
+      if !(← g.isAssigned) then
+        let _ ← FbmVerify.dischargePureGoal g
+      if !(← g.isAssigned) then
+        let ty' ← FbmVerify.goalTy g
+        let prop' := (FbmVerify.namedHypProp? ty').getD ty'
+        fbmUndischargedHypRef.set
+          (some s!"{← g.getTag} : {← ppExpr prop'}")
+        allOk := false
   let mut remaining : List MVarId := []
   for g in gs do
     if !(← g.isAssigned) then
@@ -4566,6 +4897,7 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
           | _ => isDefEq lp prog
       catch _ => pure false
       if !same then continue
+      fbmUndischargedHypRef.set none
       let t : Term ← `(term| $(mkIdent d))
       -- Under an induction hypothesis a branch candidate skips
       -- the strict attempt: its `fbm_side_close` nested verify
@@ -4586,7 +4918,9 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
             FbmVerify.dischargeSideGoals (← getGoals)
               needsDischarge
           catch _ => return false
-        if ok then return true
+        if ok then
+          fbmUndischargedHypRef.set none
+          return true
       -- If-then post reconciliation (sealed-definitions stage
       -- 1): direct `apply` fails when the callee effect post is
       -- an `if`-then picture that does not unify with the goal
@@ -4595,7 +4929,9 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
       -- pre picture instead of peeling the callee; atomic
       -- rollback to the paths below on any failure.
       if !branchUnderIH then
-        if ← FbmVerify.tryAutoCalleeConseq d then return true
+        if ← FbmVerify.tryAutoCalleeConseq d then
+          fbmUndischargedHypRef.set none
+          return true
       -- Quotation-body callees (`seq`, `times`, `loop`, ...): the
       -- strict attempt cannot close the `∀ X R qr, Spec body ..`
       -- hypothesis plus the post-reconciliation goal in one
@@ -4626,7 +4962,13 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
           let mut allOk := true
           for g in gs do
             if ← g.isAssigned then continue
+            -- A named RHS hypothesis (C1) commits like a body
+            -- hypothesis: dischargeSideGoals must discharge it
+            -- from context or roll the candidate back naming it,
+            -- never leave it for a silent assumption.
             let ty ← FbmVerify.goalTy g
+            if (FbmVerify.namedHypProp? ty).isSome then
+              hasBody := true
             let isForallSpec ← forallTelescope ty fun _ body =>
               pure (body.getAppFn.isConstOf `Spec ||
                 body.getAppFn.isConstOf `SpecExact)
@@ -4641,6 +4983,7 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
               -- `branch` commit under `ih` always rolled back
               -- on its two quotation-body metas.
               let okShape := ty.isSort || ty.isForall ||
+                (FbmVerify.namedHypProp? ty).isSome ||
                 (← inferType ty).isSort ||
                 fn.isConstOf `Spec || fn.isConstOf `SpecExact ||
                 fn.isConstOf `Eq || fn.isConstOf `LE.le ||
@@ -4660,7 +5003,9 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
               needsDischarge
           return hasBody && allOk
         catch _ => return false
-      if okBody then return true
+      if okBody then
+        fbmUndischargedHypRef.set none
+        return true
     return false
   catch _ => return false
 
@@ -5020,14 +5365,22 @@ partial def FbmVerify.sealedHeadCheckProg (own : Option Name)
             body.headBeta midChain
         | none => return
       else if FbmVerify.isProgName n then
+        let undischarged ← match ← fbmUndischargedHypRef.get with
+          | some h =>
+            pure m!"; undischarged named hypothesis {h} (discharge \
+              it from context or strengthen the caller contract; \
+              it is never silently assumed)"
+          | none => pure m!""
         if midChain then
           throwError m!"fbm_verify_sealed: sealed definition {n} may \
             not be unfolded mid-chain; compose it through its effect \
-            theorem (allowance must list it and the effect must close)"
+            theorem (allowance must list it and the effect must \
+            close){undischarged}"
         else
           throwError m!"fbm_verify_sealed: sealed definition {n} may \
             not be unfolded; compose it through its effect theorem \
-            (allowance must list it and the effect must close)"
+            (allowance must list it and the effect must \
+            close){undischarged}"
     | _ => return
 
 def FbmVerify.sealedHeadCheck (own : Option Name)
@@ -5056,9 +5409,16 @@ def FbmVerify.sealedHeadCheck (own : Option Name)
   match ← FbmVerify.progFindCallee own allowUnfold args[0]! with
   | some (pre, hn, _, _) =>
     if FbmVerify.simpleTokPrefix pre then
+      let undischarged ← match ← fbmUndischargedHypRef.get with
+        | some h =>
+          pure m!"; undischarged named hypothesis {h} (discharge \
+            it from context or strengthen the caller contract; \
+            it is never silently assumed)"
+        | none => pure m!""
       throwError m!"fbm_verify_sealed: sealed definition {hn} may \
         not be unfolded mid-chain; compose it through its effect \
-        theorem (allowance must list it and the effect must close)"
+        theorem (allowance must list it and the effect must \
+        close){undischarged}"
   | none => return
 
 /-- Apply an `ih` dep with backtracking: `apply ih` unifies the
@@ -5576,6 +5936,9 @@ def FbmVerify.runInner (_deps : Array Term)
       let gs2 ← getGoals
       let mut msg : MessageData :=
         m!"fbm_verify: no progress, {gs2.length} goals:"
+      if let some h ← fbmUndischargedHypRef.get then
+        msg := msg ++ m!"\nundischarged named hypothesis {h} \
+          (never silently assumed)"
       for g in gs2 do
         let ty ← g.withContext (instantiateMVars (← g.getType))
         msg := msg ++ m!"\nGOAL: {ty}"
@@ -5604,11 +5967,14 @@ def FbmVerify.runInner (_deps : Array Term)
     the outer set. -/
 def FbmVerify.run (_deps : Array Term)
     (allowance : Option (Array Name) := none) : TacticM Unit := do
+  let prevHyp ← fbmUndischargedHypRef.get
+  fbmUndischargedHypRef.set none
   let prev ← fbmSealedSimpRef.get
   try
     FbmVerify.runInner _deps allowance
   finally
     fbmSealedSimpRef.set prev
+    fbmUndischargedHypRef.set prevHyp
 
 elab_rules : tactic
   | `(tactic| fbm_verify) => FbmVerify.run #[]
