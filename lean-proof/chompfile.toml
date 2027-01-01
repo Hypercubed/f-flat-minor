@@ -217,6 +217,39 @@ run = '''
   python3 interp_tests.py
 '''
 
+# Model fidelity: the Lean model is trusted by every effect proof,
+# so the TAP suites (which pass on the reference TS engine) must
+# also pass in the Lean interpreter -- the same prove --exec TAP
+# command other engines use (cpp test:tap), with the lean runner
+# registered in shell/_ff-common.sh. Known divergences no suite
+# exercises: quotation code identity (Lean Defs indices vs TS
+# codes), TS swap-one-element undefined leak (model errors; model
+# is right). :test:lean depends on it.
+[[task]]
+name = 'test:differential'
+deps = [
+  ':build',
+  '../ff/__tests__/*.test.ffp',
+  '../ff/lib/**/__tests__/*.test.ffp',
+  '../ff/lib/**/*.ff',
+  '../ff/lib/**/*.ffp',
+  '../shell/ff-run.sh',
+  '../shell/ff-interpret.sh',
+  '../shell/ff-preprocess.sh',
+  '../shell/_ff-common.sh',
+  '../node/bin/ff-preprocess.ts',
+  '../node/src/**/*.ts',
+]
+serial = true
+invalidation = 'always'
+validation = 'none'
+run = '''
+  shopt -s nullglob
+  shopt -s extglob
+  shopt -s globstar
+  prove --exec "../shell/ff-run.sh --run lean --pp node --quiet" ../ff/__tests__/*.test.ffp ../ff/lib/**/__tests__/*.test.ffp < /dev/null
+'''
+
 # Per-file verification: the source file is the unit of verification.
 # :test:lean runs `prove --exec ../shell/ff-prove.sh` over one annotated
 # source file per arg, in dependency order (core before everything that
@@ -242,6 +275,7 @@ deps = [
   ':build',
   ':pins',
   ':test:interp',
+  ':test:differential',
   './check.py',
   './emitter.py',
   './sealing.toml',

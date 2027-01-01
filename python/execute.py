@@ -102,11 +102,12 @@ def gt():
 
 def rsh():
   a = stack.pop()
-  stack[-1] = int(stack[-1] >> a)
+  # Negative count reverses direction, matching JS BigInt.
+  stack[-1] = int(stack[-1] >> a) if a >= 0 else int(stack[-1] << -a)
 
 def lsh():
   a = stack.pop()
-  stack[-1] = int(stack[-1] << a)
+  stack[-1] = int(stack[-1] << a) if a >= 0 else int(stack[-1] >> -a)
 
 def clock():
   stack.append(int(time.time()))

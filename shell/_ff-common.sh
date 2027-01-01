@@ -26,7 +26,7 @@ print_command() {
 
 is_runner() {
   case "${1-}" in
-    python|ruby|dart|deno|node|bun|go|racket|cpp) return 0 ;;
+    python|ruby|dart|deno|node|bun|go|racket|cpp|lean) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -197,6 +197,15 @@ ff_interpret() {
       ;;
     racket)
       runner_cmd=(racket "$REPO_ROOT/racket/main.rkt")
+      if [ "$input" = "-" ]; then
+        print_command "${runner_cmd[@]}" "-"
+        exec "${runner_cmd[@]}" "-"
+      fi
+      print_command "${runner_cmd[@]}" "$input"
+      exec "${runner_cmd[@]}" "$input"
+      ;;
+    lean)
+      runner_cmd=("$REPO_ROOT/lean-proof/.lake/build/bin/fbm-interp")
       if [ "$input" = "-" ]; then
         print_command "${runner_cmd[@]}" "-"
         exec "${runner_cmd[@]}" "-"

@@ -61,4 +61,23 @@ TAP-VERSION
     5 false [ 3 + ] ? 5 = OK
     2 PLAN OK
 
-13 PLAN
+__fact: dup 1 > [ dup 1 - __fact * ] ? ;
+
+'\0E' SUBTEST
+    10 __fact 3628800 = OK
+    -3 2 % -1 = OK
+    -3 2 / -1 = OK
+    3 -2 % 1 = OK
+    3 -2 / -1 = OK
+    -5 3 & 3 = OK
+    -5 3 | -5 = OK
+    5 -1 << 2 = OK
+    5 -1 >> 10 = OK
+    0x10 0b11 + 19 = OK
+    1_000 1000 = OK
+    -0x10 -16 = OK
+    [ 2 3 + ] eval 5 = OK
+    3 [ dup * ] cons eval 9 = OK
+    14 PLAN OK
+
+14 PLAN

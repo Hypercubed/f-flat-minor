@@ -244,8 +244,20 @@ direct `run … = Outcome.ok …` theorems. Recursive words stay
 out of scope: they need human induction (`@rec-effect` /
 proof-macro territory, see `PLAN.md` §3.5).
 - `Fbm/Main.lean` — standalone executable entrypoint importing only
-  `Fbm.Interp` (sample program printing its `Outcome`); build with
-  `lake build fbm-interp`, run with `lake exe fbm-interp`.
+  `Fbm.Interp`: `fbm-interp [--fuel N] [file|-]` parses a
+  preprocessed ff token stream and runs it in the Lean model,
+  rendering the IO trace to stdout and the outcome to stderr
+  (no arguments runs the README factorial demo). Build with
+  `lake build fbm-interp`. Preprocessing `.ffp` stays with the
+  TS preprocessor.
+- chomp `test:differential` — model fidelity: the TAP suites
+  (which pass on the reference TS engine) run in the Lean
+  interpreter via the usual engine dispatch
+  (`shell/ff-run.sh --run lean`, `prove --exec` like other
+  engines' `test:tap`); TAP pass is the verification. A
+  `test:lean` dependency. Known divergences no suite exercises:
+  quotation code identity (Lean Defs indices vs TS codes), TS
+  swap-one-element undefined leak (model errors).
 - `lakefile.toml` / `lean-toolchain` — Lake package pinning
   `leanprover/lean4:v4.36.0` with Mathlib v4.36.0 as a direct
   dependency: Mathlib is load-bearing through `Fbm/Arith.lean`

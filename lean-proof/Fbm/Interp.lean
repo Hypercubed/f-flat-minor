@@ -24,6 +24,8 @@ inductive Tok where
   | pow : Tok
   | qpush : Tok
   | qpull : Tok
+  | stash : Tok
+  | fetch : Tok
   | putc : Tok
   | putn : Tok
   | print : Tok
@@ -54,13 +56,15 @@ inductive IOAction where
 deriving DecidableEq, Repr
 
 /-- How a program ends: `ok` finished normally (stack, queue,
-    trace), `err` failed (stack underflow, division by zero),
-    `exit` halted with a code (and the trace of what ran before
-    it). `none` already means failure, so `exit` needs its own
-    outcome -- that is why `exec` returns `Outcome`, not `Option`. -/
+    trace), `err` failed (stack underflow, division by zero;
+    carries the trace of what printed before the failure, as
+    the reference engine's stdout does), `exit` halted with a
+    code (and the trace of what ran before it). `none` already
+    means failure, so `exit` needs its own outcome -- that is
+    why `exec` returns `Outcome`, not `Option`. -/
 inductive Outcome where
   | ok : Stack → Stack → List IOAction → Outcome
-  | err : Outcome
+  | err : List IOAction → Outcome
   | exit : Int → List IOAction → Outcome
 deriving DecidableEq, Repr
 
@@ -177,6 +181,25 @@ def step : Tok → Stack → Stack → In → Oracle → List IOAction →
   | .qpush, [], _, _, _, _ => none
   | .qpull, s, v :: q, inp, orc, acts => some ((v :: s), q, inp, orc, acts)
   | .qpull, _, [], _, _, _ => none
+  -- Stash `(` / fetch `)`: stash moves the whole stack onto the
+  -- queue with its length on top; fetch pops the length and that
+  -- many values back under the current stack. This mirrors the
+  -- TS engine, where stash appends stack-then-length to the
+  -- program queue end and fetch pops from that end; under the
+  -- model's queue discipline (head = most recent qpush) the
+  -- balanced behavior is identical. Fetch on an empty queue is
+  -- a no-op in the TS engine (popped length defaults to 0), so
+  -- it is one here; a length larger than the queue is err here
+  -- where the TS engine would steal remaining program tokens
+  -- (unbalanced queue borrow, `.unsafe` territory).
+  | .stash, s, q, inp, orc, acts =>
+    some ([], ((s.length : Int) :: s) ++ q, inp, orc, acts)
+  | .fetch, s, [], inp, orc, acts => some (s, [], inp, orc, acts)
+  | .fetch, s, n :: q, inp, orc, acts =>
+    if 0 ≤ n ∧ n.toNat ≤ q.length then
+      some (s ++ (q.take n.toNat), q.drop n.toNat, inp, orc, acts)
+    else if n < 0 then some (s, q, inp, orc, acts)
+    else none
   | .putc, n :: s, q, inp, orc, acts => some (s, q, inp, orc, acts ++ [IOAction.putc n])
   | .putc, [], _, _, _, _ => none
   | .putn, n :: s, q, inp, orc, acts => some (s, q, inp, orc, acts ++ [IOAction.putn n])
@@ -205,10 +228,10 @@ def step : Tok → Stack → Stack → In → Oracle → List IOAction →
 def exec : List Tok → Stack → Stack → In → Oracle → List IOAction → Outcome
   | [], s, q, _, _, acts => Outcome.ok s q acts
   | .exit :: _, n :: _, _, _, _, acts => Outcome.exit n acts
-  | .exit :: _, [], _, _, _, _ => Outcome.err
+  | .exit :: _, [], _, _, _, acts => Outcome.err acts
   | t :: ts, s, q, inp, orc, acts =>
     match step t s q inp orc acts with
-    | none => Outcome.err
+    | none => Outcome.err acts
     | some (s', q', inp', orc', acts') => exec ts s' q' inp' orc' acts'
 
 def run (prog : List Tok) (s : Stack) (inp : In) (orc : Oracle) : Outcome :=
@@ -240,34 +263,34 @@ def lookup (defs : Defs) (code : Int) : Option (List Tok) :=
     `execQ` handles them itself and calls `step` for the rest. -/
 def execQ : Nat → List Tok → Stack → Stack → In → Oracle → List IOAction → Defs → (Outcome × Defs)
   | _, [], s, q, _, _, acts, defs => (Outcome.ok s q acts, defs)
-  | 0, _, _, _, _, _, _, defs => (Outcome.err, defs)
+  | 0, _, _, _, _, _, acts, defs => (Outcome.err acts, defs)
   | _fuel + 1, .exit :: _, n :: _, _, _, _, acts, defs => (Outcome.exit n acts, defs)
-  | _fuel + 1, .exit :: _, [], _, _, _, _, defs => (Outcome.err, defs)
+  | _fuel + 1, .exit :: _, [], _, _, _, acts, defs => (Outcome.err acts, defs)
   | fuel + 1, .eval :: ts, q :: s, qq, inp, orc, acts, defs =>
     match lookup defs q with
-    | none => (Outcome.err, defs)
+    | none => (Outcome.err acts, defs)
     | some body => execQ fuel (body ++ ts) s qq inp orc acts defs
-  | _fuel + 1, .eval :: _, [], _, _, _, _, defs => (Outcome.err, defs)
+  | _fuel + 1, .eval :: _, [], _, _, _, acts, defs => (Outcome.err acts, defs)
   | fuel + 1, .call code :: ts, s, qq, inp, orc, acts, defs =>
     match lookup defs code with
-    | none => (Outcome.err, defs)
+    | none => (Outcome.err acts, defs)
     | some body => execQ fuel (body ++ ts) s qq inp orc acts defs
   | fuel + 1, .cons :: ts, b :: a :: s, qq, inp, orc, acts, defs =>
     let c := defs.length
     let body := [Tok.push a, Tok.call b]
     execQ fuel ts ((c : Int) :: s) qq inp orc acts (defs ++ [body])
-  | _fuel + 1, .cons :: _, _, _, _, _, _, defs => (Outcome.err, defs)
+  | _fuel + 1, .cons :: _, _, _, _, _, acts, defs => (Outcome.err acts, defs)
   | fuel + 1, .cond :: ts, q :: f :: s, qq, inp, orc, acts, defs =>
     if f != 0 then
       match lookup defs q with
-      | none => (Outcome.err, defs)
+      | none => (Outcome.err acts, defs)
       | some body => execQ fuel (body ++ ts) s qq inp orc acts defs
     else
       execQ fuel ts s qq inp orc acts defs
-  | _fuel + 1, .cond :: _, _, _, _, _, _, defs => (Outcome.err, defs)
+  | _fuel + 1, .cond :: _, _, _, _, _, acts, defs => (Outcome.err acts, defs)
   | fuel + 1, t :: ts, s, qq, inp, orc, acts, defs =>
     match step t s qq inp orc acts with
-    | none => (Outcome.err, defs)
+    | none => (Outcome.err acts, defs)
     | some (s', qq', inp', orc', acts') => execQ fuel ts s' qq' inp' orc' acts' defs
 
 def runQ (fuel : Nat) (prog : List Tok) (s : Stack) (inp : In) (orc : Oracle) (defs : Defs) : Outcome × Defs :=

@@ -28,6 +28,7 @@ Runners:
   go
   racket
   cpp
+  lean
 
 Preprocessors:
   go
