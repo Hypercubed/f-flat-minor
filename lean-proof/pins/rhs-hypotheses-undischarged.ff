@@ -1,0 +1,14 @@
+/* Named RHS hypotheses (Option C1), pins (b) undischarged half
+   and (c): a caller that cannot discharge a callee's named
+   hypothesis fails sealed naming the undischarged hypothesis
+   and its type -- never a silent assumption (ambiently both
+   callers peel the callee body, measured as sealing debt).
+   `vacw`'s hypothesis is unsatisfiable; no witness caller can
+   discharge it, and the pins witness gate rejects a public
+   named hypothesis with no registered witness. Expected
+   sealed exit code 1 -- `anyposw` and `usevacw` fail. */
+
+needposw: dup ; /* @effect needposw: N == N N requires hpos : 0 < N */
+anyposw: 1 drop needposw ; /* @effect anyposw: N == N N */
+vacw: dup ; /* @effect vacw: N == N N requires hvac : ∀ (a : Int), a < a ∧ 0 < N */
+usevacw: 1 drop vacw ; /* @effect usevacw: N == N N requires 0 < N */

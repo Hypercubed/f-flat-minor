@@ -68,7 +68,7 @@ Rules that follow from the mechanism:
 
   (`ff/lib/primitives.ff`.)
 - **`{notes}`.** A `{...}` note after the output is a human note: stripped before parsing, preserved in the generated doc comment, never checked. Use it for IO behaviour the contract cannot state (`{ prints N }`). A wrong note is not caught, so keep notes honest or omit them. The older plain-comment form next to many library effects (`/* x icbrt == ⌊cbrt(x)⌋₀ */`) plays the same role.
-- **Reserved names.** `hw` is the `requires` hypothesis name in generated proofs; `if`/`then`/`else` are never stack variables. Do not name effect variables `hw`, `qq`, `defs`, or `rest` — the macro reserves them (§6, §10).
+- **Reserved names.** `hw` is the `requires` hypothesis name in generated proofs; `if`/`then`/`else` are never stack variables. Do not name effect variables `hw`, `qq`, `defs`, `rest`, `out_code`/`out_body` (or their numbered forms), or the old generated `Qseq<N>`/`seqBody<N>` spellings — the macro reserves them (§6, §10).
 
 ## 3. Stating the contract
 
@@ -116,6 +116,16 @@ clamp: dig max min ;
 Comparison outputs have sugar: a whole output element that is a top-level comparison coerces to 1/0, so `zero?: N == N=0` and the explicit `N == F ensures F = if N = 0 then 1 else 0` are the same contract — the `sugar-explicit` pin (§8) keeps them identical. Prefer whichever reads better; do not nest the comparison inside a larger expression and expect coercion.
 
 `ensures` cannot constrain an input variable; that is what `requires` is for. Clause order is canonical: `requires` before `ensures`.
+
+### Named hypotheses and nameable bound objects (Option C1)
+
+`requires hname : <Lean prop>` binds a named hypothesis in the proof context, after the slot `hlookup`/`hbody` binders. Several `requires` clauses may appear; unnamed clauses still conjoin into `hw`. The proposition is raw Lean and may name what the theorem already binds: input variables and rests, slot codes/bodies (`QB`, `B_body`), their lookup facts (`hlookupQB`), body contracts (`hbody`, `hbodyB`, … as generated), and `defs`. For example, a caller obligation can restate the exact body contract it needs over `B_body`/`defs`; composing through the callee then either discharges that hypothesis from the caller's own `hbody` or fails naming the undischarged hypothesis and its type. It is never silently assumed. (Ambient audit-mode peeling of the callee body is measured sealing debt, not discharge.)
+
+Prefer the ensures side. Sequence and constructed-quotation outputs bind the allocated code and body under the stable reserved names `out_code`/`out_body` (later outputs `out_code1`/`out_body1`, …), and author `ensures` is elaborated inside that output-body existential, so it can state a relation over the allocated body — for example `ensures lookup d' out_code = some out_body`. Ensures-side naming only strengthens the contract and creates no caller obligation. `out_code`/`out_body` are reserved against effect variables, and `out_body` cannot be named in `requires`: it is existential in the postcondition, not in scope before execution. A named hypothesis itself is a proof, not a proposition, so `ensures hname` is a category error; name the bound objects in `ensures` and use `hname` in `@by-proof`.
+
+Requires-side naming is the expensive direction and is gated. A public word's named hypothesis must reference at least one input-bound object and must not reference output-only variables, `out_code`/`out_body`, or internal construction binders (`lit*`, `self_*`, literal lookups): re-exporting an internal or output fact as a caller obligation is hypothesis laundering and is a clean emitter problem. It also needs a satisfiability witness — a registered pin caller that actually discharges it. The pins gate lists every public named hypothesis in `ff/lib` beside the ledger headline and fails an unwitnessed one, however satisfiable it looks; without a witness, admit the word `@by-axiom` with the blocker named instead. Private words may carry named hypotheses as documentation under the force-unfold policy, but unbound-name validation still applies everywhere: referencing `hbodyC` on a one-slot effect, `out_body` with no constructed output, or contract-internal `R0`/`qq0` outside a local binder is a clean problem, never silent quantification. Helper lemmas named in `requires`/`ensures` text join the theorem's inferred sealing allowance.
+
+Named hypotheses are rejected on `+IO` effects while the IO trace is unmodeled, and in combination with `@by-shape`, the quotation primitives `eval`/`cons`/`?`, `else ERROR`, and snapshots — cleanly, never dropped. `maybe_prime?` is the negative example: its one-sided ensures over the result flag stands admitted because the `rand` oracle is inlined in the witness chain and Miller-Rabin soundness is absent from Mathlib; a named hypothesis over the draw would launder exactly the unmodeled oracle fact, so it is rejected rather than stated. Arithmetic domain conditions on `+IO` words keep using unnamed `requires`.
 
 ### Model functions — naming the true value
 

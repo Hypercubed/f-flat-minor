@@ -1,0 +1,15 @@
+/* Named RHS hypotheses (Option C1), pins (d) and (e) plus
+   unbound-name rejection: hypothesis laundering (a public
+   hypothesis over an output `M`, or over internal construction
+   `lit0`), a draw hypothesis under `+IO` (the maybe_prime?
+   shape), and references to bound objects the effect does not
+   bind (`hbodyC`, `out_body` with no constructed output) are
+   clean emitter problems with no theorem emitted; the
+   `@by-axiom` control still emits. Emitter-level pin. */
+
+launderw: dup ; /* @effect launderw: N == M requires hdraw : 0 < M */
+internalw: [1] eval ; /* @effect internalw: N == N requires hlit : lookup defs lit0 = some [Tok.push 1] ∧ 0 < N */
+draww: dup ; /* @effect draww: N == B +IO requires hdraw : 0 < N @by-axiom "pin: draw hypothesis" */
+unboundw: dup ; /* @effect unboundw: [..R -- ..S] == ..S requires hbad : hbodyC = hbodyC */
+outbodyw: dup ; /* @effect outbodyw: N == N requires hout : lookup defs 0 = some out_body ∧ 0 < N */
+controlw: dup ; /* @effect controlw: N == N N @by-axiom "pin: control" */

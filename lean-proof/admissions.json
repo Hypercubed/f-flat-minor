@@ -680,7 +680,7 @@
   "word": "in",
   "clause": "by-axiom",
   "effect": "in: [..F -- ..F ..O] == [..X -- ..X ..O] +CONS requires lookup defs 0 = some []",
-  "justification": "exact +CONS statement elaborates and downstream +CONS cascade composes; construction discharge blocked: nested stack/dip construction does not pin the existential output body contract under default automation",
+  "justification": "exact +CONS statement elaborates and downstream +CONS cascade composes; discharge blocked on missing Spec.dip_exact_ext lemma (dip over a SpecExact +CONS quotation body such as stack, carrying the existential output code/body contract through defs extension): dip_effect only composes framed exact-defs bodies, and default automation with stack_effect/dip_effect hints times out at isDefEq",
   "category": "prover-gap",
   "refs": []
  },

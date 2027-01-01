@@ -1,0 +1,9 @@
+/* Named RHS hypotheses (Option C1), allowance inference: a helper
+   lemma named in ensures text joins the theorem's inferred
+   sealing allowance, so a sealed proof is not refused for citing
+   the lemma its own contract names. Emitter-level pin. */
+
+/* @lean
+theorem pin_pos_lemma (n : Int) : 0 < n + 1 ∨ n < 0 := by omega
+*/
+alloww: dup ; /* @effect alloww: N == N N ensures pin_pos_lemma N */

@@ -2,7 +2,7 @@
 
 unit: 0 cons ; /* @effect unit: A == [ A ] +CONS requires lookup defs 0 = some [] @by-proof unit_proof */
 stack: depth 0 swap [cons] swap times ; /* @effect stack: ..R == [..R] +CONS requires lookup defs 0 = some [] @by-axiom "sequence-slot statement elaborates; repeated-cons construction proof pending" */
-in: [stack] dip dip [stack] dip dip ; /* @effect in: [..F -- ..F ..O] == [..X -- ..X ..O] +CONS requires lookup defs 0 = some [] @by-axiom "exact +CONS statement elaborates and downstream +CONS cascade composes; construction discharge blocked: nested stack/dip construction does not pin the existential output body contract under default automation" */
+in: [stack] dip dip [stack] dip dip ; /* @effect in: [..F -- ..F ..O] == [..X -- ..X ..O] +CONS requires lookup defs 0 = some [] @by-axiom "exact +CONS statement elaborates and downstream +CONS cascade composes; discharge blocked on missing Spec.dip_exact_ext lemma (dip over a SpecExact +CONS quotation body such as stack, carrying the existential output code/body contract through defs extension): dip_effect only composes framed exact-defs bodies, and default automation with stack_effect/dip_effect hints times out at isDefEq" */
 pair: unit cons ; /* @effect pair: A B == [A B] +CONS requires lookup defs 0 = some [] @by-proof pair_proof */
 compose: [ [eval] dip eval ] cons cons ; /* @effect compose: [..F -- ..S] [..S -- ..T] == [..F -- ..T] +CONS @by-proof compose_proof */
 

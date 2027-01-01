@@ -98,6 +98,18 @@ snapshot.ff — snapshot segment obligations (snapshot task 4.3):
       emitted. Every run loads ff/lib/primitives.ff as assumed
       trusted base (34 primitives, counted separately); its own
       gate run proves them.
+  rhs-hypotheses.ff / rhs-hypotheses-undischarged.ff /
+  rhs-hypotheses-rejected.ff — named RHS hypotheses + nameable
+  bound objects (Option C1): ensures-side naming over
+  out_code/out_body proves and composes downstream; requires-side
+  named hypotheses discharge from witness callers (arithmetic
+  and body-contract shapes, sealed included); an undischarged
+  caller fails sealed naming the hypothesis and its type, never
+  silently assuming it; a vacuous public hypothesis has no
+  witness and the witness gate below rejects unwitnessed public
+  named hypotheses in ff/lib; laundering (output/internal
+  references), a +IO draw hypothesis, and unbound bound-object
+  names are clean emitter problems.
   assume-clause-rejected.ff — the legacy assume clause is
       eliminated: an effect and a snapshot segment using it are
       clean problems naming `@by-axiom`, no theorem emitted for
@@ -500,6 +512,64 @@ def check_ledger_accounting(failures, report_path):
     return report
 
 
+# Named RHS hypotheses (Option C1) satisfiability-witness gate:
+# every public requires-side named hypothesis in ff/lib must have
+# a registered witness -- a pin caller that discharges it -- or
+# the gate fails naming the word and hypothesis. No witness, no
+# public requires-side hypothesis; admit @by-axiom instead,
+# honestly. Entries: (file, word, hyp) -> (pin file, caller word).
+NAMED_HYP_WITNESSES = {}
+
+
+def scan_named_hypotheses(sources):
+    """[(file, word, hyp)] for public named requires hypotheses in
+    (file, text) sources. Private words are documentation under
+    the force-unfold policy and are not gated."""
+    out = []
+    for rel, text in sources:
+        for m in re.finditer(r"/\*\s*@effect(.*?)\*/", text, re.S):
+            body = m.group(1)
+            cm = re.search(r"\s@(by-proof|by-induction|by-axiom"
+                           r"|by-shape)\b", body)
+            core_raw = (body[:cm.start()] if cm else body).strip()
+            word, _core = _effect_word(core_raw)
+            if not word or word.startswith("_"):
+                continue
+            for hm in re.finditer(
+                    r"\brequires\s+(h[A-Za-z0-9][A-Za-z0-9_']*)\s*:",
+                    body):
+                out.append((rel, word, hm.group(1)))
+    return out
+
+
+def check_named_hypotheses(failures, sources=None, witnesses=None):
+    """Witness gate over ff/lib public named hypotheses; returns
+    the scanned list for the headline print beside the ledger."""
+    if sources is None:
+        sources = []
+        for p in _ff_files():
+            rel = str(p.relative_to(ROOT.parent))
+            if rel.startswith("ff/lib/"):
+                sources.append((rel, p.read_text(errors="ignore")))
+    if witnesses is None:
+        witnesses = NAMED_HYP_WITNESSES
+    found = scan_named_hypotheses(sources)
+    for rel, word, hyp in found:
+        if (rel, word, hyp) not in witnesses:
+            failures.append(
+                f"named-hypotheses: public {word} ({rel}) carries "
+                f"requires hypothesis {hyp} with no registered "
+                f"satisfiability witness; register a discharging "
+                f"pin caller in NAMED_HYP_WITNESSES or admit the "
+                f"word @by-axiom instead")
+    for key in witnesses:
+        if key not in found:
+            failures.append(
+                f"named-hypotheses: stale witness registration "
+                f"{key} -- no such public named hypothesis in ff/lib")
+    return found
+
+
 def main():
     failures = []
 
@@ -509,6 +579,7 @@ def main():
     check_admission_gate(failures, GATE_TAPS)
     ledger_report = check_ledger_accounting(
         failures, _LEDGER_REPORT_PATH or "")
+    named_hyps = check_named_hypotheses(failures)
     if _LEDGER_REPORT_PATH:
         os.environ.pop("FBM_PROVEN_MODULO_OUT", None)
     # W3b: both spellings prove.
@@ -883,7 +954,7 @@ def main():
                          proc.stdout, re.S):
         stmts[m.group(1)] = m.group(0)
     for word, needles in (
-            ("unitw_effect", ("lookup d' Qseq0 = some seqBody0",
+            ("unitw_effect", ("lookup d' out_code = some out_body",
                               "s' = ([A]) ++ R0", " grow @by-axiom")),
             ("pairw_effect", ("s' = ([B, A]) ++ R0", " grow @by-axiom")),
             ("revw_effect", ("List.reverse E", " grow with (E : Stack)",
@@ -928,10 +999,10 @@ def main():
                          proc.stdout, re.S):
         stmts[m.group(1)] = m.group(0)
     for word, needles in (
-            ("mkq_effect", ("lookup d' Qseq0 = some seqBody0",
+            ("mkq_effect", ("lookup d' out_code = some out_body",
                             " grow @by-axiom")),
             ("useq_effect", (" grow :",)),
-            ("composew_effect", ("lookup d' Qseq0 = some seqBody0",
+            ("composew_effect", ("lookup d' out_code = some out_body",
                                  "s' = T",
                                  " grow with (B_body C_body : List Tok)",
                                  "@by-axiom"))):
@@ -976,6 +1047,128 @@ def main():
     if "0 theorem(s), 1 axiom(s), 34 primitive(s), 7 problem(s)" not in out:
         failures.append("capability-flags-rejected: expected 0 "
                         f"theorems, 1 axiom, 7 problems\n{out}")
+
+    # Named RHS hypotheses (Option C1): ensures-side naming
+    # proves + composes downstream; requires-side hypotheses
+    # discharge from witness callers, sealed included.
+    rc, out = run_pin("rhs-hypotheses.ff")
+    if rc != 0 or "not ok" in out:
+        failures.append("rhs-hypotheses: pin must prove ambiently "
+                        f"(rc {rc})\n{out}")
+    for word in ("mkqw", "useqw", "needposw", "oneposw",
+                 "applyqw", "useapplyw"):
+        if not has_ok(out, word):
+            failures.append(f"rhs-hypotheses: {word} must prove\n{out}")
+    if "# proven 6, assumed 0, primitives 34" not in out:
+        failures.append(f"rhs-hypotheses: counts drifted\n{out}")
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "rhs-hypotheses.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    for needle in (
+            "ensures (∃ (out_body : List Tok), lookup d' out_code "
+            "= some out_body",
+            "∧ (lookup d' out_code = some out_body))",
+            "(hpos : FbmNamedHyp (0 < N))",
+            "(hcontract : FbmNamedHyp (∀ (qq0 : Stack), Spec B_body"):
+        if needle not in proc.stdout:
+            failures.append(
+                f"rhs-hypotheses: emitted statement missing "
+                f"{needle!r}\n{proc.stdout[-800:]}")
+    sealed_env = dict(os.environ, FBM_SEALING_ENFORCE="1")
+    proc = subprocess.run(
+        [*CHECK, str(HERE / "rhs-hypotheses.ff")],
+        capture_output=True, text=True, cwd=ROOT, env=sealed_env)
+    out = proc.stdout + proc.stderr
+    # Sealed: witness discharge closes (oneposw arithmetic,
+    # useapplyw body contract); useqw's +CONS ensures composition
+    # is the known sealed gap and is the only failure allowed.
+    for word in ("oneposw", "useapplyw"):
+        if not has_ok(out, word):
+            failures.append(
+                f"rhs-hypotheses: {word} must discharge sealed\n{out}")
+    if out.count("not ok") != 1 or "not ok 2 - useqw:" not in out:
+        failures.append(
+            "rhs-hypotheses: sealed run must fail only useqw "
+            f"(+CONS ensures composition gap)\n{out}")
+
+    # Undischarged / vacuous named hypotheses: sealed callers
+    # fail naming the hypothesis type, never silently assuming;
+    # the witness gate rejects the vacuous public hypothesis
+    # shape when it appears without a registered witness.
+    proc = subprocess.run(
+        [*CHECK, str(HERE / "rhs-hypotheses-undischarged.ff")],
+        capture_output=True, text=True, cwd=ROOT, env=sealed_env)
+    out = proc.stdout + proc.stderr
+    if proc.returncode == 0:
+        failures.append("rhs-hypotheses-undischarged: sealed run "
+                        f"must fail\n{out}")
+    for word in ("needposw", "vacw"):
+        if not has_ok(out, word):
+            failures.append(
+                f"rhs-hypotheses-undischarged: {word} must prove\n{out}")
+    for needle in ("undischarged named hypothesis",
+                   "0 < N", "a < a", "never silently assumed"):
+        if needle not in out:
+            failures.append(
+                "rhs-hypotheses-undischarged: failure must name "
+                f"the undischarged hypothesis ({needle!r})\n{out}")
+    gate_failures = []
+    check_named_hypotheses(
+        gate_failures,
+        sources=[("ff/lib/pin/vac.ff",
+                  "vacw: dup ; /* @effect vacw: N == N N "
+                  "requires hvac : ∀ (a : Int), a < a ∧ 0 < N */")],
+        witnesses={})
+    if not any("vacw" in f and "hvac" in f
+               and "satisfiability witness" in f
+               for f in gate_failures):
+        failures.append(
+            "rhs-hypotheses: witness gate must reject an "
+            f"unwitnessed public named hypothesis\n{gate_failures}")
+
+    # Laundering / +IO draw / unbound bound-object rejections.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "rhs-hypotheses-rejected.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT)
+    out = proc.stdout + proc.stderr
+    for needle in (
+            "launderw: named hypothesis hdraw is hypothesis "
+            "laundering: it references M",
+            "internalw: named hypothesis hlit references 'lit0'",
+            "draww: named hypothesis hdraw on a +IO effect is "
+            "rejected while the IO trace is unmodeled",
+            "unboundw: named hypothesis hbad references 'hbodyC'",
+            "outbodyw: named hypothesis hout references 'out_body'"):
+        if needle not in out:
+            failures.append(
+                f"rhs-hypotheses-rejected: missing {needle!r}\n{out}")
+    for word in ("launderw_effect", "internalw_effect",
+                 "draww_effect", "unboundw_effect",
+                 "outbodyw_effect"):
+        if word in proc.stdout:
+            failures.append(
+                f"rhs-hypotheses-rejected: {word} emitted despite "
+                f"rejection\n{out}")
+    if "fbm_effect controlw_effect controlwProg" not in proc.stdout:
+        failures.append("rhs-hypotheses-rejected: @by-axiom control "
+                        f"did not emit\n{out}")
+    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 5 problem(s)" \
+            not in out:
+        failures.append("rhs-hypotheses-rejected: expected 0 "
+                        f"theorems, 1 axiom, 5 problems\n{out}")
+
+    # Contract-named helper lemma joins inferred allowance.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "emitter.py"),
+         str(HERE / "rhs-hypotheses-allowance.ff"), "-"],
+        capture_output=True, text=True, cwd=ROOT,
+        env=dict(os.environ, FBM_SEALING_ENFORCE="1"))
+    if "allow [allowwProg, pin_pos_lemma]" not in proc.stdout:
+        failures.append(
+            "rhs-hypotheses-allowance: contract-named lemma must "
+            f"join allowance\n{proc.stdout[-800:]}{proc.stderr}")
 
     # Sealed-ruleset parse problems (emitter-level).
     proc = subprocess.run(
@@ -1819,6 +2012,11 @@ def main():
               f"{ledger_report['private_ledger_entries']} uncapped; "
               f"trusted-base primitives "
               f"{ledger_report.get('trusted_base_primitives')}")
+    print("# named-hypotheses: "
+          + (", ".join(f"{w}.{h} ({f}) witness "
+                       f"{NAMED_HYP_WITNESSES[(f, w, h)][1]}"
+                       for f, w, h in named_hyps)
+             if named_hyps else "none in ff/lib"))
     print("PINS OK: sugar-explicit 2/2 ok; "
           "caught-false mynip refused (GOAL: B = A), mynip2 ok; "
           "proof-macro inc2/inc3 ok, badinc refused (Unknown "
@@ -1832,7 +2030,10 @@ def main():
           "dup-macro/unused-macro/load/transitive-unsafe pins ok; "
           "sorryax-clause/lean-cheat/lean-recover/snapshot-compose "
           "refused or failed with attribution, control green; "
-          "legacy assume clause rejected on effect and snapshot")
+          "legacy assume clause rejected on effect and snapshot; "
+          "rhs-hypotheses ensures-naming/witness-discharge/"
+          "undischarged-naming/witness-gate/laundering/+IO-draw/"
+          "unbound/allowance pins ok")
     return 0
 
 

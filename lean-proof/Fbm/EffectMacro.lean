@@ -231,7 +231,7 @@ partial def FbmEff.binderTypes (s : Syntax) : List Syntax :=
 
 /-- First-seen *free* ident collection over stack / requires /
     ensures terms: idents bound by an inner `fun` / `∀` / `∃`
-    (the sequence-slot ensures body contract binds `seqBody0`,
+    (the sequence-slot ensures body contract binds `out_body`,
     `R0`, `qq0`, `st`, `qu`, `acts`, `d`, `d''`) are not theorem
     binders. Field names (`length`, `toNat`) are filtered later by
     the stoplist. -/

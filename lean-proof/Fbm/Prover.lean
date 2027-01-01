@@ -3504,6 +3504,31 @@ def FbmVerify.inductionTargetTerm : TacticM (Option Term) := do
 initialize fbmSealedSimpRef : IO.Ref (Option (Array Name)) ←
   IO.mkRef none
 
+/-- Last undischarged named RHS hypothesis (Option C1): a callee
+    side goal tagged with an author hypothesis name (`hpos`,
+    `hcontract`, ...) that discharge-from-context could not close.
+    Recorded so the sealed/no-progress failure names the hypothesis
+    instead of silently assuming it or reporting only the callee.
+    Cleared at each `FbmVerify.run`. -/
+initialize fbmUndischargedHypRef : IO.Ref (Option String) ←
+  IO.mkRef none
+
+/-- Marker for an author named RHS hypothesis (Option C1): the
+    emitter binds `requires hname : p` as `(hname : FbmNamedHyp p)`.
+    Reducible, so the hypothesis is usable as a proof of `p` in
+    `@by-proof` bodies and discharge closers see through it; the
+    head constant is how caller composition recognizes the
+    obligation precisely (goal tags alone cannot: generated side
+    goals share the `h*` shape). -/
+abbrev FbmNamedHyp (p : Prop) : Prop := p
+
+/-- The proposition inside a named-hypothesis goal type, if it is
+    one. -/
+def FbmVerify.namedHypProp? (ty : Expr) : Option Expr :=
+  if ty.getAppFn.isConstOf `FbmNamedHyp then
+    ty.getAppArgs[0]?
+  else none
+
 /-- The simp tactic for a side goal: `simp_all only` over the
     sealed simp set in sealed mode, ambient `simp_all`
     otherwise. -/
@@ -4366,6 +4391,21 @@ def FbmVerify.dischargeSideGoals (gs : List MVarId)
           return false
     return true
   let mut allOk := true
+  -- Named RHS hypotheses (C1) must discharge from context or the
+  -- candidate rolls back: never a silent assumption. A determined
+  -- named-hypothesis goal no closer discharges is recorded so
+  -- the failure names it; a metavariable goal defers to the
+  -- grounding phases / main loop like other side goals.
+  for g in gs do
+    if ← g.isAssigned then continue
+    let ty ← FbmVerify.goalTy g
+    if let some prop := FbmVerify.namedHypProp? ty then
+      if !ty.hasMVar then
+        if !(← FbmVerify.dischargePureGoal g) then
+          if !(← g.isAssigned) then
+            fbmUndischargedHypRef.set
+              (some s!"{← g.getTag} : {← ppExpr prop}")
+            allOk := false
   if needsDischarge then
     -- Phase 1: ground body goals by assumption against the
     -- context contracts.
@@ -4375,7 +4415,7 @@ def FbmVerify.dischargeSideGoals (gs : List MVarId)
         let _ ← FbmVerify.groundBodyGoal g
     -- Phase 2: discharge determined pure goals; the `lookup`
     -- goals assign concrete bodies by assumption unification.
-    allOk ← dischargePure
+    allOk := allOk && (← dischargePure)
     -- Phase 3: ground remaining body goals by nested verify
     -- (concrete quotation bodies), except under an induction
     -- hypothesis, where the nested verify has no `ih` dep
@@ -4397,9 +4437,27 @@ def FbmVerify.dischargeSideGoals (gs : List MVarId)
             catch _ => return false
       -- Phase 4: pure goals the grounding determined (the
       -- arm's `requires` above all) must discharge now.
-      allOk ← dischargePure
+      allOk := allOk && (← dischargePure)
   else
-    allOk ← dischargePure
+    allOk := allOk && (← dischargePure)
+  -- Final named-hypothesis retry after every grounding phase:
+  -- a hypothesis still undischarged here rolls the candidate
+  -- back and is recorded by name (try-or-rollback, C1), rather
+  -- than stranding in the main loop or being silently assumed.
+  for g in gs do
+    if ← g.isAssigned then continue
+    let ty ← FbmVerify.goalTy g
+    if let some prop := FbmVerify.namedHypProp? ty then
+      if ← isBodyGoal prop then
+        let _ ← FbmVerify.groundBodyGoal g
+      if !(← g.isAssigned) then
+        let _ ← FbmVerify.dischargePureGoal g
+      if !(← g.isAssigned) then
+        let ty' ← FbmVerify.goalTy g
+        let prop' := (FbmVerify.namedHypProp? ty').getD ty'
+        fbmUndischargedHypRef.set
+          (some s!"{← g.getTag} : {← ppExpr prop'}")
+        allOk := false
   let mut remaining : List MVarId := []
   for g in gs do
     if !(← g.isAssigned) then
@@ -4626,7 +4684,13 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
           let mut allOk := true
           for g in gs do
             if ← g.isAssigned then continue
+            -- A named RHS hypothesis (C1) commits like a body
+            -- hypothesis: dischargeSideGoals must discharge it
+            -- from context or roll the candidate back naming it,
+            -- never leave it for a silent assumption.
             let ty ← FbmVerify.goalTy g
+            if (FbmVerify.namedHypProp? ty).isSome then
+              hasBody := true
             let isForallSpec ← forallTelescope ty fun _ body =>
               pure (body.getAppFn.isConstOf `Spec ||
                 body.getAppFn.isConstOf `SpecExact)
@@ -4641,6 +4705,7 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
               -- `branch` commit under `ih` always rolled back
               -- on its two quotation-body metas.
               let okShape := ty.isSort || ty.isForall ||
+                (FbmVerify.namedHypProp? ty).isSome ||
                 (← inferType ty).isSort ||
                 fn.isConstOf `Spec || fn.isConstOf `SpecExact ||
                 fn.isConstOf `Eq || fn.isConstOf `LE.le ||
@@ -5020,14 +5085,22 @@ partial def FbmVerify.sealedHeadCheckProg (own : Option Name)
             body.headBeta midChain
         | none => return
       else if FbmVerify.isProgName n then
+        let undischarged ← match ← fbmUndischargedHypRef.get with
+          | some h =>
+            pure m!"; undischarged named hypothesis {h} (discharge \
+              it from context or strengthen the caller contract; \
+              it is never silently assumed)"
+          | none => pure m!""
         if midChain then
           throwError m!"fbm_verify_sealed: sealed definition {n} may \
             not be unfolded mid-chain; compose it through its effect \
-            theorem (allowance must list it and the effect must close)"
+            theorem (allowance must list it and the effect must \
+            close){undischarged}"
         else
           throwError m!"fbm_verify_sealed: sealed definition {n} may \
             not be unfolded; compose it through its effect theorem \
-            (allowance must list it and the effect must close)"
+            (allowance must list it and the effect must \
+            close){undischarged}"
     | _ => return
 
 def FbmVerify.sealedHeadCheck (own : Option Name)
@@ -5056,9 +5129,16 @@ def FbmVerify.sealedHeadCheck (own : Option Name)
   match ← FbmVerify.progFindCallee own allowUnfold args[0]! with
   | some (pre, hn, _, _) =>
     if FbmVerify.simpleTokPrefix pre then
+      let undischarged ← match ← fbmUndischargedHypRef.get with
+        | some h =>
+          pure m!"; undischarged named hypothesis {h} (discharge \
+            it from context or strengthen the caller contract; \
+            it is never silently assumed)"
+        | none => pure m!""
       throwError m!"fbm_verify_sealed: sealed definition {hn} may \
         not be unfolded mid-chain; compose it through its effect \
-        theorem (allowance must list it and the effect must close)"
+        theorem (allowance must list it and the effect must \
+        close){undischarged}"
   | none => return
 
 /-- Apply an `ih` dep with backtracking: `apply ih` unifies the
@@ -5576,6 +5656,9 @@ def FbmVerify.runInner (_deps : Array Term)
       let gs2 ← getGoals
       let mut msg : MessageData :=
         m!"fbm_verify: no progress, {gs2.length} goals:"
+      if let some h ← fbmUndischargedHypRef.get then
+        msg := msg ++ m!"\nundischarged named hypothesis {h} \
+          (never silently assumed)"
       for g in gs2 do
         let ty ← g.withContext (instantiateMVars (← g.getType))
         msg := msg ++ m!"\nGOAL: {ty}"
@@ -5604,6 +5687,7 @@ def FbmVerify.runInner (_deps : Array Term)
     the outer set. -/
 def FbmVerify.run (_deps : Array Term)
     (allowance : Option (Array Name) := none) : TacticM Unit := do
+  fbmUndischargedHypRef.set none
   let prev ← fbmSealedSimpRef.get
   try
     FbmVerify.runInner _deps allowance
