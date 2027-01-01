@@ -1,0 +1,19 @@
+/* Pin (private-effect-policy task 3.1): an admitted private word's
+   theorem is never offered to any caller. `w_unfold` calls admitted
+   private `_h` in the same file and closes by unfolding `_h`'s body
+   under the same-file allowance, so it still proves sealed with no
+   dependence on `_h_effect`; `w_compose` calls admitted recursive
+   private `_r`, which cannot unfold as a proof strategy, so
+   composing through `_r_effect` was its only route -- under the rule
+   the sealed proof fails naming `_x5frProg`. Ambiently every word
+   proves (the admissions still exist as documentation); the sealed
+   run is the pin. Expected sealed exit code 1 -- `w_compose` is the
+   only failure. */
+
+_h: dup ; /* @effect _h: A == A A @by-axiom "pin helper admitted" */
+
+w_unfold: _h ; /* @effect w_unfold: A == A A */
+
+_r: dup _r drop ; /* @effect _r: A == A @by-axiom "pin recursive helper admitted" */
+
+w_compose: _r ; /* @effect w_compose: A == A */

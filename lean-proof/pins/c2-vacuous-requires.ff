@@ -1,0 +1,5 @@
+/* Pin (vacuous-hypothesis C2, emitter path): a false effect whose
+   requires is manifestly unsatisfiable must be refused with a clean
+   problem naming the hypothesis; no theorem emitted. */
+bad2: swap drop ; /* @effect bad2: A B == C requires False */
+bad4: swap drop ; /* @effect bad4: A B == C requires A != A */

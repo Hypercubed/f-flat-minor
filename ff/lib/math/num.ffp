@@ -2,10 +2,10 @@
 
 /* Logarithm and combinatorics */
 
-!: dup [ dup -- ! * ] [ drop 1 ] branch ; /* n ! == n! */
-nck: dup2 - ! swap ! * [ ! ] dip / ; /* n k nck == C(n,k) */
+!: dup [ dup -- ! * ] [ drop 1 ] branch ; /* @effect !: N == fact(N) requires 0 <= N @by-induction N - 1 */
+nck: dup2 - ! swap ! * [ ! ] dip / ; /* @effect nck: N K == ⌊fact(N)/(fact(K)*fact(N-K))⌋₀ requires 0 <= K ∧ K <= N @ruleset fact_ne_zero_rules */ /* n k nck == C(n,k) */
 
 /* Knuth operators */
 
-^^: -- dup [ [ dup ] swap times [ ^ ] ] dip times ;
-^^^: -- dup [ [ dup ] swap times [ ^^ ] ] dip times ;
+^^: dup zero? [ drop2 1 ] [ -- dup [ [ dup ] swap times [ ^ ] ] dip times ] branch ; /* @effect ^^: A N == tetration(A,N) requires 0 <= A ∧ 0 <= N @by-axiom "computed-flag branch dispatch wrong arm committed; nested-times quotation contract mismatch: times#2 [^] cannot ride times_effect hbodyQ" */
+^^^: dup zero? [ drop2 1 ] [ -- dup [ [ dup ] swap times [ ^^ ] ] dip times ] branch ; /* @effect ^^^: A N == pentation(A,N) requires 0 <= A ∧ 0 <= N @by-axiom "computed-flag branch dispatch wrong arm committed; nested-times quotation contract mismatch times#2 [^^] cannot ride callee ^^; elaboration heartbeat timeout 200000" */

@@ -27,9 +27,6 @@ __NEXT!: ++ dup ;
 /* Bump failure_count. */
 __FAIL!: swap ++ swap ;
 
-/* No failures recorded? */
-__PASS?: over zero? ;
-
 /* Indent assertion/plan lines from active TAP stack depth.
  * indent_level = (depth - 3) / 2, with 4 spaces per level.
  */

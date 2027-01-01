@@ -1,0 +1,6 @@
+/* Pin (sorryax hole C3): a false snapshot-composed effect whose
+   failed segment lemma Lean error-recovery sorry-repairs must fail
+   BOTH the segment and the composed effect, attributed by name;
+   the clean word beside it stays ok. */
+lie: swap /* @snapshot A B @by-axiom "trust midpoint" */ drop ; /* @effect lie: A B == A */
+lie2: swap /* @snapshot A B */ drop ; /* @effect lie2: A B == A ensures False */

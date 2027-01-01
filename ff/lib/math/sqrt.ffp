@@ -1,16 +1,16 @@
 .import ../core/core.ff
 .import ./precision.ffp
 
-/* Exact integer square root via recursive digit-by-digit refinement. */
-__base: 2 >> __next 1 << ; /* n __base == 2*sqrt(n/4) */
-
 __pick:
-  dup ++ dup * /* n x (x+1)² */
+  dup ++ dup * /* @snapshot N X W' ensures W' = (X+1)*(X+1) */
   dig /* x (x+1)² n */
   <=
   [ ++ ] /* x+1 */
   ? /* else x */
-; /* n x __pick == ⌊sqrt(n)⌋ */
+; /* @effect __pick: N X == Y ensures Y = if (X+1)*(X+1) <= N then X+1 else X */ /* n x __pick == ⌊sqrt(n)⌋₀ */
+
+/* Exact integer square root via recursive digit-by-digit refinement. */
+__base: 2 >> __next 1 << ; /* @effect __base: N == 2*⌊sqrt(N>>2)⌋₀ requires 0 <= N @by-proof sqrt_base_proof */
 
 __next:
   dup 1 > [ /* n if n < 2 */
@@ -18,18 +18,15 @@ __next:
     __base
     __pick
   ] ?
-;
+; /* @effect __next: N == ⌊sqrt(N)⌋₀ requires 0 <= N @by-proof sqrt_next_proof */
 
-/* x -- ⌊sqrt(x)⌋ | errors on negative x (division by zero) */
 isqrt:
   dup 0 < [ 1 0 / ] ? /* error: negative input */
-  __next ;
+  __next ; /* @effect isqrt: X == ⌊sqrt(X)⌋₀ requires 0 <= X */
 
-/* x -- ⌊sqrt(x)⌋ x-⌊sqrt(x)⌋² */
-isqrtrem: dup isqrt tuck 2 ^ - ;
+isqrtrem: dup isqrt tuck 2 ^ - ; /* @effect isqrtrem: X == ⌊sqrt(X)⌋₀ X-⌊sqrt(X)⌋₀^2 requires 0 <= X */
 
-/* n x -- ⌊10ⁿ*sqrt(x)⌋ | errors on negative x (division by zero) */
 nsqrt:
   dup 0 < [ 1 0 / ] ? /* error: negative input */
   swap n->S2 * isqrt
-;
+; /* @effect nsqrt: N X == ⌊sqrt(X*10^(2*N))⌋₀ requires 0 <= X ∧ 0 <= N @by-proof nsqrt_proof */

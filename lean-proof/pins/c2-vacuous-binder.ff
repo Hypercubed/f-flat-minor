@@ -1,0 +1,7 @@
+/* Pin (vacuous-hypothesis C2, macro path): a hand-written fbm_effect
+   with an unsatisfiable with-binder must be refused naming the
+   hypothesis; the declaration is not added. */
+/* @lean
+fbm_effect vac_binder [Tok.swap, Tok.drop] with (hx : 1 = 2) : A B == A
+*/
+okword: swap drop ; /* @effect okword: A B == B */

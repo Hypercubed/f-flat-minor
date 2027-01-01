@@ -1,0 +1,4 @@
+/* Pin (vacuous-hypothesis control): legitimate domain requires still
+   prove, and a satisfiable-but-strong condition is not flagged. */
+divw: / ; /* @effect divw: A B == ⌊A/B⌋₀ requires B != 0 else ERROR */
+negw: 0 swap - ; /* @effect negw: N == M requires N < 1000 ensures M = 0 - N */

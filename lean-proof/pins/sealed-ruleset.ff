@@ -1,0 +1,31 @@
+/* Sealed-definitions stage 2 pins: inferred allowances and named
+   rulesets. Ambiently every word proves. Under
+   FBM_SEALING_ENFORCE=1 the emitter adds the inferred trailing
+   `allow [...]` to default-proved theorems (own Prog, same-file
+   private helpers unfolded, direct callees' effect theorems,
+   declared ruleset lemmas) and the proofs run sealed:
+   `viaw` composes public `bury` reached inside unfolded private
+   `_via`; `cubew` closes only because `@ruleset pin_cube_rules`
+   widens simplification with `pin_cube`, while the identical
+   `cubew2` without the clause must FAIL sealed (the default
+   ruleset does not close `N * (N * N) = N ^ 3`); `snapcube`'s
+   segments carry their own allowances, the snapshot `@ruleset`
+   covering segment 1 and the effect `@ruleset` the final segment.
+   Expected sealed exit code 1 — `cubew2` intentionally fails. */
+
+/* @lean
+theorem pin_cube (n : Int) : n * (n * n) = n ^ 3 := by ring
+fbm_ruleset pin_cube_rules [pin_cube]
+*/
+
+bury: swap q< swap q> ; /* @effect bury: A B C == C A B */
+
+_via: bury ;
+
+viaw: _via swap ; /* @effect viaw: A B C == C B A */
+
+cubew: dup dup * * ; /* @effect cubew: N == M ensures M = N ^ 3 @ruleset pin_cube_rules */
+
+cubew2: dup dup * * ; /* @effect cubew2: N == M ensures M = N ^ 3 */
+
+snapcube: dup dup * /* @snapshot N M' ensures M' = N * N @ruleset pin_cube_rules */ * ; /* @effect snapcube: N == M ensures M = N ^ 3 @ruleset pin_cube_rules */

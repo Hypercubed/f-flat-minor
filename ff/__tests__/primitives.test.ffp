@@ -1,0 +1,64 @@
+.import ../lib/tap.ffp
+
+TAP-VERSION
+
+'\0%' SUBTEST
+    8 5 % 3 = OK
+    1 PLAN OK
+
+'\0&' SUBTEST
+    5 3 & 1 = OK
+    1 PLAN OK
+
+'\0*' SUBTEST
+    5 6 * 30 = OK
+    1 PLAN OK
+
+'\0+' SUBTEST
+    1 2 + 3 = OK
+    1 PLAN OK
+
+'\0-' SUBTEST
+    3 4 - -1 = OK
+    1 PLAN OK
+
+'\0/' SUBTEST
+    8 4 / 2 = OK
+    1 PLAN OK
+
+'\0<' SUBTEST
+    1 2 < OK
+    2 2 < not OK
+    4 3 < not OK
+    3 PLAN OK
+
+'\0=' SUBTEST
+    9 10 = not OK
+    10 10 = OK
+    2 PLAN OK
+
+'\0>' SUBTEST
+    5 6 > not OK
+    6 6 > not OK
+    8 7 > OK
+    3 PLAN OK
+
+'\0^' SUBTEST
+    9 12 ^ 282429536481 = OK
+    5 4 3 2 ^ ^ ^ 10 10 ^ % 8212890625 = OK
+    2 PLAN OK
+
+'\0|' SUBTEST
+    5 3 | 7 = OK
+    1 PLAN OK
+
+'\0~' SUBTEST
+    5 ~ -6 = OK
+    1 PLAN OK
+
+'\0?' SUBTEST
+    5 true [ 3 + ] ? 8 = OK
+    5 false [ 3 + ] ? 5 = OK
+    2 PLAN OK
+
+13 PLAN

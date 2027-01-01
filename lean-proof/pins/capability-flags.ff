@@ -1,0 +1,18 @@
+/* Capability-flag pins (effect-capability-flags +
+   primitives-prelude changes): `+CONS` on the RHS, after the
+   output picture, states the defs-extension postcondition;
+   a flagged caller composes through a flagged callee's exact
+   ensures body contract; a compose-shaped exact statement
+   elaborates with lookup + body ensures and the grow flag.
+   `+IO` cascades from the putc primitive (declared in the
+   primitives prelude) through admitted printing words. */
+
+mkq: 0 cons ; /* @effect mkq: A == [ A ] +CONS requires lookup defs 0 = some [] @by-axiom "pin: flagged sequence construction admitted" */
+
+useq: mkq eval ; /* @effect useq: A == A +CONS requires lookup defs 0 = some [] */
+
+composew: dup ; /* @effect composew: [..F -- ..S] [..S -- ..T] == [..F -- ..T] +CONS @by-axiom "pin: compose exact +CONS statement elaborates" */
+
+printw: putc ; /* @effect printw: N == +IO @by-axiom "pin: printing admitted, IO trace not modeled" */
+
+useiow: printw ; /* @effect useiow: N == +IO @by-axiom "pin: +IO cascade caller admitted" */

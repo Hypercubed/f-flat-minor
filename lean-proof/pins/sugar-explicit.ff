@@ -1,0 +1,9 @@
+/* Task 4.1 pin (W3b): sugar vs explicit spelling of the same
+   contract. Both spellings must prove through the new checker,
+   elaborating to the same theorem. `myzero_sugar` states the
+   contract with coercion sugar (`N=0`); `myzero_explicit` states
+   the identical contract with an explicit ensures clause. */
+
+myzero_sugar: 0 = ; /* @effect myzero_sugar: N == N=0 */
+
+myzero_explicit: 0 = ; /* @effect myzero_explicit: N == F ensures F = if N = 0 then 1 else 0 */

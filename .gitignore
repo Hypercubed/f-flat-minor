@@ -20,11 +20,7 @@ rust/target/*
 */node_modules/*
 *.vsix
 __pycache__/
-.kilo
-.kiro
 .agent
-
-openspec
 
 # Local agent session bundles; keep only the README tracked.
 .agents/sessions/*

@@ -9,11 +9,11 @@
  * for reduced positive ratios satisfying 0 <= u < v.
  */
 
-__u2_newp: /* u² p q odd v² */
-  [ atan_shared_over3 ] dip /* u² p q odd u² v² */
+__u2_newp:
+  [ atan_shared_over3 ] dip /* @snapshot U2 P Q O U2 V2 */
   dup
   [ [ dig [ * * ] dip ] dip * swap + ] dip /* u² q*v²+p*odd*u² v² */
-; /* u² p q odd v² __u2_newp == u² p' v² */
+; /* @effect __u2_newp: U2 P Q O V2 == U2 P2 V2 ensures P2 = Q*V2+P*(O*U2) */
 
 __tail_loop:
   over positive?
@@ -31,18 +31,18 @@ __tail_loop:
     [nip] dip
   ]
   branch
-; /* u v u2 p q odd v2 __tail_loop == u v p q */
+; /* @effect __tail_loop: U V U2 P Q ODD V2 == U V P Q @by-axiom "recursive countdown by 2 on ODD; atanh-series proof unproven" */
 
 __parts:
   atan_shared_odd_from_precision
   atan_shared_seed_taylor_state
   __tail_loop
   atan_shared_scale_tail_result
-; /* n u v __parts == p q */
+; /* @effect __parts: N U V == P Q @by-axiom "Taylor-series value unproven" */
 
 _atanh__core_scaled:
   rot
   dup
   [ rot __parts ] dip
   p/q*S
-; /* n u v _atanh__core_scaled == ⌊10^n*atanh(u/v)⌋ for reduced positive ratios */
+; /* @effect _atanh__core_scaled: N U V == ⌊10^N * atanh(U/V)⌋₀ requires 0 <= U ∧ 0 < V ∧ 5*U <= 2*V ∧ 0 <= N @by-axiom "term-count defect fixed; proof discharge blocked by parked tail-loop machinery" */ /* n u v _atanh__core_scaled == ⌊10^n*atanh(u/v)⌋ for reduced positive ratios */

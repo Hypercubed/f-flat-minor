@@ -1,0 +1,3 @@
+/* Pin: `/` outside ⌊...⌋₀ is real division and must be rejected as an
+   unfloored real output rather than silently truncating. */
+divu: / ; /* @effect divu: A B == A/B requires B != 0 else ERROR */

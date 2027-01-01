@@ -1,0 +1,28 @@
+/* Sealed-definitions stage 2 parse pins (emitter-level): unknown
+   `@ruleset` names, malformed `@ruleset` placement, duplicate
+   clauses, `@unfolding` rejection (design D8), duplicate/malformed
+   `fbm_ruleset` declarations, and an unknown snapshot `@ruleset`
+   are clean problems naming the effect/snapshot and line, with no
+   theorem emitted for the offending word. `controlw` is the
+   well-formed control and must still emit. */
+
+/* @lean
+theorem pin_cube (n : Int) : n * (n * n) = n ^ 3 := by ring
+fbm_ruleset pin_cube_rules [pin_cube]
+fbm_ruleset pin_cube_rules [pin_cube]
+fbm_ruleset broken_rules
+*/
+
+controlw: dup ; /* @effect controlw: A == A A */
+
+unknownw: dup ; /* @effect unknownw: A == A A @ruleset no_such_rules */
+
+unfoldw: dup ; /* @effect unfoldw: A == A A @unfolding dupProg */
+
+latew: dup ; /* @effect latew: A == A A @by-proof fbm_verify @ruleset pin_cube_rules */
+
+dupw: dup ; /* @effect dupw: A == A A @ruleset pin_cube_rules @ruleset pin_cube_rules */
+
+junkw: dup ; /* @effect junkw: A == A A @ruleset pin_cube_rules ensures True */
+
+snapw: dup /* @snapshot A A @ruleset no_such_rules */ drop ; /* @effect snapw: A == A */

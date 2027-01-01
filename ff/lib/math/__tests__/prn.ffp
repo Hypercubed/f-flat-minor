@@ -1,4 +1,4 @@
-.import ../prn.ffp
+.import ../print.ffp
 .import ../pi.ffp
 .import ../../string/string.ffp
 .import ../exp.ffp

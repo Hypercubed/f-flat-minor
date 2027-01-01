@@ -1,0 +1,39 @@
+/* Sealed-definitions pin (CodeRabbit review of PR #89): the
+   `tryArithUnfold` / `tryNeGuard` side-goal suffixes must use
+   the sealed simp set, not ambient `simp_all`. The model
+   `ilog2 N` is the length of a reversed-twice range, so closing
+   either goal needs `List.reverse_reverse` + `List.length_range`
+   -- global `@[simp]` lemmas outside the default ruleset.
+   Ambiently all four words prove (the helpers' unrestricted
+   `simp_all` suffix closes the side goals). Sealed:
+   `listlen` (Eq helper `ilog2_eq` in its allowance via
+   `@ruleset`, but no reverse/length lemmas) and `neguard`
+   (`Ne` helper `ilog2_ne` likewise) must FAIL, while the
+   identical `listlen2` / `neguard2` with
+   `@ruleset pin_rev_rules` widening the sealed simp set prove.
+   Expected sealed exit code 1 — `listlen` and `neguard`
+   intentionally fail. */
+
+/* @lean
+def ilog2 (n : Int) : Int :=
+  (((List.range n.toNat).reverse.reverse).length : Int)
+theorem ilog2_eq (n : Int) :
+    ilog2 n =
+      (((List.range n.toNat).reverse.reverse).length : Int) := rfl
+fbm_ruleset pin_ilog2_rules [ilog2_eq]
+fbm_ruleset pin_rev_rules [List.reverse_reverse, List.length_range]
+theorem ilog2_ne (n : Int)
+    (h : ((List.range n.toNat).reverse.reverse).length = n.toNat)
+    (hn : 0 < n) : ilog2 n ≠ 0 := by
+  rw [ilog2_eq, h]
+  omega
+fbm_ruleset pin_ne_rules [ilog2_ne]
+*/
+
+listlen: dup drop ; /* @effect listlen: N == M when 0 <= N ensures M <= ilog2(N) ∧ ilog2(N) <= M ∧ M = N @ruleset pin_ilog2_rules */
+
+listlen2: dup drop ; /* @effect listlen2: N == M when 0 <= N ensures M <= ilog2(N) ∧ ilog2(N) <= M ∧ M = N @ruleset pin_ilog2_rules @ruleset pin_rev_rules */
+
+neguard: dup drop ; /* @effect neguard: N == M when 0 < N ensures M = N ∧ ilog2(N) != 0 @ruleset pin_ne_rules */
+
+neguard2: dup drop ; /* @effect neguard2: N == M when 0 < N ensures M = N ∧ ilog2(N) != 0 @ruleset pin_ne_rules @ruleset pin_rev_rules */

@@ -1,0 +1,15 @@
+# Design: effect-capability-flags
+
+## Decisions
+
+- D1: Explicit capability, not uniform extension. Append-only defs plus no redefinition makes lookup stability the invariant, but weakening every postcondition to extension broke unflagged automation and core proven count. Only words that actually construct quotations (or call words that do) declare `+CONS`; unflagged effects keep `d' = defs` byte-for-byte in statement shape.
+- D2: Syntax is a `+FLAG` prefix immediately after `word:` on the `@effect` line, before the stack picture: `@effect compose: +CONS [..F -- ..S] [..S -- ..T] == [..F -- ..T]`. Flags require the prefix form. Known flags are `+CONS`, `+IO`, `+QUEUE`; unknown or duplicated flags are emitter problems.
+- D3: `+CONS` semantics: postcondition defs conjunct is extension (`∃ extra : Defs, d' = defs ++ extra`) instead of equality, via the existing macro `grow`/`exactgrow` kind flags (internal spelling unchanged). `DefsExt` (refl/trans) and `lookup_ext` (appending bodies never changes an existing lookup) are the named lemmas; extension-composition automation (`Spec.seqExt`, contract transport) is gated on extension posts so unflagged proof paths do not move.
+- D4: Cascade rule: a caller of a `+CONS` word or of `cons` declares `+CONS` on each effect. The emitter checks the transitive definition token graph (quotation-literal mentions count — conservative: building a quotation that mentions a constructor is treated as using the capability) and reports violations as problems with no theorem emitted. Quotation body contracts are unchanged: a slot body still pins `d' = defs`, so evaluating an input quotation is not itself a `+CONS` use.
+- D5: Sequence/code-slot output no longer infers growth. It requires `+CONS`; missing flag is an emitter error. This makes the old implicit grow visible at the annotation.
+- D6: `+IO` (print/put/read/write/open/close/exit/rand/clock: the word may perform IO, so acts/input/oracle posts may change) and `+QUEUE` (net queue growth: queue post is extension rather than `q' = qq`) are specified as capability flags with the same syntax and cascade shape, but not implemented in this change: neither is the defs-extension mechanism (`+IO` needs a trace post, `+QUEUE` a queue-extension post with frame discipline), so the emitter rejects them as specified-but-not-implemented rather than silently ignoring them.
+- D7: `+CONS` does not combine with `ERROR`/`io`/`exit` statement kinds (macro kind flags are mutually exclusive); the emitter reports the combination. The `cons` primitive declares `+CONS` and keeps its exact appended-body statement; `eval`/`?` reject `+CONS` (their body contract pins defs equality).
+
+## Risks
+
+Composition through an existential extension midpoint is the hard part: downstream proven words (`length`/`emptyq?`/`sum`/`product`, `foldl!`) must keep closing with `+CONS` posts, or the exact blocker is reported and proven count must not drop. Cascade annotation breadth is bounded by the token graph; false positives from quotation mentions are accepted as conservative capability declaration.

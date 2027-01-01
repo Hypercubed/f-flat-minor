@@ -215,6 +215,9 @@ Deno.test(".load does not apply import privacy mangling", () => {
 
   assertMatch(output, /__lib_private_ffp_[a-z0-9]+__hidden:/);
   assertStringIncludes(output, "__loaded: __loaded [__loaded]");
+  assertStringIncludes(output, "/* @ff-load-begin /proj/app/lib/loaded.ffp */");
+  assertStringIncludes(output, "/* @ff-load-end /proj/app/lib/loaded.ffp */");
+  assert(!output.includes("/* @ff-file-begin /proj/app/lib/loaded.ffp */"));
 });
 
 Deno.test("different imported files get distinct prefixes even when sanitized paths collide", () => {
