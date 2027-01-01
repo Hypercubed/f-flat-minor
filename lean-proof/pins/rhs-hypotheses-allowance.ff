@@ -6,4 +6,4 @@
 /* @lean
 theorem pin_pos_lemma (n : Int) : 0 < n + 1 ∨ n < 0 := by omega
 */
-alloww: dup ; /* @effect alloww: N == N N ensures pin_pos_lemma N */
+alloww: dup ; /* @effect alloww: N == N N ensures (0 < N + 1 ∨ N < 0) ∧ pin_pos_lemma N = pin_pos_lemma N */

@@ -1003,6 +1003,97 @@ def _clause_idents(text):
     return out
 
 
+def _clause_free_idents(text):
+    """Free identifier heads in raw Lean clause text, scope-aware:
+    names bound by a `∀`/`∃`/`fun` binder are local only inside
+    that binder's scope (to the closing paren of the enclosing
+    group, or end of text at top level), so a free occurrence of
+    the same name outside the scope is still reported. Binder
+    types contribute their own free idents (earlier binders in
+    the same binder list are in scope there). Consecutive
+    separate binders (`∀ (R0 : Stack) (qq0 : Stack), ...`) and
+    grouped binders (`∀ (R0 qq0 : Stack), ...`) both bind."""
+    refs = []
+    # scope stack: (names, paren depth at which scope opened)
+    scopes = []
+    depth = 0
+    i, n = 0, len(text)
+    ident_re = re.compile(
+        r"[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*")
+
+    def bound(name):
+        return any(name in names for names, _ in scopes)
+
+    def add_ref(name):
+        if not bound(name.split(".")[0]):
+            refs.append(name)
+            if "." in name:
+                refs.append(name.split(".")[0])
+
+    while i < n:
+        c = text[i]
+        if c in "([{":
+            depth += 1
+            i += 1
+            continue
+        if c in ")]}":
+            depth -= 1
+            scopes = [(names, d) for names, d in scopes if d <= depth]
+            i += 1
+            continue
+        m = ident_re.match(text, i)
+        if c in "∀∃" or (m and m.group(0) == "fun"
+                         and not bound("fun")):
+            is_fun = c not in "∀∃"
+            j = i + (3 if is_fun else 1)
+            # Parse binder list up to top-level `,` (∀/∃) or `=>`.
+            names = []
+            d = 0
+            seg_start = j
+            while j < n:
+                cj = text[j]
+                if cj in "([{":
+                    d += 1
+                elif cj in ")]}":
+                    if d == 0:
+                        break
+                    d -= 1
+                elif d == 0 and (cj == "," and not is_fun):
+                    break
+                elif d == 0 and is_fun and text.startswith("=>", j):
+                    break
+                j += 1
+            seg = text[seg_start:j]
+            # Binder names: idents before `:` in each parenthesized
+            # group, or bare idents in an unbracketed list; type
+            # idents (after `:`) are free refs modulo earlier names.
+            earlier = set()
+            for gm in re.finditer(r"\(([^()]*)\)|([^()]+)", seg):
+                grp = gm.group(1) if gm.group(1) is not None \
+                    else gm.group(2)
+                if ":" in grp:
+                    lhs, rhs = grp.split(":", 1)
+                    for t in ident_re.findall(rhs):
+                        if t.split(".")[0] not in earlier:
+                            add_ref(t)
+                    grp_names = [t for t in ident_re.findall(lhs)
+                                 if "." not in t]
+                else:
+                    grp_names = [t for t in ident_re.findall(grp)
+                                 if "." not in t]
+                names.extend(grp_names)
+                earlier.update(grp_names)
+            scopes.append((set(names), depth))
+            i = j + (2 if is_fun and text.startswith("=>", j) else 1)
+            continue
+        if m:
+            add_ref(m.group(0))
+            i = m.end()
+            continue
+        i += 1
+    return refs
+
+
 def _check_lean_safe(body, where):
     m = _FORBIDDEN_LEAN_RE.search(_lean_strip_comments(body))
     if m:
@@ -3335,22 +3426,11 @@ class Effect:
             segment effects legitimately reference outer-effect
             variables their segment picture does not bind), while
             reserved bound-object names are always checked."""
-            refs = _clause_idents(text)
-            # Names bound inside the clause itself (∀/∃/fun
-            # binders, e.g. restating an hbody contract with its
-            # R0/qq0) are local, not unbound references.
-            local = set()
-            for bm in re.finditer(
-                    r"(?:∀|∃)\s*\(([^():]+):", text):
-                local.update(bm.group(1).split())
-            for bm in re.finditer(
-                    r"(?:∀|∃)\s+([A-Za-z_][A-Za-z0-9_']*)\s*[,]", text):
-                local.add(bm.group(1))
-            for bm in re.finditer(r"\bfun\s+([^=]+)=>", text):
-                local.update(
-                    t for t in bm.group(1).split()
-                    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", t))
-            refs = [r for r in refs if r not in local]
+            # Scope-aware: binder-local names (∀/∃/fun, e.g.
+            # restating an hbody contract with its R0/qq0) are
+            # not unbound references inside their scope, but a
+            # free occurrence outside it still is.
+            refs = _clause_free_idents(text)
             for r in refs:
                 if _RESERVED_BOUND_RE.match(r) and r not in bound_all:
                     self.problem(
@@ -3373,8 +3453,14 @@ class Effect:
             return refs
 
         public = not self.name.startswith("_")
+        # Existing input/generated binder names, before named
+        # hypotheses join: a hypothesis named e.g. `hbody` must
+        # collide with the generated body-contract binder, not
+        # be subtracted away as a named hypothesis itself.
+        existing_binders = (input_bound | output_bound | out_idents
+                            | {"rest"})
         for hname, prop in self.named_hyps:
-            if hname in bound_all - {h for h, _ in self.named_hyps}:
+            if hname in existing_binders:
                 return self.problem(
                     f"named hypothesis {hname} collides with a bound "
                     f"name of this effect; rename the hypothesis")

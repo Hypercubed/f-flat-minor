@@ -535,8 +535,11 @@ def scan_named_hypotheses(sources):
             word, _core = _effect_word(core_raw)
             if not word or word.startswith("_"):
                 continue
+            # `requires`/`when` are aliases in the emitter's
+            # clause parser; gate both spellings.
             for hm in re.finditer(
-                    r"\brequires\s+(h[A-Za-z0-9][A-Za-z0-9_']*)\s*:",
+                    r"\b(?:requires|when)\s+"
+                    r"(h[A-Za-z0-9][A-Za-z0-9_']*)\s*:",
                     body):
                 out.append((rel, word, hm.group(1)))
     return out
@@ -562,11 +565,52 @@ def check_named_hypotheses(failures, sources=None, witnesses=None):
                 f"satisfiability witness; register a discharging "
                 f"pin caller in NAMED_HYP_WITNESSES or admit the "
                 f"word @by-axiom instead")
-    for key in witnesses:
+    for key, witness in witnesses.items():
         if key not in found:
             failures.append(
                 f"named-hypotheses: stale witness registration "
                 f"{key} -- no such public named hypothesis in ff/lib")
+            continue
+        # Validate the witness itself, not just its key: the pin
+        # file and caller exist, the caller composes through the
+        # word (not an admission), and it discharges the named
+        # obligation sealed (ambient peeling would not count).
+        rel, word, hyp = key
+        pin_name, caller = witness
+        pin_path = HERE / pin_name
+        if not pin_path.is_file():
+            failures.append(
+                f"named-hypotheses: witness for {word}.{hyp} "
+                f"names missing pin file {pin_name}")
+            continue
+        pin_text = pin_path.read_text(errors="ignore")
+        cm = re.search(rf"^{re.escape(caller)}:\s*(.*?);\s*/\*\s*"
+                       rf"@effect\s+{re.escape(caller)}:(.*?)\*/",
+                       pin_text, re.M | re.S)
+        if not cm:
+            failures.append(
+                f"named-hypotheses: witness caller {caller} for "
+                f"{word}.{hyp} not found in {pin_name}")
+            continue
+        if not re.search(rf"\b{re.escape(word)}\b", cm.group(1)):
+            failures.append(
+                f"named-hypotheses: witness caller {caller} does "
+                f"not call {word}; it cannot discharge {hyp}")
+            continue
+        if re.search(r"@(by-axiom|by-shape)\b", cm.group(2)):
+            failures.append(
+                f"named-hypotheses: witness caller {caller} is "
+                f"admitted; a witness must prove without admission")
+            continue
+        proc = subprocess.run(
+            [*CHECK, str(pin_path)], capture_output=True,
+            text=True, cwd=ROOT,
+            env=dict(os.environ, FBM_SEALING_ENFORCE="1"))
+        out = proc.stdout + proc.stderr
+        if not has_ok(out, caller):
+            failures.append(
+                f"named-hypotheses: witness caller {caller} does "
+                f"not discharge {word}.{hyp} sealed\n{out}")
     return found
 
 
@@ -1107,12 +1151,34 @@ def main():
         if not has_ok(out, word):
             failures.append(
                 f"rhs-hypotheses-undischarged: {word} must prove\n{out}")
-    for needle in ("undischarged named hypothesis",
-                   "0 < N", "a < a", "never silently assumed"):
-        if needle not in out:
+    # Each caller independently: its own `not ok` line and its
+    # own diagnostic block (lines until the next TAP result), so
+    # one caller's diagnostic cannot satisfy the other's.
+    blocks = {}
+    cur = None
+    for ln in out.splitlines():
+        tm = re.match(r"(?:not )?ok \d+ - ([A-Za-z0-9_?]+):", ln)
+        if tm:
+            cur = tm.group(1)
+            blocks.setdefault(cur, []).append(ln)
+        elif cur is not None:
+            blocks[cur].append(ln)
+    for word, needles in (
+            ("anyposw", ("undischarged named hypothesis", "0 < N",
+                         "never silently assumed")),
+            ("usevacw", ("undischarged named hypothesis", "a < a",
+                         "never silently assumed"))):
+        block = "\n".join(blocks.get(word, []))
+        if not re.search(rf"^not ok \d+ - {word}:", block, re.M):
             failures.append(
-                "rhs-hypotheses-undischarged: failure must name "
-                f"the undischarged hypothesis ({needle!r})\n{out}")
+                f"rhs-hypotheses-undischarged: {word} must have "
+                f"its own not-ok result\n{out}")
+        for needle in needles:
+            if needle not in block:
+                failures.append(
+                    f"rhs-hypotheses-undischarged: {word} failure "
+                    f"must name its undischarged hypothesis "
+                    f"({needle!r})\n{out}")
     gate_failures = []
     check_named_hypotheses(
         gate_failures,
@@ -1126,6 +1192,44 @@ def main():
         failures.append(
             "rhs-hypotheses: witness gate must reject an "
             f"unwitnessed public named hypothesis\n{gate_failures}")
+    # `when` alias is gated too, and a registered witness is
+    # validated (missing pin file / non-discharging caller fail;
+    # the real oneposw witness discharges needposw.hpos sealed).
+    gate_failures = []
+    check_named_hypotheses(
+        gate_failures,
+        sources=[("ff/lib/pin/vac.ff",
+                  "vacw: dup ; /* @effect vacw: N == N N "
+                  "when hvac : 0 < N */")],
+        witnesses={})
+    if not any("vacw" in f and "hvac" in f for f in gate_failures):
+        failures.append(
+            "rhs-hypotheses: witness gate must gate the `when` "
+            f"alias\n{gate_failures}")
+    gate_failures = []
+    check_named_hypotheses(
+        gate_failures,
+        sources=[("ff/lib/pin/need.ff",
+                  "needposw: dup ; /* @effect needposw: N == N N "
+                  "requires hpos : 0 < N */")],
+        witnesses={("ff/lib/pin/need.ff", "needposw", "hpos"):
+                   ("no-such-pin.ff", "oneposw")})
+    if not any("missing pin file" in f for f in gate_failures):
+        failures.append(
+            "rhs-hypotheses: witness validation must reject a "
+            f"missing pin file\n{gate_failures}")
+    gate_failures = []
+    check_named_hypotheses(
+        gate_failures,
+        sources=[("ff/lib/pin/need.ff",
+                  "needposw: dup ; /* @effect needposw: N == N N "
+                  "requires hpos : 0 < N */")],
+        witnesses={("ff/lib/pin/need.ff", "needposw", "hpos"):
+                   ("rhs-hypotheses.ff", "oneposw")})
+    if gate_failures:
+        failures.append(
+            "rhs-hypotheses: valid witness oneposw must pass "
+            f"validation\n{gate_failures}")
 
     # Laundering / +IO draw / unbound bound-object rejections.
     proc = subprocess.run(
@@ -1140,13 +1244,15 @@ def main():
             "draww: named hypothesis hdraw on a +IO effect is "
             "rejected while the IO trace is unmodeled",
             "unboundw: named hypothesis hbad references 'hbodyC'",
-            "outbodyw: named hypothesis hout references 'out_body'"):
+            "outbodyw: named hypothesis hout references 'out_body'",
+            "shadoww: named hypothesis hbody collides with a "
+            "bound name"):
         if needle not in out:
             failures.append(
                 f"rhs-hypotheses-rejected: missing {needle!r}\n{out}")
     for word in ("launderw_effect", "internalw_effect",
                  "draww_effect", "unboundw_effect",
-                 "outbodyw_effect"):
+                 "outbodyw_effect", "shadoww_effect"):
         if word in proc.stdout:
             failures.append(
                 f"rhs-hypotheses-rejected: {word} emitted despite "
@@ -1154,10 +1260,10 @@ def main():
     if "fbm_effect controlw_effect controlwProg" not in proc.stdout:
         failures.append("rhs-hypotheses-rejected: @by-axiom control "
                         f"did not emit\n{out}")
-    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 5 problem(s)" \
+    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 6 problem(s)" \
             not in out:
         failures.append("rhs-hypotheses-rejected: expected 0 "
-                        f"theorems, 1 axiom, 5 problems\n{out}")
+                        f"theorems, 1 axiom, 6 problems\n{out}")
 
     # Contract-named helper lemma joins inferred allowance.
     proc = subprocess.run(

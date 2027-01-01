@@ -12,4 +12,5 @@ internalw: [1] eval ; /* @effect internalw: N == N requires hlit : lookup defs l
 draww: dup ; /* @effect draww: N == B +IO requires hdraw : 0 < N @by-axiom "pin: draw hypothesis" */
 unboundw: dup ; /* @effect unboundw: [..R -- ..S] == ..S requires hbad : hbodyC = hbodyC */
 outbodyw: dup ; /* @effect outbodyw: N == N requires hout : lookup defs 0 = some out_body ∧ 0 < N */
+shadoww: eval ; /* @effect shadoww: ..R [..R -- ..S] == ..S requires hbody : 0 < 1 */
 controlw: dup ; /* @effect controlw: N == N N @by-axiom "pin: control" */

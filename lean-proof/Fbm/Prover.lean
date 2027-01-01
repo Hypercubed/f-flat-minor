@@ -4613,6 +4613,15 @@ def FbmVerify.groundBodyGoal (g : MVarId) : TacticM Bool := do
     `false`. -/
 def FbmVerify.dischargeSideGoals (gs : List MVarId)
     (needsDischarge : Bool) : TacticM Bool := do
+  -- Per-attempt lifecycle: an undischarged-hypothesis diagnostic
+  -- belongs to this candidate attempt only. Reset here (and at
+  -- each candidate in `tryAutoCallee`, cleared on commit and in
+  -- `FbmVerify.run`'s finally) so a stale name from an earlier
+  -- candidate/goal never leaks into a later failure message.
+  -- A failed attempt's diagnostic survives its rollback until
+  -- the next attempt resets it, which is what the sealed-head
+  -- error reads.
+  fbmUndischargedHypRef.set none
   -- Ground the arm's binders first: a decided arm's flag
   -- binder (`B` in `or_else: A [A -- B] Q == 1 requires
   -- B != 0`) is determined neither by the goal pre nor post,
@@ -4888,6 +4897,7 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
           | _ => isDefEq lp prog
       catch _ => pure false
       if !same then continue
+      fbmUndischargedHypRef.set none
       let t : Term ← `(term| $(mkIdent d))
       -- Under an induction hypothesis a branch candidate skips
       -- the strict attempt: its `fbm_side_close` nested verify
@@ -4908,7 +4918,9 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
             FbmVerify.dischargeSideGoals (← getGoals)
               needsDischarge
           catch _ => return false
-        if ok then return true
+        if ok then
+          fbmUndischargedHypRef.set none
+          return true
       -- If-then post reconciliation (sealed-definitions stage
       -- 1): direct `apply` fails when the callee effect post is
       -- an `if`-then picture that does not unify with the goal
@@ -4917,7 +4929,9 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
       -- pre picture instead of peeling the callee; atomic
       -- rollback to the paths below on any failure.
       if !branchUnderIH then
-        if ← FbmVerify.tryAutoCalleeConseq d then return true
+        if ← FbmVerify.tryAutoCalleeConseq d then
+          fbmUndischargedHypRef.set none
+          return true
       -- Quotation-body callees (`seq`, `times`, `loop`, ...): the
       -- strict attempt cannot close the `∀ X R qr, Spec body ..`
       -- hypothesis plus the post-reconciliation goal in one
@@ -4989,7 +5003,9 @@ def FbmVerify.tryAutoCallee (auto : Array Name)
               needsDischarge
           return hasBody && allOk
         catch _ => return false
-      if okBody then return true
+      if okBody then
+        fbmUndischargedHypRef.set none
+        return true
     return false
   catch _ => return false
 
@@ -5951,12 +5967,14 @@ def FbmVerify.runInner (_deps : Array Term)
     the outer set. -/
 def FbmVerify.run (_deps : Array Term)
     (allowance : Option (Array Name) := none) : TacticM Unit := do
+  let prevHyp ← fbmUndischargedHypRef.get
   fbmUndischargedHypRef.set none
   let prev ← fbmSealedSimpRef.get
   try
     FbmVerify.runInner _deps allowance
   finally
     fbmSealedSimpRef.set prev
+    fbmUndischargedHypRef.set prevHyp
 
 elab_rules : tactic
   | `(tactic| fbm_verify) => FbmVerify.run #[]
