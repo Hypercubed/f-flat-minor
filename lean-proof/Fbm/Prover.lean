@@ -1079,6 +1079,244 @@ theorem Spec.pow {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs}
   exact ⟨1, (A ^ B.toNat) :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
     by intro inp1 orc1; simp [execQ, step, hlt]⟩
 
+/-- Verified rewrite optimizations: TS compiler peephole rules
+    (`typescript/core/src/optimizer.ts`) proven as `Spec` lemmas
+    over the `Fbm.Interp` semantics, so automation composes
+    through the sequence in one step and each optimizer rule
+    carries a machine-checked soundness statement. Deferred
+    rules (opcode/defs identity: `0 eval`, quotation rules;
+    IO/oracle: clock/rand drop; inlining) are documented in
+    the verified-rewrite-optimizations OpenSpec change.
+    `land_comm`/`lor_comm` below are the equation lemmas the
+    swap-commutativity rewrites and the sealed ruleset use. -/
+theorem land_comm (a b : Int) : land a b = land b a := by
+  unfold land
+  by_cases ha : 0 ≤ a <;> by_cases hb : 0 ≤ b <;>
+    simp [ha, hb, Nat.and_comm, Nat.or_comm]
+
+theorem lor_comm (a b : Int) : lor a b = lor b a := by
+  unfold lor
+  rw [land_comm]
+
+theorem land_neg_one (a : Int) : land a (-1) = a := by
+  unfold land
+  by_cases h : 0 ≤ a <;> simp [h] <;> omega
+
+theorem lor_zero (a : Int) : lor a 0 = a := by
+  unfold lor
+  rw [show (-0 - 1 : Int) = -1 by norm_num, land_neg_one]
+  omega
+
+theorem shl_zero (a : Int) : shl a 0 = a := by simp [shl]
+
+theorem shr_zero (a : Int) : shr a 0 = a := by simp [shr]
+
+theorem tdiv_one (a : Int) : tdiv a 1 = a := by
+  unfold tdiv tmod
+  by_cases h : a < 0 <;> simp [h, show ∀ n : Nat, Nat.mod n 1 = 0 from fun n => Nat.mod_one n]
+
+theorem Spec.swap_swap {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.swap, Tok.swap]
+    (fun s q _ _ acts' defs' => s = B :: A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = B :: A :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, B :: A :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step]⟩
+
+theorem Spec.dup_drop {A : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.dup, Tok.drop]
+    (fun s q _ _ acts' defs' => s = A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = A :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, A :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step]⟩
+
+theorem Spec.qpush_qpull {A : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.qpush, Tok.qpull]
+    (fun s q _ _ acts' defs' => s = A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = A :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, A :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step]⟩
+
+theorem Spec.lnot_lnot {A : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.lnot, Tok.lnot]
+    (fun s q _ _ acts' defs' => s = A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = A :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, A :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step]⟩
+
+theorem Spec.push_drop {A : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.push A, Tok.drop]
+    (fun s q _ _ acts' defs' => s = R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step]⟩
+
+theorem Spec.push_zero_add {A : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.push 0, Tok.add]
+    (fun s q _ _ acts' defs' => s = A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = A :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, A :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step]⟩
+
+theorem Spec.push_zero_sub {A : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.push 0, Tok.sub]
+    (fun s q _ _ acts' defs' => s = A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = A :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, A :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step]⟩
+
+theorem Spec.push_one_mul {A : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.push 1, Tok.mul]
+    (fun s q _ _ acts' defs' => s = A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = A :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, A :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step]⟩
+
+theorem Spec.push_zero_lor {A : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.push 0, Tok.lor]
+    (fun s q _ _ acts' defs' => s = A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = A :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, A :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step, lor_zero]⟩
+
+theorem Spec.push_zero_shl {A : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.push 0, Tok.shl]
+    (fun s q _ _ acts' defs' => s = A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = A :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, A :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step, shl_zero]⟩
+
+theorem Spec.push_zero_shr {A : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.push 0, Tok.shr]
+    (fun s q _ _ acts' defs' => s = A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = A :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, A :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step, shr_zero]⟩
+
+theorem Spec.push_one_pow {A : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.push 1, Tok.pow]
+    (fun s q _ _ acts' defs' => s = A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = A :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, A :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step, pow_one]⟩
+
+theorem Spec.push_one_div {A : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.push 1, Tok.div]
+    (fun s q _ _ acts' defs' => s = A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = A :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, A :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step, tdiv_one]⟩
+
+theorem Spec.swap_add {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.swap, Tok.add]
+    (fun s q _ _ acts' defs' => s = B :: A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = (A + B) :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, (A + B) :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step, Int.add_comm]⟩
+
+theorem Spec.swap_mul {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.swap, Tok.mul]
+    (fun s q _ _ acts' defs' => s = B :: A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = (A * B) :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, (A * B) :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step, Int.mul_comm]⟩
+
+theorem Spec.swap_land {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.swap, Tok.land]
+    (fun s q _ _ acts' defs' => s = B :: A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = (_root_.land A B) :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, (_root_.land A B) :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step, land_comm]⟩
+
+theorem Spec.swap_lor {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.swap, Tok.lor]
+    (fun s q _ _ acts' defs' => s = B :: A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = (_root_.lor A B) :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, (_root_.lor A B) :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step, lor_comm]⟩
+
+theorem Spec.swap_eq {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.swap, Tok.eq]
+    (fun s q _ _ acts' defs' => s = B :: A :: R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = (if A = B then 1 else 0) :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, (if A = B then 1 else 0) :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step, eq_comm]⟩
+
+theorem Spec.push_dup {A : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.push A, Tok.dup]
+    (fun s q _ _ acts' defs' => s = R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = A :: A :: R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, A :: A :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step]⟩
+
+/-- `depth drop` is identity only at exact stack (`depth`
+    observes the whole stack, so no framed `Spec`). -/
+theorem SpecExact.depth_drop {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    SpecExact [Tok.depth, Tok.drop]
+    (fun s q _ _ acts' defs' => s = R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  exact ⟨2, R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
+    by intro inp1 orc1; simp [execQ, step]⟩
+
 /-- `SpecErr` leaves for the three guarded prims: with the
     guard holding (zero divisor / negative exponent) the
     single token fails. `clr`/`depth`/`print`/`empty?` use
@@ -4051,6 +4289,10 @@ def FbmVerify.defaultRuleset : Array Name :=
     `sub_self, `sub_zero, `zero_sub, `add_zero, `neg_neg,
     `abs_neg, `Int.cast_one, `Int.cast_neg, `Int.toNat_natCast,
     `ite_mul, `MulZeroClass.zero_mul, `implies_true,
+    -- Verified rewrite equation lemmas (TS optimizer rules):
+    -- algebraic identities for postcondition reconciliation.
+    `lor_zero, `land_neg_one, `shl_zero, `shr_zero, `tdiv_one,
+    `land_comm, `lor_comm,
     `Nat.sub_eq_zero_of_le, `add_tsub_cancel_right]
 
 /-- Named simplification rulesets (sealed-definitions design D4,
@@ -5604,6 +5846,21 @@ def FbmVerify.runInner (_deps : Array Term)
   let autoCallees := match allowance with
     | none => autoCallees
     | some _ => autoCallees.filter allowCallees.contains
+  -- (`Spec.push_dup` is proven but not a candidate: its
+  -- pre/post shape commits a wrong instantiation in
+  -- automation; peeling push/dup already closes those goals.)
+  -- Verified rewrite lemmas are prover-internal candidates in
+  -- both modes (like primitive head lemmas, they bypass the
+  -- sealed allowance: composing through them unfolds no
+  -- definition).
+  let autoCallees := autoCallees ++
+    #[`Spec.swap_swap, `Spec.dup_drop, `Spec.qpush_qpull,
+      `Spec.lnot_lnot, `Spec.push_drop, `Spec.push_zero_add,
+      `Spec.push_zero_sub, `Spec.push_one_mul, `Spec.push_zero_lor,
+      `Spec.push_zero_shl, `Spec.push_zero_shr, `Spec.push_one_pow,
+      `Spec.push_one_div, `Spec.swap_add, `Spec.swap_mul,
+      `Spec.swap_land, `Spec.swap_lor, `Spec.swap_eq,
+      `SpecExact.depth_drop]
   let (autoIndex, autoUnknown) ← FbmVerify.indexSpecThms autoCallees
   -- One pass over the current main goal. Returns true on progress.
   -- Single focus (no round-robin): every head lemma consumes its

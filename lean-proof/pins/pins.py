@@ -980,6 +980,18 @@ def main():
         failures.append("assume-clause-rejected: expected 0 "
                         f"theorems, 1 axiom, 2 problems\n{out}")
 
+    # Verified rewrites (verified-rewrite-optimizations): TS
+    # optimizer peephole rules proven as Spec lemmas; every pin
+    # word (identity, algebraic, swap-commutativity, mid-chain)
+    # proves through automation.
+    rc, out = run_pin("verified-rewrites.ff")
+    if rc != 0 or "not ok" in out:
+        failures.append("verified-rewrites: pin must prove "
+                        f"(rc {rc})\n{out}")
+    if "# proven 21, assumed 0, primitives 34" not in out:
+        failures.append("verified-rewrites: counts drifted "
+                        f"\n{out}")
+
     # Sequence-slot elaboration (sequence-slot change): output
     # `[..EXPR]` emits existential code + lookup/body ensures with
     # the grow flag; map/filter models name Fbm.mapFn/filterFn;

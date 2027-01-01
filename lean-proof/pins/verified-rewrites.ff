@@ -1,0 +1,28 @@
+/* Verified-rewrite pins: TS optimizer peephole rules proven as
+   Spec lemmas (Spec.swap_swap etc.) and wired as prover-internal
+   candidates. Every word here must prove through automation,
+   including mid-chain identity sequences. Deferred rules
+   (0 eval, clock/rand drop, inlining) are documented in the
+   verified-rewrite-optimizations OpenSpec change. */
+
+ssw: swap swap ; /* @effect ssw: A B == A B */
+ddw: dup drop ; /* @effect ddw: A == A */
+qqw: q< q> ; /* @effect qqw: A == A */
+nnw: ~ ~ ; /* @effect nnw: A == A */
+pdw: 5 drop ; /* @effect pdw: A == A */
+zaw: 0 + ; /* @effect zaw: A == A */
+zsw: 0 - ; /* @effect zsw: A == A */
+omw: 1 * ; /* @effect omw: A == A */
+zow: 0 | ; /* @effect zow: A == A */
+zshlw: 0 << ; /* @effect zshlw: A == A */
+zshrw: 0 >> ; /* @effect zshrw: A == A */
+opw: 1 ^ ; /* @effect opw: A == A */
+odw: 1 / ; /* @effect odw: A == A */
+saw: swap + ; /* @effect saw: A B == A+B */
+smw: swap * ; /* @effect smw: A B == A*B */
+sandw: swap & ; /* @effect sandw: A B == A&B */
+sorw: swap | ; /* @effect sorw: A B == A|B */
+seqw2: swap = ; /* @effect seqw2: A B == A=B */
+dpdw: depth drop ; /* @effect dpdw: A == A */
+midw: swap swap + ; /* @effect midw: A B == A+B */
+mid2w: dup drop swap swap ; /* @effect mid2w: A B == A B */
