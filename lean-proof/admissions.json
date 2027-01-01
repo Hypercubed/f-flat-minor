@@ -663,17 +663,6 @@
   "refs": []
  },
  {
-  "id": "ADM-066",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 4,
-  "word": "stack",
-  "clause": "by-axiom",
-  "effect": "stack: ..R == [..R] +CONS requires lookup defs 0 = some []",
-  "justification": "sequence-slot statement elaborates; repeated-cons construction proof pending",
-  "category": "prover-gap",
-  "refs": []
- },
- {
   "id": "ADM-076",
   "file": "ff/lib/seq/seq.ffp",
   "line": 21,
@@ -691,7 +680,7 @@
   "word": "map",
   "clause": "by-axiom",
   "effect": "map: [..A] [A -- B] == [..map([A -- B], ..A)] +CONS requires lookup defs 0 = some []",
-  "justification": "elementwise model statement elaborates; in discharged conditional on admitted stack; proof blocked on parked map! contract",
+  "justification": "elementwise model statement elaborates; in discharged clean; proof blocked on parked map! contract",
   "category": "callee-unproven",
   "refs": []
  },
@@ -702,7 +691,7 @@
   "word": "first",
   "clause": "by-axiom",
   "effect": "first: [H ..T] == H +CONS requires lookup defs 0 = some []",
-  "justification": "sequence-pattern statement elaborates; in discharged conditional on admitted stack; proof blocked on parked head! contract",
+  "justification": "sequence-pattern statement elaborates; in discharged clean; proof blocked on parked head! contract",
   "category": "callee-unproven",
   "refs": []
  },
@@ -713,7 +702,7 @@
   "word": "tail",
   "clause": "by-axiom",
   "effect": "tail: [H ..T] == [..T] +CONS requires lookup defs 0 = some []",
-  "justification": "sequence-slot statement elaborates; in discharged conditional on admitted stack; proof blocked on parked tail! contract",
+  "justification": "sequence-slot statement elaborates; in discharged clean; proof blocked on parked tail! contract",
   "category": "callee-unproven",
   "refs": []
  },
@@ -748,7 +737,7 @@
   "word": "filter",
   "clause": "by-axiom",
   "effect": "filter: [..A] [A -- B] == [..filter([A -- B], ..A)] +CONS requires lookup defs 0 = some []",
-  "justification": "selective model statement elaborates, predicate flag nonzero keeps element; in discharged conditional on admitted stack; proof blocked on parked filter! contract",
+  "justification": "selective model statement elaborates, predicate flag nonzero keeps element; in discharged clean; proof blocked on parked filter! contract",
   "category": "callee-unproven",
   "refs": []
  },
