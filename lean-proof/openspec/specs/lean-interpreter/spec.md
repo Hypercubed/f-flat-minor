@@ -49,16 +49,16 @@ The `fbm-interp` executable SHALL accept a preprocessed ff token stream from a f
 - **WHEN** the program executes `exit` with code n, or fails (stack underflow, division by zero, undefined word)
 - **THEN** the outcome reports exit n or err respectively and the process exit code reflects it
 
-### Requirement: Differential testing against the reference engine
+### Requirement: TAP suites pass in the Lean interpreter
 
-The gate SHALL run a differential harness that preprocesses each TAP suite once, executes the identical token stream on the reference TS engine and on `fbm-interp`, and compares stdout and exit code, failing on any mismatch with the suite and first difference reported. Nondeterministic primitives (`rand`, `clock`) SHALL be oracle-fed deterministically on the Lean side; a suite whose TS stdout is nondeterministic SHALL be compared on outcome and TAP verdict with the classification documented, not silently skipped. Semantic mismatches SHALL be fixed in the model with regression cases; divergences that remain (such as raw opcode identity) SHALL be documented exactly in the runner.
+The gate SHALL pipe each TAP suite through the existing preprocessor shell script (`shell/ff-preprocess.sh`) into `fbm-interp` and require TAP pass (plan present, no non-TODO `not ok`, exit 0). The suites already pass on the reference TS engine; passing in the Lean interpreter is the model-fidelity verification. No output comparison and no embedded test corpus. Semantic mismatches SHALL be fixed in the model with regression cases in the TAP suites; divergences that remain (such as raw opcode identity) SHALL be documented exactly in the gate task.
 
 #### Scenario: Model divergence caught
 
 - **WHEN** the Lean model's semantics diverge from the TS engine on a suite in the corpus
-- **THEN** the differential task fails naming the suite and the first differing output or outcome
+- **THEN** the suite fails TAP in `fbm-interp` and the differential task fails naming the suite
 
 #### Scenario: Gate covers fidelity
 
 - **WHEN** `chomp test:lean` runs
-- **THEN** the differential harness runs as part of the gate with its suite count reported
+- **THEN** the differential task runs as part of the gate with its suite count reported

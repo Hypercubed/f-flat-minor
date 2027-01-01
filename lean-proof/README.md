@@ -250,12 +250,13 @@ proof-macro territory, see `PLAN.md` §3.5).
   (no arguments runs the README factorial demo). Build with
   `lake build fbm-interp`. Preprocessing `.ffp` stays with the
   TS preprocessor.
-- `differential.sh` — model-fidelity runner: every TAP suite
-  preprocessed once, identical token stream run on the TS engine
-  and `fbm-interp`, stdout/exit compared. Test cases live in the
-  TAP suites; the runner holds none. Wired into the gate as chomp
-  `test:differential`, a `test:lean` dependency. Known divergences
-  (quotation code identity) are documented in its header.
+- chomp `test:differential` — model fidelity: every TAP suite
+  (which passes on the reference TS engine) is piped through
+  `shell/ff-preprocess.sh` into `fbm-interp`; TAP pass in the Lean
+  interpreter is the verification. No output comparison, no
+  embedded tests. A `test:lean` dependency. Known divergences no
+  suite exercises: quotation code identity (Lean Defs indices vs
+  TS codes), TS swap-one-element undefined leak (model errors).
 - `lakefile.toml` / `lean-toolchain` — Lake package pinning
   `leanprover/lean4:v4.36.0` with Mathlib v4.36.0 as a direct
   dependency: Mathlib is load-bearing through `Fbm/Arith.lean`

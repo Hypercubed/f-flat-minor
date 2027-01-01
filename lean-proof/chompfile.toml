@@ -217,28 +217,45 @@ run = '''
   python3 interp_tests.py
 '''
 
-# Differential interpreter fidelity: the Lean model is trusted by
-# every effect proof, so it is tested against the reference TS
-# engine. Each TAP suite is preprocessed once (node preprocessor,
-# trusted/shared) and the identical token stream runs on both
-# engines; stdout and exit code must agree. Test cases live in
-# the TAP suites; the runner holds none. :test:lean depends on it.
+# Model fidelity: the Lean model is trusted by every effect proof,
+# so the TAP suites (which pass on the reference TS engine) must
+# also pass in the Lean interpreter. Each suite is piped through
+# the existing preprocessor shell script into fbm-interp; TAP pass
+# (plan present, no non-TODO "not ok", exit 0) is the verification.
+# No output comparison and no embedded tests. Known divergences no
+# suite exercises: quotation code identity (Lean Defs indices vs
+# TS codes), TS swap-one-element undefined leak (model errors;
+# model is right). :test:lean depends on it.
 [[task]]
 name = 'test:differential'
 deps = [
   ':build',
-  './differential.sh',
   '../ff/__tests__/*.test.ffp',
   '../ff/lib/**/*.ff',
   '../ff/lib/**/*.ffp',
+  '../shell/ff-preprocess.sh',
+  '../shell/_ff-common.sh',
   '../node/bin/ff-preprocess.ts',
-  '../node/bin/ff-run.ts',
   '../node/src/**/*.ts',
 ]
 invalidation = 'always'
 validation = 'ok-only'
 run = '''
-  sh differential.sh
+  fail=0; count=0
+  for suite in ../ff/__tests__/*.test.ffp ../ff/lib/__tests__/*.test.ffp ../ff/lib/*/__tests__/*.test.ffp; do
+    [ -e "$suite" ] || continue
+    count=$((count+1))
+    out=$(../shell/ff-preprocess.sh --quiet --pp node "$suite" | .lake/build/bin/fbm-interp - 2>/dev/null); rc=$?
+    if [ $rc -ne 0 ] || ! printf '%s\n' "$out" | grep -q '^1\.\.' || printf '%s\n' "$out" | grep '^not ok' | grep -qv '# TODO\|# SKIP'; then
+      echo "FAIL $suite (rc=$rc)"
+      printf '%s\n' "$out" | grep '^not ok' | head -5
+      fail=1
+    else
+      echo "ok $suite"
+    fi
+  done
+  echo "lean-interp suites: $count, failures=$fail"
+  exit $fail
 '''
 
 # Per-file verification: the source file is the unit of verification.

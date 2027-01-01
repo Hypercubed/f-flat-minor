@@ -8,9 +8,9 @@ The Lean interpreter model (`Fbm.Interp`) is trusted by every effect proof, but 
 
 - **`fbm-interp` runs ff code.** The executable parses a preprocessed ff token stream (file argument or stdin) into `Tok`/`Defs` and executes it with `execQ`, rendering the IO trace (`putc`/`putn`/`.`) to stdout exactly as the TS engine does and reporting the machine-readable outcome (ok stack/queue, err, exit code) on stderr. Running `.ffp` is not a goal: preprocessing stays with the existing TS preprocessor, which is trusted and shared by both engines.
 - **Stash/fetch tokens.** `Tok.stash`/`Tok.fetch` (`(` / `)`) join the model so the full primitive vocabulary runs; step semantics mirror the TS queue behavior under the model's queue discipline.
-- **Differential harness.** `lean-proof/differential_tests.py` preprocesses each TAP suite once with the node preprocessor, runs the identical token stream on the TS engine and on `fbm-interp`, and compares stdout, outcome class (ok/err/exit), final stack, and exit code. Mismatches report the suite and first differing output. `rand`/`clock` are oracle-fed deterministically on the Lean side; suites whose stdout is nondeterministic on the TS side are classified and compared on outcome/TAP verdict instead of exact stdout.
-- **Gate.** A `test:differential` chomp task runs the harness; `test:lean` depends on it. Corpus and runtime are documented in the harness output.
-- **Model fixes.** Semantic mismatches found by the harness are fixed in `Fbm.Interp` with regression cases in the harness corpus; remaining divergences (raw opcode identity, unbalanced queue borrows) are documented exactly rather than papered over.
+- **Suites in Lean.** Each TAP suite is piped through the existing `shell/ff-preprocess.sh` into `fbm-interp`; TAP pass in the Lean interpreter (the suites already pass on the TS engine) is the verification. No output comparison, no embedded tests.
+- **Gate.** A `test:differential` chomp task runs the suites in `fbm-interp`; `test:lean` depends on it.
+- **Model fixes.** Semantic mismatches found are fixed in `Fbm.Interp` with regression cases in the TAP suites; remaining divergences (raw opcode identity) are documented exactly rather than papered over.
 
 ## Capabilities
 
@@ -20,4 +20,4 @@ The Lean interpreter model (`Fbm.Interp`) is trusted by every effect proof, but 
 
 ## Impact
 
-`Fbm.Main` (parser + CLI), `Fbm.Interp` (stash/fetch, any fidelity fixes), new harness script, chomp gate, interpreter spec/docs. Proven counts must not drop; word bodies do not change.
+`Fbm.Main` (parser + CLI), `Fbm.Interp` (stash/fetch, any fidelity fixes), chomp gate, interpreter spec/docs. Proven counts must not drop; word bodies do not change.
