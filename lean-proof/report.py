@@ -19,6 +19,8 @@ import re
 import sys
 from pathlib import Path
 
+import sealing_config
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 CLOSURE = HERE / "build" / "ledger-closure.jsonl"
@@ -34,13 +36,8 @@ def trusted_base():
 
 
 def sealing_rows():
-    text = (HERE / "sealing.toml").read_text()
-    rows = []
-    for m in re.finditer(
-            r'\[\[file\]\]\s*\npath = "([^"]+)"\s*\n'
-            r'mode = "([^"]+)"\s*\ndebt = (\d+)', text):
-        rows.append((m.group(1), m.group(2), int(m.group(3))))
-    return rows
+    entries = sealing_config.load(HERE / "sealing.toml")
+    return [(e["path"], e["mode"], e["debt"]) for e in entries.values()]
 
 
 def main():
