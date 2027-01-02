@@ -505,7 +505,14 @@ def main (args : List String) : IO UInt32 := do
   | .ok (prog, defs) =>
     -- File mode: stdin supplies getc bytes only when the
     -- program can call getc; otherwise do not wait for EOF.
-    let needsGetc := (prog ++ defs.flatten).contains Tok.getc
+    -- Indirect dispatch counts: getc is system opcode 3, so
+    -- `3 eval` / `3 ?` / a direct `Tok.call 3` invoke it
+    -- without a Tok.getc token anywhere.
+    let allToks := prog ++ defs.flatten
+    let needsGetc := allToks.contains Tok.getc
+      || allToks.contains (Tok.call 3)
+      || (allToks.contains (Tok.push 3)
+          && (allToks.contains Tok.eval || allToks.contains Tok.cond))
     let inp ← if fromFile ∧ needsGetc then
         let bytes ← readAllStdin
         pure (bytes.toList.map fun b => (b.toNat : Int))

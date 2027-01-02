@@ -771,19 +771,19 @@ When several effect theorems for one definition are proof candidates (sibling ar
 - **THEN** the ambient proof succeeds with verdicts unchanged
 
 
-### Requirement: Output sequence slot elaborates to existential code with lookup/body contract
+### Requirement: Output sequence slot elaborates to existential code with dispatchBody/body contract
 
-An output stack element written as a sequence slot `[..EXPR]` SHALL elaborate to an existential quotation code plus a lookup/body contract in the postcondition: there exist a code `Q` and body tokens such that the output element is `Q`, `lookup d' Q = some body` in the final defs `d'`, and the body contract states that evaluating the body pushes exactly the elements of `EXPR`, in order, over any framed rest. The same existential output-code elaboration SHALL apply to output code slots (`[..F -- ..T]`), with the slot's stack contract as the body contract. A caller SHALL be able to compose through the produced quotation using only the lookup fact and body contract, without knowledge of its construction history. Sequence data `[..X]` and code `[X -- Y]` SHALL remain distinguished by `--` as in input position.
+An output stack element written as a sequence slot `[..EXPR]` SHALL elaborate to an existential quotation code plus a dispatchBody/body contract in the postcondition: there exist a code `Q` and body tokens such that the output element is `Q`, `dispatchBody d' Q = some body` in the final defs `d'` (user-code lookup, code 0 = empty body), and the body contract states that evaluating the body pushes exactly the elements of `EXPR`, in order, over any framed rest. The same existential output-code elaboration SHALL apply to output code slots (`[..F -- ..T]`), with the slot's stack contract as the body contract. A caller SHALL be able to compose through the produced quotation using only the dispatchBody fact and body contract, without knowledge of its construction history. Sequence data `[..X]` and code `[X -- Y]` SHALL remain distinguished by `--` as in input position.
 
 #### Scenario: Map output statement elaborates
 
 - **WHEN** `map` carries the effect `[..A] [A -- B] == [..map([A -- B], ..A)]`
-- **THEN** the statement elaborates and emits a theorem whose postcondition existentially provides the output quotation code, its lookup in the final defs, and a body contract pushing exactly the mapped elements — where `'[..B]'` previously could not appear in the outputs and no theorem was emitted
+- **THEN** the statement elaborates and emits a theorem whose postcondition existentially provides the output quotation code, its dispatchBody in the final defs, and a body contract pushing exactly the mapped elements — where `'[..B]'` previously could not appear in the outputs and no theorem was emitted
 
 #### Scenario: Caller composes through a constructed quotation
 
 - **WHEN** a caller evals, collects with `in`, or composes a quotation produced under an output sequence or code slot
-- **THEN** the caller's proof uses only `lookup d' Q = some body` and the body contract, and does not depend on the tokens or cons history that constructed `Q`
+- **THEN** the caller's proof uses only `dispatchBody d' Q = some body` and the body contract, and does not depend on the tokens or cons history that constructed `Q`
 
 ### Requirement: Elementwise models mapFn/filterFn over the quotation body
 

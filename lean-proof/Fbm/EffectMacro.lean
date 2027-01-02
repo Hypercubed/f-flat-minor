@@ -853,7 +853,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     if tag == "cond" && effOut == effIn then
       -- Discard: the quotation never runs, so no body binder or hyp.
       bnds := bnds.push
-        (← `(bracketedBinder| ($hlookI : lookup $defsR $qR = some $bR)))
+        (← `(bracketedBinder| ($hlookI : dispatchBody $defsR $qR = some $bR)))
       let fT : Term := ⟨mkIdent (fName.get!)⟩
       let inStack ← `(term| ($qR) :: $fT :: $rT)
       let pre ← `(term| fun st qu _ _ acts d =>
@@ -864,7 +864,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
       FbmEff.elabQuotDecl thm bnds ty axiom? allow?
       return
     bnds := bnds.push
-      (← `(bracketedBinder| ($hlookI : lookup $defsR $qR = some $bR)))
+      (← `(bracketedBinder| ($hlookI : dispatchBody $defsR $qR = some $bR)))
     let hpre ← `(term| fun st qu _ _ acts d =>
       st = $rT ∧ qu = $qqR ∧ acts = [] ∧ d = $defsR)
     let hpost ← `(term| fun s' q' acts' d' =>
@@ -976,7 +976,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     let hlookI := mkIdent `hlookupQ
     let hbodyI := mkIdent `hbodyQ
     bnds := bnds.push
-      (← `(bracketedBinder| ($hlookI : lookup $defsR $qR = some $bR)))
+      (← `(bracketedBinder| ($hlookI : dispatchBody $defsR $qR = some $bR)))
     let hbodyQT ← `(term| ∀ ($xI : Int) ($frI $qrI : Stack), Spec $bR
       (fun st q0 _ _ acts d => st = $xT :: $frT ∧ q0 = $qrT ∧ acts = [] ∧ d = $defsR)
       (fun s' q' acts' d' => s' = ($fT $xT) :: $xT :: $frT ∧ q' = $qrT ∧ acts' = [] ∧ d' = $defsR))

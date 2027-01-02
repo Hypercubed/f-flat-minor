@@ -898,7 +898,7 @@ theorem Spec.frame {prog : List Tok} {pre post}
     input/oracle, so it composes under `Spec.seq`). -/
 theorem Spec.eval {qv : Int} {body : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs}
-    (hlookup : lookup defs qv = some body)
+    (hlookup : dispatchBody defs qv = some body)
     (hbody : Spec body
       (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
       (fun s' q' acts' d' => s' = S ∧ q' = qq ∧ acts' = acts ∧ d' = defs')) :
@@ -916,7 +916,7 @@ theorem Spec.eval {qv : Int} {body : List Tok}
   rw [hstack]
   have hsc : sysCont qv (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
       some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
-    sysCont_lookup_body hlookup
+    sysCont_dispatchBody hlookup
   simp only [execQ, hsc, List.append_nil]
   exact hue inp1 orc1
 
@@ -927,7 +927,7 @@ theorem Spec.eval {qv : Int} {body : List Tok}
 theorem Spec.eval_post {qv : Int} {body : List Tok}
     {R qq : Stack} {acts : List IOAction} {defs : Defs}
     {post : Stack → Stack → List IOAction → Defs → Prop}
-    (hlookup : lookup defs qv = some body)
+    (hlookup : dispatchBody defs qv = some body)
     (hbody : Spec body
       (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
       post) :
@@ -945,7 +945,7 @@ theorem Spec.eval_post {qv : Int} {body : List Tok}
   rw [hstack]
   have hsc : sysCont qv (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
       some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
-    sysCont_lookup_body hlookup
+    sysCont_dispatchBody hlookup
   simp only [execQ, hsc, List.append_nil]
   exact hue inp1 orc1
 
@@ -996,7 +996,7 @@ theorem Spec.cons {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs
     body. Uniform in leftover input/oracle when the body is. -/
 theorem Spec.call {code : Int} {body : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs}
-    (hlookup : lookup defs code = some body)
+    (hlookup : dispatchBody defs code = some body)
     (hbody : Spec body
       (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
       (fun s' q' acts' d' => s' = S ∧ q' = qq ∧ acts' = acts ∧ d' = defs')) :
@@ -1012,7 +1012,7 @@ theorem Spec.call {code : Int} {body : List Tok}
   intro inp1 orc1
   have hsc : sysCont code (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
       some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
-    sysCont_lookup_body hlookup
+    sysCont_dispatchBody hlookup
   simp only [execQ, hsc, List.append_nil]
   exact hue inp1 orc1
 
@@ -1022,7 +1022,7 @@ theorem Spec.call {code : Int} {body : List Tok}
 theorem Spec.call_post {code : Int} {body : List Tok}
     {R qq : Stack} {acts : List IOAction} {defs : Defs}
     {post : Stack → Stack → List IOAction → Defs → Prop}
-    (hlookup : lookup defs code = some body)
+    (hlookup : dispatchBody defs code = some body)
     (hbody : Spec body
       (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
       post) :
@@ -1038,7 +1038,7 @@ theorem Spec.call_post {code : Int} {body : List Tok}
   intro inp1 orc1
   have hsc : sysCont code (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
       some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
-    sysCont_lookup_body hlookup
+    sysCont_dispatchBody hlookup
   simp only [execQ, hsc, List.append_nil]
   exact hue inp1 orc1
 
@@ -1696,7 +1696,7 @@ theorem SpecExit.exit {N : Int} {R qq : Stack} {acts : List IOAction} {defs : De
     flag is decided nonzero. -/
 theorem Spec.cond_nonzero {qv F : Int} {body : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs}
-    (hf : F ≠ 0) (hlookup : lookup defs qv = some body)
+    (hf : F ≠ 0) (hlookup : dispatchBody defs qv = some body)
     (hbody : Spec body
       (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
       (fun s' q' acts' d' => s' = S ∧ q' = qq ∧ acts' = acts ∧ d' = defs')) :
@@ -1715,7 +1715,7 @@ theorem Spec.cond_nonzero {qv F : Int} {body : List Tok}
   have hb : (F != 0) = true := by simp [hf]
   have hsc : sysCont qv (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
       some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
-    sysCont_lookup_body hlookup
+    sysCont_dispatchBody hlookup
   simp only [execQ, hb, hsc, List.append_nil]
   exact hue inp1 orc1
 
@@ -1745,7 +1745,7 @@ theorem Spec.cond_zero {qv F : Int} {R qq : Stack}
 theorem Spec.cond_nonzero_post {qv F : Int} {body : List Tok}
     {R qq : Stack} {acts : List IOAction} {defs : Defs}
     {post : Stack → Stack → List IOAction → Defs → Prop}
-    (hf : F ≠ 0) (hlookup : lookup defs qv = some body)
+    (hf : F ≠ 0) (hlookup : dispatchBody defs qv = some body)
     (hbody : Spec body
       (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
       post) :
@@ -1764,7 +1764,7 @@ theorem Spec.cond_nonzero_post {qv F : Int} {body : List Tok}
   have hb : (F != 0) = true := by simp [hf]
   have hsc : sysCont qv (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
       some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
-    sysCont_lookup_body hlookup
+    sysCont_dispatchBody hlookup
   simp only [execQ, hb, hsc, List.append_nil]
   exact hue inp1 orc1
 
@@ -1794,7 +1794,7 @@ theorem Spec.cond_zero_post {qv F : Int} {R qq : Stack}
     the `if`-shaped post via `Spec.conseq`. -/
 theorem Spec.cond_if {qv : Int} {c : Prop} [Decidable c] {body : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs}
-    (hlookup : lookup defs qv = some body)
+    (hlookup : dispatchBody defs qv = some body)
     (hbody : Spec body
       (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
       (fun s' q' acts' d' => s' = S ∧ q' = qq ∧ acts' = acts ∧ d' = defs')) :
@@ -1820,7 +1820,7 @@ theorem Spec.cond_if {qv : Int} {c : Prop} [Decidable c] {body : List Tok}
       have hb : ((1 : Int) != 0) = true := by simp
       have hsc : sysCont qv (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
           some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
-        sysCont_lookup_body hlookup
+        sysCont_dispatchBody hlookup
       simp only [execQ, hb, hsc, List.append_nil]
       exact hue inp1 orc1
   · have hflag : (if c then (1 : Int) else 0) = 0 := by simp [hc]
@@ -2071,7 +2071,7 @@ theorem Spec.cons_head {A B : Int} {rest : List Tok} {R qq : Stack}
 
 theorem Spec.eval_head {qv : Int} {body rest : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs} {post}
-    (hlookup : lookup defs qv = some body)
+    (hlookup : dispatchBody defs qv = some body)
     (hbody : Spec body
       (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
       (fun s' q' a d => s' = S ∧ q' = qq ∧ a = acts ∧ d = defs'))
@@ -2083,7 +2083,7 @@ theorem Spec.eval_head {qv : Int} {body rest : List Tok}
 
 theorem Spec.call_head {code : Int} {body rest : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs} {post}
-    (hlookup : lookup defs code = some body)
+    (hlookup : dispatchBody defs code = some body)
     (hbody : Spec body
       (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
       (fun s' q' a d => s' = S ∧ q' = qq ∧ a = acts ∧ d = defs'))
@@ -2103,7 +2103,7 @@ theorem Spec.cond_zero_head {qv F : Int} {rest : List Tok} {R qq : Stack}
 
 theorem Spec.cond_nonzero_head {qv F : Int} {body rest : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs} {post}
-    (hf : F ≠ 0) (hlookup : lookup defs qv = some body)
+    (hf : F ≠ 0) (hlookup : dispatchBody defs qv = some body)
     (hbody : Spec body
       (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
       (fun s' q' a d => s' = S ∧ q' = qq ∧ a = acts ∧ d = defs'))
@@ -2121,7 +2121,7 @@ theorem Spec.cond_nonzero_head {qv F : Int} {body rest : List Tok}
     (`d' = defs'`); only the segment boundary is existential. -/
 theorem Spec.eval_head_ext {qv : Int} {body rest : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs : Defs} {post}
-    (hlookup : lookup defs qv = some body)
+    (hlookup : dispatchBody defs qv = some body)
     (hbody : Spec body
       (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
       (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
@@ -2136,7 +2136,7 @@ theorem Spec.eval_head_ext {qv : Int} {body rest : List Tok}
 
 theorem Spec.call_head_ext {code : Int} {body rest : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs : Defs} {post}
-    (hlookup : lookup defs code = some body)
+    (hlookup : dispatchBody defs code = some body)
     (hbody : Spec body
       (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
       (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
@@ -2151,7 +2151,7 @@ theorem Spec.call_head_ext {code : Int} {body rest : List Tok}
 
 theorem Spec.cond_nonzero_head_ext {qv F : Int} {body rest : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs : Defs} {post}
-    (hf : F ≠ 0) (hlookup : lookup defs qv = some body)
+    (hf : F ≠ 0) (hlookup : dispatchBody defs qv = some body)
     (hbody : Spec body
       (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
       (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
@@ -2372,7 +2372,7 @@ theorem SpecExact.qpull_head {B : Int} {S qq : Stack} {rest : List Tok}
 
 theorem SpecExact.eval {qv : Int} {body : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs}
-    (hlookup : lookup defs qv = some body)
+    (hlookup : dispatchBody defs qv = some body)
     (hbody : SpecExact body
       (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
       (fun s' q' acts' d' => s' = S ∧ q' = qq ∧ acts' = acts ∧ d' = defs')) :
@@ -2389,13 +2389,13 @@ theorem SpecExact.eval {qv : Int} {body : List Tok}
   have hstack : ((qv :: R) ++ []) = (qv :: (R ++ [])) := by simp
   have hsc : sysCont qv R (qq ++ qq2) inp1 orc1 acts defs =
       some (body, R, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
-    sysCont_lookup_body hlookup
+    sysCont_dispatchBody hlookup
   simp only [execQ, hsc, List.append_nil]
   exact hue inp1 orc1
 
 theorem SpecExact.eval_head {qv : Int} {body rest : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs} {post}
-    (hlookup : lookup defs qv = some body)
+    (hlookup : dispatchBody defs qv = some body)
     (hbody : SpecExact body
       (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
       (fun s' q' a d => s' = S ∧ q' = qq ∧ a = acts ∧ d = defs'))
@@ -2407,7 +2407,7 @@ theorem SpecExact.eval_head {qv : Int} {body rest : List Tok}
 
 theorem SpecExact.call {code : Int} {body : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs}
-    (hlookup : lookup defs code = some body)
+    (hlookup : dispatchBody defs code = some body)
     (hbody : SpecExact body
       (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
       (fun s' q' acts' d' => s' = S ∧ q' = qq ∧ acts' = acts ∧ d' = defs')) :
@@ -2423,13 +2423,13 @@ theorem SpecExact.call {code : Int} {body : List Tok}
   intro inp1 orc1
   have hsc : sysCont code R (qq ++ qq2) inp1 orc1 acts defs =
       some (body, R, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
-    sysCont_lookup_body hlookup
+    sysCont_dispatchBody hlookup
   simp only [execQ, hsc, List.append_nil]
   exact hue inp1 orc1
 
 theorem SpecExact.call_head {code : Int} {body rest : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs} {post}
-    (hlookup : lookup defs code = some body)
+    (hlookup : dispatchBody defs code = some body)
     (hbody : SpecExact body
       (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
       (fun s' q' a d => s' = S ∧ q' = qq ∧ a = acts ∧ d = defs'))
@@ -2441,7 +2441,7 @@ theorem SpecExact.call_head {code : Int} {body rest : List Tok}
 
 theorem SpecExact.cond_nonzero {qv F : Int} {body : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs}
-    (hf : F ≠ 0) (hlookup : lookup defs qv = some body)
+    (hf : F ≠ 0) (hlookup : dispatchBody defs qv = some body)
     (hbody : SpecExact body
       (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
       (fun s' q' acts' d' => s' = S ∧ q' = qq ∧ acts' = acts ∧ d' = defs')) :
@@ -2458,7 +2458,7 @@ theorem SpecExact.cond_nonzero {qv F : Int} {body : List Tok}
   have hb : (F != 0) = true := by simp [hf]
   have hsc : sysCont qv R (qq ++ qq2) inp1 orc1 acts defs =
       some (body, R, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
-    sysCont_lookup_body hlookup
+    sysCont_dispatchBody hlookup
   simp only [execQ, hb, hsc, List.append_nil]
   exact hue inp1 orc1
 
@@ -2476,7 +2476,7 @@ theorem SpecExact.cond_zero {qv F : Int} {R qq : Stack}
 
 theorem SpecExact.cond_nonzero_head {qv F : Int} {body rest : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs} {post}
-    (hf : F ≠ 0) (hlookup : lookup defs qv = some body)
+    (hf : F ≠ 0) (hlookup : dispatchBody defs qv = some body)
     (hbody : SpecExact body
       (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
       (fun s' q' a d => s' = S ∧ q' = qq ∧ a = acts ∧ d = defs'))
@@ -2501,7 +2501,7 @@ theorem SpecExact.cond_zero_head {qv F : Int} {rest : List Tok} {R qq : Stack}
 theorem SpecExact.eval_post {qv : Int} {body : List Tok}
     {R qq : Stack} {acts : List IOAction} {defs : Defs}
     {post : Stack → Stack → List IOAction → Defs → Prop}
-    (hlookup : lookup defs qv = some body)
+    (hlookup : dispatchBody defs qv = some body)
     (hbody : SpecExact body
       (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
       post) :
@@ -2518,7 +2518,7 @@ theorem SpecExact.eval_post {qv : Int} {body : List Tok}
   have hstack : ((qv :: R) ++ []) = (qv :: (R ++ [])) := by simp
   have hsc : sysCont qv R (qq ++ qq2) inp1 orc1 acts defs =
       some (body, R, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
-    sysCont_lookup_body hlookup
+    sysCont_dispatchBody hlookup
   simp only [execQ, hsc, List.append_nil]
   exact hue inp1 orc1
 
@@ -2551,7 +2551,7 @@ theorem SpecExact.eval_post_code {qv : Int} {body : List Tok}
 theorem SpecExact.call_post {code : Int} {body : List Tok}
     {R qq : Stack} {acts : List IOAction} {defs : Defs}
     {post : Stack → Stack → List IOAction → Defs → Prop}
-    (hlookup : lookup defs code = some body)
+    (hlookup : dispatchBody defs code = some body)
     (hbody : SpecExact body
       (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
       post) :
@@ -2567,14 +2567,14 @@ theorem SpecExact.call_post {code : Int} {body : List Tok}
   intro inp1 orc1
   have hsc : sysCont code R (qq ++ qq2) inp1 orc1 acts defs =
       some (body, R, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
-    sysCont_lookup_body hlookup
+    sysCont_dispatchBody hlookup
   simp only [execQ, hsc, List.append_nil]
   exact hue inp1 orc1
 
 theorem SpecExact.cond_nonzero_post {qv F : Int} {body : List Tok}
     {R qq : Stack} {acts : List IOAction} {defs : Defs}
     {post : Stack → Stack → List IOAction → Defs → Prop}
-    (hf : F ≠ 0) (hlookup : lookup defs qv = some body)
+    (hf : F ≠ 0) (hlookup : dispatchBody defs qv = some body)
     (hbody : SpecExact body
       (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
       post) :
@@ -2592,13 +2592,13 @@ theorem SpecExact.cond_nonzero_post {qv F : Int} {body : List Tok}
   have hb : (F != 0) = true := by simp [hf]
   have hsc : sysCont qv R (qq ++ qq2) inp1 orc1 acts defs =
       some (body, R, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
-    sysCont_lookup_body hlookup
+    sysCont_dispatchBody hlookup
   simp only [execQ, hb, hsc, List.append_nil]
   exact hue inp1 orc1
 
 theorem SpecExact.eval_head_ext {qv : Int} {body rest : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs : Defs} {post}
-    (hlookup : lookup defs qv = some body)
+    (hlookup : dispatchBody defs qv = some body)
     (hbody : SpecExact body
       (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
       (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
@@ -2613,7 +2613,7 @@ theorem SpecExact.eval_head_ext {qv : Int} {body rest : List Tok}
 
 theorem SpecExact.call_head_ext {code : Int} {body rest : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs : Defs} {post}
-    (hlookup : lookup defs code = some body)
+    (hlookup : dispatchBody defs code = some body)
     (hbody : SpecExact body
       (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
       (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
@@ -2628,7 +2628,7 @@ theorem SpecExact.call_head_ext {code : Int} {body rest : List Tok}
 
 theorem SpecExact.cond_nonzero_head_ext {qv F : Int} {body rest : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs : Defs} {post}
-    (hf : F ≠ 0) (hlookup : lookup defs qv = some body)
+    (hf : F ≠ 0) (hlookup : dispatchBody defs qv = some body)
     (hbody : SpecExact body
       (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
       (fun s' q' a d' => s' = S ∧ q' = qq ∧ a = acts ∧
@@ -2704,9 +2704,9 @@ theorem Spec.dip_exact_ext {qv A : Int} {body : List Tok}
     `Out`. -/
 theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
     {Fr qq Out : Stack} {B_body stackBody : List Tok}
-    (hlookupLit0 : lookup defs lit0 = some [Tok.call self_stack])
-    (hlookupLit1 : lookup defs lit1 = some [Tok.call self_stack])
-    (hlookupStack : lookup defs self_stack = some stackBody)
+    (hlookupLit0 : dispatchBody defs lit0 = some [Tok.call self_stack])
+    (hlookupLit1 : dispatchBody defs lit1 = some [Tok.call self_stack])
+    (hlookupStack : dispatchBody defs self_stack = some stackBody)
     (hstack : ∀ (extra : Defs) (Fr0 qq0 : Stack),
       SpecExact stackBody
         (fun s q _ _ a d => s = Fr0 ∧ q = qq0 ∧ a = [] ∧ d = defs ++ extra)
@@ -2717,7 +2717,7 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
               (fun st qu _ _ acts d => st = R0 ∧ qu = qq1 ∧ acts = [] ∧ d = d')
               (fun s'' q'' acts' d'' => s'' = Fr0 ++ R0 ∧ q'' = qq1 ∧
                 acts' = [] ∧ d'' = d')))
-    (hlookupQB : lookup defs QB = some B_body)
+    (hlookupQB : dispatchBody defs QB = some B_body)
     (hbodyEmpty : ∀ qq0 : Stack, SpecExact B_body
       (fun st qu _ _ acts d => st = [] ∧ qu = qq0 ∧ acts = [] ∧ d = defs)
       (fun s' q' acts' d' => s' = Out ∧ q' = qq0 ∧
@@ -2754,7 +2754,7 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
           ∀ (R0 qq0 : Stack), Spec body
             (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧ d = d')
             (fun s'' q'' acts' d'' => s'' = Fr ++ R0 ∧ q'' = qq0 ∧
-              acts' = [] ∧ d'' = d')) (dispatchBody_of_lookup hlookupLit0) ?_
+              acts' = [] ∧ d'' = d')) hlookupLit0 ?_
     refine SpecExact.conseq
       (SpecExact.call_post hlookupStack
         (SpecExact.conseq (hstack [] Fr (QB :: qq))
@@ -2777,7 +2777,7 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
         (fun s' q' a d' => ∃ sBody, s' = code :: sBody ∧ q' = qq ∧
           sBody = Out ∧ a = [] ∧ d' = defs ++ e1) := by
     intro code e1 Out hbodyOut
-    refine Spec.dip_exact_ext (P := fun sBody a d' => sBody = Out ∧ a = [] ∧ d' = defs ++ e1) (dispatchBody_of_lookup (lookup_ext hlookupQB)) ?_
+    refine Spec.dip_exact_ext (P := fun sBody a d' => sBody = Out ∧ a = [] ∧ d' = defs ++ e1) (dispatchBody_ext hlookupQB) ?_
     refine SpecExact.conseq
       (SpecExact.contract_ext_exact (hbodyOut (code :: qq)))
       (fun s q inp orc acts d hpre => hpre) ?_
@@ -2806,9 +2806,9 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
           ∀ (R0 qq0 : Stack), Spec body
             (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧ d = d')
             (fun s'' q'' acts' d'' => s'' = Out ++ R0 ∧ q'' = qq0 ∧
-              acts' = [] ∧ d'' = d')) (dispatchBody_of_lookup (lookup_ext hlookupLit1)) ?_
+              acts' = [] ∧ d'' = d')) (dispatchBody_ext hlookupLit1) ?_
     refine SpecExact.conseq
-      (SpecExact.call_post (lookup_ext hlookupStack)
+      (SpecExact.call_post (dispatchBody_ext hlookupStack)
         (hstack e1 Out (code :: qq)))
       (fun s q inp orc acts d hpre => hpre) ?_
     intro s' q' acts' d' hpost
@@ -3979,7 +3979,7 @@ def FbmVerify.progTokList (prog : Expr) : MetaM (Option (List Expr)) := do
       if curI.hasMVar then return none
       let w ← whnf curI
       if w.getAppFn.isConstOf `List.nil then
-        return some toks.reverse
+        return some toks
       else if w.isAppOfArity `List.cons 3 then
         let args := w.getAppArgs
         let head := args[1]!
@@ -4568,6 +4568,18 @@ elab_rules : tactic
     let isLookupEq := match ty.eq? with
       | some (_, lhs, _) => lhs.getAppFn.isConstOf `lookup
       | none => false
+    let isDispatchEq := match ty.eq? with
+      | some (_, lhs, _) => lhs.getAppFn.isConstOf `dispatchBody
+      | none => false
+    if isDispatchEq then
+      evalTactic (← `(tactic| first
+        | assumption
+        | exact dispatchBody_of_lookup (by assumption)
+        | exact dispatchBody_of_lookup (lookup_append_length _ _)
+        | (apply dispatchBody_ext <;> first
+            | assumption
+            | exact dispatchBody_of_lookup (lookup_append_length _ _))))
+      return
     if !isLookupEq then
       throwError "fbm_lookup_close: goal is not a lookup equality"
     evalTactic (← `(tactic| first
@@ -4594,7 +4606,7 @@ elab_rules : tactic
       let badConst := ty.find? fun e => match e with
         | .const n _ =>
           let s := n.toString
-          s == "lookup" || s == "Spec" || s == "SpecExact" ||
+          s == "lookup" || s == "dispatchBody" || s == "Spec" || s == "SpecExact" ||
             s.startsWith "Tok." || s.endsWith "Prog"
         | _ => false
       if pureHead && badConst.isNone then
