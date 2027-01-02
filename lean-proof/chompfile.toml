@@ -251,7 +251,7 @@ run = '''
 '''
 
 # Per-file verification: the source file is the unit of verification.
-# :test:lean runs `prove --exec ../shell/ff-prove.sh` over one annotated
+# :prove runs `prove --exec ../shell/ff-prove.sh` over one annotated
 # source file per arg, in dependency order (core before everything that
 # imports it, pred before arith before precision, and so on). Each run
 # goes through `shell/ff-prove.sh` (the preprocessor inlines imports and
@@ -262,7 +262,10 @@ run = '''
 # refused by the preprocessor itself (`import cycle: a -> b -> a`), so
 # the set below is acyclic by construction. A failing file fails the
 # whole gate; a single `chomp check` is only conditional on the other
-# files' runs passing. The *-flat tasks above stay as whole-closure
+# files' runs passing. :prove is the prove-only fast loop (no pins,
+# interp, or differential); :test:lean is the full default gate.
+# The run also writes machine-derived axiom-closure rows to
+# build/ledger-closure.jsonl (FBM_PROVEN_MODULO_OUT) for :report. The *-flat tasks above stay as whole-closure
 # debugging inputs (`python3 check.py ./build/math.flat.ff` proves every
 # word in the closure); they are no longer the verification unit.
 # Each theorem carries a `/-- word: @effect ... -/` doc comment with
@@ -270,12 +273,9 @@ run = '''
 # TAP names the effect text and nothing names a file. Each run prints
 # its own TAP stream plus `# proven N, assumed M`.
 [[task]]
-name = 'test:lean'
+name = 'prove'
 deps = [
   ':build',
-  ':pins',
-  ':test:interp',
-  ':test:differential',
   './check.py',
   './emitter.py',
   './sealing.toml',
@@ -313,5 +313,47 @@ serial = true
 invalidation = 'always'
 validation = 'ok-only'
 run = '''
-  FF_SHELL_TRACE=0 prove --exec "../shell/ff-prove.sh"  ../ff/lib/primitives.ff ../ff/lib/rewrites.ff ../ff/lib/core/core.ff ../ff/lib/math/num.ffp ../ff/lib/math/ack.ffp ../ff/lib/math/pred.ffp ../ff/lib/math/arith.ffp ../ff/lib/math/precision.ffp ../ff/lib/math/atan-shared.ffp ../ff/lib/math/atan-core.ffp ../ff/lib/math/pi.ffp ../ff/lib/math/atan.ffp ../ff/lib/math/atanh-core.ffp ../ff/lib/math/atanh.ffp ../ff/lib/math/cbrt.ffp ../ff/lib/math/gcd.ffp ../ff/lib/math/exp.ffp ../ff/lib/math/log.ffp ../ff/lib/math/primes.ffp ../ff/lib/math/print.ffp ../ff/lib/math/sqrt.ffp ../ff/lib/seq/seq.ffp
+  mkdir -p ./build
+  rm -f ./build/ledger-closure.jsonl ./build/ledger-closure.jsonl.tmp
+  if FBM_PROVEN_MODULO_OUT="$PWD/build/ledger-closure.jsonl.tmp" FF_SHELL_TRACE=0 prove --exec "../shell/ff-prove.sh"  ../ff/lib/primitives.ff ../ff/lib/rewrites.ff ../ff/lib/core/core.ff ../ff/lib/math/num.ffp ../ff/lib/math/ack.ffp ../ff/lib/math/pred.ffp ../ff/lib/math/arith.ffp ../ff/lib/math/precision.ffp ../ff/lib/math/atan-shared.ffp ../ff/lib/math/atan-core.ffp ../ff/lib/math/pi.ffp ../ff/lib/math/atan.ffp ../ff/lib/math/atanh-core.ffp ../ff/lib/math/atanh.ffp ../ff/lib/math/cbrt.ffp ../ff/lib/math/gcd.ffp ../ff/lib/math/exp.ffp ../ff/lib/math/log.ffp ../ff/lib/math/primes.ffp ../ff/lib/math/print.ffp ../ff/lib/math/sqrt.ffp ../ff/lib/seq/seq.ffp; then
+    mv ./build/ledger-closure.jsonl.tmp ./build/ledger-closure.jsonl
+  else
+    rc=$?
+    rm -f ./build/ledger-closure.jsonl.tmp ./build/ledger-closure.jsonl
+    exit $rc
+  fi
+'''
+
+# Plain-language admissions + sealing report, generated from
+# admissions.json, sealing.toml, and the closure rows :prove
+# writes. Depends on :prove so the headline counts are fresh.
+[[task]]
+name = 'report'
+deps = [
+  ':prove',
+  './report.py',
+  './admissions.json',
+  './sealing.toml',
+  '../ff/lib/primitives.ff',
+  '../ff/lib/rewrites.ff',
+]
+invalidation = 'always'
+validation = 'ok-only'
+run = '''
+  python3 report.py
+'''
+
+# Full gate (default task): prove + pins + interp + differential.
+[[task]]
+name = 'test:lean'
+deps = [
+  ':prove',
+  ':pins',
+  ':test:interp',
+  ':test:differential',
+]
+invalidation = 'always'
+validation = 'ok-only'
+run = '''
+  echo "test:lean: prove, pins, interp, differential all passed"
 '''

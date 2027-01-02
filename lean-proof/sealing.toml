@@ -1,7 +1,7 @@
 # Per-file sealing selection and contract-debt baselines
 # (sealed-definitions design D6, tasks 4.2/5.2/5.3).
 #
-# One entry per gate file (the `test:lean` set in
+# One entry per gate file (the `prove` set in
 # chompfile.toml). `mode = "enforced"` proves the file's
 # default-proved theorems sealed under their inferred allowances
 # and statically scans its `@by-proof` bodies and proof macros
