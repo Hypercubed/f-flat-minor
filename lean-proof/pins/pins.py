@@ -1053,7 +1053,7 @@ def main():
                          proc.stdout, re.S):
         stmts[m.group(1)] = m.group(0)
     for word, needles in (
-            ("unitw_effect", ("lookup d' out_code = some out_body",
+            ("unitw_effect", ("dispatchBody d' out_code = some out_body",
                               "s' = ([A]) ++ R0", " grow @by-axiom")),
             ("pairw_effect", ("s' = ([B, A]) ++ R0", " grow @by-axiom")),
             ("revw_effect", ("List.reverse E", " grow with (E : Stack)",
@@ -1064,7 +1064,7 @@ def main():
                                 "@by-axiom")),
             ("firstw_effect", ("(T ++ [H])",)),
             ("lastw_effect", ("(T :: H)",)),
-            ("tailw_effect", ("lookup d'", " grow with (T : Stack)",
+            ("tailw_effect", ("dispatchBody d'", " grow with (T : Stack)",
                               "@by-axiom"))):
         stmt = stmts.get(word, "")
         for needle in needles:
@@ -1077,7 +1077,7 @@ def main():
     # Capability flags (effect-capability-flags): +CONS parses on
     # the RHS after the output picture, flagged caller composes
     # and proves, compose
-    # exact statement carries lookup/body ensures + grow.
+    # exact statement carries dispatchBody/body ensures + grow.
     rc, out = run_pin("capability-flags.ff")
     if rc != 0 or "not ok" in out:
         failures.append("capability-flags: flagged pin must prove "
@@ -1098,10 +1098,10 @@ def main():
                          proc.stdout, re.S):
         stmts[m.group(1)] = m.group(0)
     for word, needles in (
-            ("mkq_effect", ("lookup d' out_code = some out_body",
+            ("mkq_effect", ("dispatchBody d' out_code = some out_body",
                             " grow @by-axiom")),
             ("useq_effect", (" grow :",)),
-            ("composew_effect", ("lookup d' out_code = some out_body",
+            ("composew_effect", ("dispatchBody d' out_code = some out_body",
                                  "s' = T",
                                  " grow with (B_body C_body : List Tok)",
                                  "@by-axiom"))):
@@ -1165,7 +1165,7 @@ def main():
          str(HERE / "rhs-hypotheses.ff"), "-"],
         capture_output=True, text=True, cwd=ROOT)
     for needle in (
-            "ensures (∃ (out_body : List Tok), lookup d' out_code "
+            "ensures (∃ (out_body : List Tok), dispatchBody d' out_code "
             "= some out_body",
             "∧ (lookup d' out_code = some out_body))",
             "(hpos : FbmNamedHyp (0 < N))",

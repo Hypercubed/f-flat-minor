@@ -4,14 +4,14 @@ import Fbm.Interp
      [(fact)] : dup 1 - fact * ;
      [fact]   : dup 1 - [(fact)] ? ;
      100 fact .
-   Definition table indices: 0 = (fact), 1 = fact. -/
+   Definition table indices: 256 = (fact), 257 = fact (user codes start at 256). -/
 def readmeDefs : Defs :=
-  [ [.dup, .push 1, .sub, .call 1, .mul]   -- 0: (fact)
-  , [.dup, .push 1, .sub, .push 0, .cond]  -- 1: fact
+  [ [.dup, .push 1, .sub, .call 257, .mul]   -- 256: (fact)
+  , [.dup, .push 1, .sub, .push 256, .cond]  -- 257: fact
   ]
 
 def readmeProg : List Tok :=
-  [.push 100, .call 1, .print]
+  [.push 100, .call 257, .print]
 
 def factNat : Nat → Int
   | 0 => 1
@@ -25,29 +25,48 @@ theorem readme_fact_100 :
 
 theorem fact_execQ :
     ∀ (k : Nat) (f : Nat) (ts : List Tok) (s q : Stack) (inp : In) (orc : Oracle) (acts : List IOAction),
-      execQ (f + 10 * (k + 1)) (.call 1 :: ts) ((k + 1 : Int) :: s) q inp orc acts readmeDefs =
+      execQ (f + 11 * (k + 1) - 1) (.call 257 :: ts) ((k + 1 : Int) :: s) q inp orc acts readmeDefs =
       execQ (f + 4) ts (factNat (k + 1) :: s) q inp orc acts readmeDefs := by
   intro k
   induction k with
   | zero =>
     intro f ts s q inp orc acts
+    rw [show f + 11 * (0 + 1) - 1 = f + 10 from by omega]
+    simp only [execQ]
+    unfold sysCont at ⊢
     simp [execQ, lookup, readmeDefs, step, factNat]
   | succ m ih =>
     intro f ts s q inp orc acts
-    have heq : (m + 1 + 1 : Int) - 1 = (m + 1 : Int) := by omega
+    have heq : ((m + 1 : Int) + 1) - 1 = (m + 1 : Int) := by omega
     have hnz : (m + 1 : Int) ≠ 0 := by omega
-    rw [show f + 10 * (m + 1 + 1) = (f + 1 + 10 * (m + 1)) + 9 from by omega]
-    simp [execQ, lookup, readmeDefs, step, heq, hnz]
+    have hnzt : ((m + 1 : Int) != 0) = true := by simp [hnz]
+    have hcast : ((Nat.cast (m + 1) : Int) + 1) = ((m + 1 : Int) + 1) := by simp
+    have hsc257o : ∀ s' : Stack, sysCont 257 s' q inp orc acts readmeDefs =
+      some ([Tok.dup, Tok.push 1, Tok.sub, Tok.push 256, Tok.cond],
+        s', q, inp, orc, acts, ⟨readmeDefs, ⟨[], by simp⟩⟩) := by
+      intro s'
+      unfold sysCont lookup readmeDefs
+      simp
+    have hsc256 : ∀ s' : Stack, sysCont 256 s' q inp orc acts readmeDefs =
+      some ([Tok.dup, Tok.push 1, Tok.sub, Tok.call 257, Tok.mul],
+        s', q, inp, orc, acts, ⟨readmeDefs, ⟨[], by simp⟩⟩) := by
+      intro s'
+      unfold sysCont lookup readmeDefs
+      simp
+    rw [show f + 11 * (m + 1 + 1) - 1 = (f + 11 * (m + 1)) + 10 from by omega]
+    simp only [execQ, step, heq, hnzt, hsc257o, hsc256, List.cons_append, List.nil_append, ite_true, hcast]
     have hIH := ih (f + 1) (.mul :: ts) ((m + 1 + 1 : Int) :: s) q inp orc acts
-    simp only [readmeDefs] at hIH
+    rw [show f + 11 * (m + 1) = f + 1 + 11 * (m + 1) - 1 from by omega]
     rw [hIH]
     simp [execQ, step, factNat, Int.mul_comm]
 
+
+
 theorem fact_spec (n : Int) (hn : 1 ≤ n) (rest : Stack) :
-    ∃ fuel, (runQ fuel [.call 1] (n :: rest) [] [] readmeDefs).1 =
+    ∃ fuel, (runQ fuel [.call 257] (n :: rest) [] [] readmeDefs).1 =
       Outcome.ok (factNat n.toNat :: rest) [] [] := by
   obtain ⟨k, hk⟩ : ∃ k : Nat, n = (k + 1 : Int) := ⟨(n - 1).toNat, by omega⟩
-  refine ⟨10 * (k + 1), ?_⟩
+  refine ⟨11 * (k + 1) - 1, ?_⟩
   have h := fact_execQ k 0 [] rest [] [] [] []
   simp only [Nat.zero_add] at h
   rw [hk, show (k + 1 : Int).toNat = k + 1 from by omega]
@@ -65,13 +84,13 @@ trusted and shared, and the differential harness
 (`lean-proof/differential.sh`) feeds the identical stream
 to the TS engine and to this executable.
 
-Quotation codes are `Defs` indices (code 0 is the empty
-quotation, matching the `lookup defs 0 = some []` premise the
-seq contracts use). Code identity therefore differs from the TS
-engine (negative user codes, anon codes from 256): a program
-that prints a quotation code, or `eval`s a raw numeric opcode,
-observes the difference. That divergence is documented in the
-harness rather than modeled. -/
+Quotation codes are user codes >= 256 (`defs[i]` is the body
+of code `i + 256`); system opcodes 0..255 dispatch core words
+directly, matching the TS runtime, so code 0 is nop by dispatch
+and the seq contracts no longer carry the empty-quotation
+premise. Named-word codes are nonnegative user codes; the TS
+compiler's negative user codes remain a documented divergence
+(no suite prints a named-word code raw). -/
 
 structure PState where
   defs : Array (Option (List Tok))
@@ -94,7 +113,7 @@ structure PState where
   ownedCodes : List Nat := []
 
 def PState.init : PState where
-  defs := #[some []]
+  defs := #[]
   names := []
 
 /-- Allocate (or look up) the code for a word name. A forward
@@ -106,11 +125,11 @@ def PState.codeFor (st : PState) (name : String) : Nat × PState :=
   match st.names.lookup name with
   | some c => (c, st)
   | none =>
-    let c := st.defs.size
+    let c := 256 + st.defs.size
     (c, { st with defs := st.defs.push none, names := (name, c) :: st.names })
 
 def PState.allocAnon (st : PState) (body : List Tok) : Nat × PState :=
-  (st.defs.size, { st with defs := st.defs.push (some body), ownedCodes := st.defs.size :: st.ownedCodes })
+  (256 + st.defs.size, { st with defs := st.defs.push (some body), ownedCodes := (256 + st.defs.size) :: st.ownedCodes })
 
 def systemTok : String → Option Tok
   | "nop" => some .nop
@@ -303,7 +322,7 @@ def parseSeq : Nat → List String → PState → List Tok →
           .error s!"cannot define system word {name}"
         else do
           let (c, st) := st.codeFor name
-          if (st.defs[c]?).join.isSome then
+          if (st.defs[(c - 256)]?).join.isSome then
             .error s!"cannot redefine {name}"
           else do
             let outerOwned := st.ownedCodes
@@ -315,7 +334,7 @@ def parseSeq : Nat → List String → PState → List Tok →
               -- bodies allocated inside it, not named forward
               -- placeholders allocated in the same range.
               let codes := c :: st.ownedCodes
-              let st := { st with defs := st.defs.set! c (some body), lastDef := some c, lastDefCodes := codes, deferDepth := st.deferDepth - 1, ownedCodes := outerOwned, definedNames := name :: st.definedNames }
+              let st := { st with defs := st.defs.set! (c - 256) (some body), lastDef := some c, lastDefCodes := codes, deferDepth := st.deferDepth - 1, ownedCodes := outerOwned, definedNames := name :: st.definedNames }
               parseSeq fuel rest st acc
             | _ => .error s!"unterminated definition {name}"
       else if tok = ".unsafe" then
@@ -384,8 +403,9 @@ def parseProgram (src : String) : Except String (List Tok × Defs) := do
     validateSeq "main" prog
     let mut i := 0
     for body in defs do
-      if i ∉ st.unsafeCodes ∧ i ∉ st.wrapperCodes then
-        validateSeq s!"definition {i} {(st.names.find? (·.2 = i)).map (·.1) |>.getD "anon"}" body
+      let code := 256 + i
+      if code ∉ st.unsafeCodes ∧ code ∉ st.wrapperCodes then
+        validateSeq s!"definition {code} {(st.names.find? (·.2 = code)).map (·.1) |>.getD "anon"}" body
       i := i + 1
     .ok (prog, defs)
   | t :: _ => .error s!"unexpected {t}"
@@ -485,7 +505,14 @@ def main (args : List String) : IO UInt32 := do
   | .ok (prog, defs) =>
     -- File mode: stdin supplies getc bytes only when the
     -- program can call getc; otherwise do not wait for EOF.
-    let needsGetc := (prog ++ defs.flatten).contains Tok.getc
+    -- Indirect dispatch counts: getc is system opcode 3, so
+    -- `3 eval` / `3 ?` / a direct `Tok.call 3` invoke it
+    -- without a Tok.getc token anywhere.
+    let allToks := prog ++ defs.flatten
+    let needsGetc := allToks.contains Tok.getc
+      || allToks.contains (Tok.call 3)
+      || (allToks.contains (Tok.push 3)
+          && (allToks.contains Tok.eval || allToks.contains Tok.cond))
     let inp ← if fromFile ∧ needsGetc then
         let bytes ← readAllStdin
         pure (bytes.toList.map fun b => (b.toNat : Int))

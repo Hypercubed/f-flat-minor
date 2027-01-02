@@ -679,7 +679,7 @@
   "line": 29,
   "word": "map",
   "clause": "by-axiom",
-  "effect": "map: [..A] [A -- B] == [..map([A -- B], ..A)] +CONS requires lookup defs 0 = some []",
+  "effect": "map: [..A] [A -- B] == [..map([A -- B], ..A)] +CONS",
   "justification": "elementwise model statement elaborates; in discharged clean; proof blocked on parked map! contract",
   "category": "callee-unproven",
   "refs": []
@@ -690,7 +690,7 @@
   "line": 30,
   "word": "first",
   "clause": "by-axiom",
-  "effect": "first: [H ..T] == H +CONS requires lookup defs 0 = some []",
+  "effect": "first: [H ..T] == H +CONS",
   "justification": "sequence-pattern statement elaborates; in discharged clean; proof blocked on parked head! contract",
   "category": "callee-unproven",
   "refs": []
@@ -701,7 +701,7 @@
   "line": 31,
   "word": "tail",
   "clause": "by-axiom",
-  "effect": "tail: [H ..T] == [..T] +CONS requires lookup defs 0 = some []",
+  "effect": "tail: [H ..T] == [..T] +CONS",
   "justification": "sequence-slot statement elaborates; in discharged clean; proof blocked on parked tail! contract",
   "category": "callee-unproven",
   "refs": []
@@ -712,7 +712,7 @@
   "line": 33,
   "word": "foldr",
   "clause": "by-axiom",
-  "effect": "foldr: [..A] Z [A B -- C] == foldr([A B -- C], ..A, Z) +CONS requires lookup defs 0 = some []",
+  "effect": "foldr: [..A] Z [A B -- C] == foldr([A B -- C], ..A, Z) +CONS",
   "justification": "foldr! callee proven; foldr word head Spec cannot compose exact callee framed; prover-gap",
   "category": "prover-gap",
   "refs": []
@@ -723,7 +723,7 @@
   "line": 34,
   "word": "foldl",
   "clause": "by-axiom",
-  "effect": "foldl: [..A] Z [A B -- C] == foldl([A B -- C], ..A, Z) +CONS requires lookup defs 0 = some []",
+  "effect": "foldl: [..A] Z [A B -- C] == foldl([A B -- C], ..A, Z) +CONS",
   "justification": "foldl! callee conditional on reduce_l! admission; exact +CONS statement elaborates; head cons/compose/in composition does not close under default automation; prover-gap",
   "category": "prover-gap",
   "refs": [
@@ -736,7 +736,7 @@
   "line": 36,
   "word": "filter",
   "clause": "by-axiom",
-  "effect": "filter: [..A] [A -- B] == [..filter([A -- B], ..A)] +CONS requires lookup defs 0 = some []",
+  "effect": "filter: [..A] [A -- B] == [..filter([A -- B], ..A)] +CONS",
   "justification": "selective model statement elaborates, predicate flag nonzero keeps element; in discharged clean; proof blocked on parked filter! contract",
   "category": "callee-unproven",
   "refs": []
@@ -747,8 +747,8 @@
   "line": 43,
   "word": "length",
   "clause": "by-axiom",
-  "effect": "length: [..A] == #A +CONS requires lookup defs 0 = some []",
-  "justification": "exact +CONS statement with empty-quotation premise stack/in construction needs; discharge blocked: compose/in contracts do not apply to the depth/clr body (framed Spec contract false for arbitrary frame/rest), proof needs stack-capture unfolding with induction; previously conditional only through the vacuous by-shape last statement",
+  "effect": "length: [..A] == #A +CONS",
+  "justification": "exact +CONS statement, empty-quotation premise removed with system-op dispatch (code 0 nop definitional); discharge blocked: compose/in contracts do not apply to the depth/clr body (framed Spec contract false for arbitrary frame/rest), proof needs stack-capture unfolding with induction; previously conditional only through the vacuous by-shape last statement",
   "category": "prover-gap",
   "refs": []
  },
@@ -758,8 +758,8 @@
   "line": 44,
   "word": "emptyq?",
   "clause": "by-axiom",
-  "effect": "emptyq?: [..A] == #A=0 +CONS requires lookup defs 0 = some []",
-  "justification": "exact +CONS statement with empty-quotation premise; discharge blocked on length construction callee (exact admitted, not discharged)",
+  "effect": "emptyq?: [..A] == #A=0 +CONS",
+  "justification": "exact +CONS statement, empty-quotation premise removed with system-op dispatch; discharge blocked on length construction callee (exact admitted, not discharged)",
   "category": "callee-unproven",
   "refs": [
    "length"

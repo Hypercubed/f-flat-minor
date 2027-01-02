@@ -3585,17 +3585,10 @@ class Effect:
                         f"requires condition {seg!r} is manifestly "
                         f"unsatisfiable ({unsat}); a vacuous hypothesis "
                         f"can never count as proven")
-                if seg.strip() == "lookup defs 0 = some []":
-                    # Empty-quotation invariant: code 0 is the empty
-                    # quotation (cons-onto-0 constructors unit/stack).
-                    # A defs premise, not an Int condition, so it
-                    # rides verbatim as the requires term.
-                    cond_parts.append("lookup defs 0 = some []")
-                else:
-                    try:
-                        cond_parts.append(translate_expr(seg))
-                    except ExprError as ex:
-                        return self.problem(str(ex))
+                try:
+                    cond_parts.append(translate_expr(seg))
+                except ExprError as ex:
+                    return self.problem(str(ex))
             self.cond_lean = " ∧ ".join(
                 f"({c})" if len(cond_parts) > 1 else c
                 for c in cond_parts)
@@ -3798,7 +3791,7 @@ class Effect:
         for sl in self.slots:
             if sl.kind in ("ptr", "ptr_val", "list"):
                 hyps.append(
-                    f"(hlookup{sl.code} : lookup defs {sl.code} = some {sl.body})")
+                    f"(hlookup{sl.code} : dispatchBody defs {sl.code} = some {sl.body})")
         for sl in self.slots:
             if sl.kind not in ("ptr", "ptr_val", "list"):
                 continue
@@ -3887,7 +3880,7 @@ class Effect:
                 f"acts = [] ∧ d = defs) "
                 f"(fun s' q' acts' d' => s' = ({slot.f} X) :: X :: R ∧ q' = qr ∧ "
                 f"acts' = [] ∧ d' = defs))",
-                f"(hlookup{slot.code} : lookup defs {slot.code} = some {slot.body})"))
+                f"(hlookup{slot.code} : dispatchBody defs {slot.code} = some {slot.body})"))
         return items
 
     def _rec_prog_parts(self):
@@ -3902,7 +3895,7 @@ class Effect:
         hself_hyps = []
         hlit_hyps = []
         for k, b in enumerate(self._rec_lit_bodies()):
-            hlit_hyps.append(f"(hlookupLit{k} : lookup defs lit{k} = some {b})")
+            hlit_hyps.append(f"(hlookupLit{k} : dispatchBody defs lit{k} = some {b})")
         n_lits = len(self._rec_lit_bodies())
         if n_lits:
             binder_items.append(
@@ -3918,7 +3911,7 @@ class Effect:
             if r == self.name:
                 lit_args = "".join(f" lit{k}" for k in range(n_lits))
                 hself_hyps.append(
-                    f"(hself_{rln} : lookup defs {_self_var(r)} = some ({rln}Prog{r_self_args}{lit_args}))")
+                    f"(hself_{rln} : dispatchBody defs {_self_var(r)} = some ({rln}Prog{r_self_args}{lit_args}))")
                 continue
             r_prefix = f"{rln}_lit"
             r_bodies = []
@@ -3952,10 +3945,10 @@ class Effect:
                                         for t in body_prog) + "]")
             r_args = "".join(f" {r_prefix}{k}" for k in range(len(r_bodies)))
             hself_hyps.append(
-                f"(hself_{rln} : lookup defs {_self_var(r)} = some ({rln}Prog{r_self_args}{r_args}))")
+                f"(hself_{rln} : dispatchBody defs {_self_var(r)} = some ({rln}Prog{r_self_args}{r_args}))")
             for k, b in enumerate(r_bodies):
                 hlit_hyps.append(
-                    f"(hlookup{rln}Lit{k} : lookup defs {r_prefix}{k} = some {b})")
+                    f"(hlookup{rln}Lit{k} : dispatchBody defs {r_prefix}{k} = some {b})")
             if r_bodies:
                 binder_items.append(
                     f"({' '.join(f'{r_prefix}{k}' for k in range(len(r_bodies)))} : Int)")
@@ -3989,7 +3982,7 @@ class Effect:
                    for e in out_vals_btt)
 
     def _spec_lit_hyps(self):
-        return [f"(hlookupLit{k} : lookup defs lit{k} = some {b})"
+        return [f"(hlookupLit{k} : dispatchBody defs lit{k} = some {b})"
                 for k, b in enumerate(self.spec_lit_bodies)]
 
     # -- emission ----------------------------------------------------------
@@ -4439,7 +4432,7 @@ class Effect:
                     code, body = f"out_code{suf}", f"out_body{suf}"
                     qq0 = _fresh("qq0")
                     self._seq_ensures.append((body,
-                        f"lookup d' {code} = some {body} ∧ "
+                        f"dispatchBody d' {code} = some {body} ∧ "
                         f"(∀ {quant}({qq0} : Stack), Spec {body} "
                         f"(fun st qu _ _ acts d => st = {in_stack} ∧ "
                         f"qu = {qq0} ∧ acts = [] ∧ d = d') "
@@ -4494,7 +4487,7 @@ class Effect:
                     r0 = _fresh("R0")
                     qq0 = _fresh("qq0")
                     self._seq_ensures.append((body,
-                        f"lookup d' {code} = some {body} ∧ "
+                        f"dispatchBody d' {code} = some {body} ∧ "
                         f"(∀ ({r0} {qq0} : Stack), Spec {body} "
                         f"(fun st qu _ _ acts d => st = {r0} ∧ "
                         f"qu = {qq0} ∧ acts = [] ∧ d = d') "

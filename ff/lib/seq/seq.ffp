@@ -1,9 +1,9 @@
 .import ../core/core.ff
 
-unit: 0 cons ; /* @effect unit: A == [ A ] +CONS requires lookup defs 0 = some [] @by-proof unit_proof */
-stack: depth 0 swap [cons] swap times ; /* @effect stack: ..R == [..R] +CONS requires lookup defs 0 = some [] @by-proof stack_proof */
-in: [stack] dip dip [stack] dip dip ; /* @effect in: [..F -- ..F ..O] == [..X -- ..X ..O] +CONS requires lookup defs 0 = some [] @by-proof in_proof */
-pair: unit cons ; /* @effect pair: A B == [A B] +CONS requires lookup defs 0 = some [] @by-proof pair_proof */
+unit: 0 cons ; /* @effect unit: A == [ A ] +CONS @by-proof unit_proof */
+stack: depth 0 swap [cons] swap times ; /* @effect stack: ..R == [..R] +CONS @by-proof stack_proof */
+in: [stack] dip dip [stack] dip dip ; /* @effect in: [..F -- ..F ..O] == [..X -- ..X ..O] +CONS @by-proof in_proof */
+pair: unit cons ; /* @effect pair: A B == [A B] +CONS @by-proof pair_proof */
 compose: [ [eval] dip eval ] cons cons ; /* @effect compose: [..F -- ..S] [..S -- ..T] == [..F -- ..T] +CONS @by-proof compose_proof */
 
 __map: depth 2 > [ swap q< __map dup slip q> swap ] ? ; /* -effect __map: ..F ..E [..F A -- ..F B] == ..F ..M (PARKED: variable-length element list cannot be a second bare rest; the notation allows only one bare rest per stack pattern) */
@@ -26,21 +26,21 @@ filter!: depth 1 > [ __filter dupd eval not [drop] ? ] [drop] branch ; /* -effec
 
 __seq=: over emptyq? [ dup emptyq? [ drop2 true ] [ drop2 false ] branch ] [ dup emptyq? [ drop2 false ] [ over first over first = [ swap tail swap tail __seq= ] [ drop2 false ] branch ] branch ] branch ; /* [A] [B] __seq= == flag */ /* -effect __seq=: ..F [..F -- ..F ..E] [..F -- ..F ..D] == ..F B (PARKED: emitter cannot generate quotation inputs with bare-rest element lists; unexpected token in generated Lean) */
 
-map: [map!] cons compose in ; /* @effect map: [..A] [A -- B] == [..map([A -- B], ..A)] +CONS requires lookup defs 0 = some [] @by-axiom "elementwise model statement elaborates; in discharged clean; proof blocked on parked map! contract" */
-first: [head!] compose in eval ; /* @effect first: [H ..T] == H +CONS requires lookup defs 0 = some [] @by-axiom "sequence-pattern statement elaborates; in discharged clean; proof blocked on parked head! contract" */
-tail: [tail!] compose in ; /* @effect tail: [H ..T] == [..T] +CONS requires lookup defs 0 = some [] @by-axiom "sequence-slot statement elaborates; in discharged clean; proof blocked on parked tail! contract" */
-last: [last!] compose in eval ; /* @effect last: [..H T] == T +CONS requires lookup defs 0 = some [] @by-proof last_proof */
-foldr: [ swap foldr! ] cons cons compose in eval ; /* @effect foldr: [..A] Z [A B -- C] == foldr([A B -- C], ..A, Z) +CONS requires lookup defs 0 = some [] @by-axiom "foldr! callee proven; foldr word head Spec cannot compose exact callee framed; prover-gap" */
-foldl: [ swap foldl! ] cons cons compose in eval ; /* @effect foldl: [..A] Z [A B -- C] == foldl([A B -- C], ..A, Z) +CONS requires lookup defs 0 = some [] @by-axiom "foldl! callee conditional on reduce_l! admission; exact +CONS statement elaborates; head cons/compose/in composition does not close under default automation; prover-gap" */
-reverse: [reverse!] compose in ; /* @effect reverse: [..E] == [..reverse(..E)] +CONS requires lookup defs 0 = some [] @by-proof reverse_in_proof */
-filter: [filter!] cons compose in ; /* @effect filter: [..A] [A -- B] == [..filter([A -- B], ..A)] +CONS requires lookup defs 0 = some [] @by-axiom "selective model statement elaborates, predicate flag nonzero keeps element; in discharged clean; proof blocked on parked filter! contract" */
+map: [map!] cons compose in ; /* @effect map: [..A] [A -- B] == [..map([A -- B], ..A)] +CONS @by-axiom "elementwise model statement elaborates; in discharged clean; proof blocked on parked map! contract" */
+first: [head!] compose in eval ; /* @effect first: [H ..T] == H +CONS @by-axiom "sequence-pattern statement elaborates; in discharged clean; proof blocked on parked head! contract" */
+tail: [tail!] compose in ; /* @effect tail: [H ..T] == [..T] +CONS @by-axiom "sequence-slot statement elaborates; in discharged clean; proof blocked on parked tail! contract" */
+last: [last!] compose in eval ; /* @effect last: [..H T] == T +CONS @by-proof last_proof */
+foldr: [ swap foldr! ] cons cons compose in eval ; /* @effect foldr: [..A] Z [A B -- C] == foldr([A B -- C], ..A, Z) +CONS @by-axiom "foldr! callee proven; foldr word head Spec cannot compose exact callee framed; prover-gap" */
+foldl: [ swap foldl! ] cons cons compose in eval ; /* @effect foldl: [..A] Z [A B -- C] == foldl([A B -- C], ..A, Z) +CONS @by-axiom "foldl! callee conditional on reduce_l! admission; exact +CONS statement elaborates; head cons/compose/in composition does not close under default automation; prover-gap" */
+reverse: [reverse!] compose in ; /* @effect reverse: [..E] == [..reverse(..E)] +CONS @by-proof reverse_in_proof */
+filter: [filter!] cons compose in ; /* @effect filter: [..A] [A -- B] == [..filter([A -- B], ..A)] +CONS @by-axiom "selective model statement elaborates, predicate flag nonzero keeps element; in discharged clean; proof blocked on parked filter! contract" */
 
 sum!: [+] reduce! ;  /* @effect sum!: ..E == sum(..E) requires 1 <= #E @by-proof sum_proof */
 product!: [*] 1 foldr! ; /* @effect product!: ..E == product(..E) @by-proof product_x21_proof */
 
-sum: 0 [+] foldr ; /* @effect sum: [..A] == sum(..A) +CONS requires lookup defs 0 = some [] @by-proof sum_foldr_head_proof */
-product: 1 [*] foldr ; /* @effect product: [..A] == product(..A) +CONS requires lookup defs 0 = some [] @by-proof product_head_proof */
-length: [ depth q< clr q> ] compose in eval ; /* @effect length: [..A] == #A +CONS requires lookup defs 0 = some [] @by-axiom "exact +CONS statement with empty-quotation premise stack/in construction needs; discharge blocked: compose/in contracts do not apply to the depth/clr body (framed Spec contract false for arbitrary frame/rest), proof needs stack-capture unfolding with induction; previously conditional only through the vacuous by-shape last statement" */
-emptyq?: length zero? ; /* @effect emptyq?: [..A] == #A=0 +CONS requires lookup defs 0 = some [] @by-axiom "exact +CONS statement with empty-quotation premise; discharge blocked on length construction callee (exact admitted, not discharged)" */
+sum: 0 [+] foldr ; /* @effect sum: [..A] == sum(..A) +CONS @by-proof sum_foldr_head_proof */
+product: 1 [*] foldr ; /* @effect product: [..A] == product(..A) +CONS @by-proof product_head_proof */
+length: [ depth q< clr q> ] compose in eval ; /* @effect length: [..A] == #A +CONS @by-axiom "exact +CONS statement, empty-quotation premise removed with system-op dispatch (code 0 nop definitional); discharge blocked: compose/in contracts do not apply to the depth/clr body (framed Spec contract false for arbitrary frame/rest), proof needs stack-capture unfolding with induction; previously conditional only through the vacuous by-shape last statement" */
+emptyq?: length zero? ; /* @effect emptyq?: [..A] == #A=0 +CONS @by-axiom "exact +CONS statement, empty-quotation premise removed with system-op dispatch; discharge blocked on length construction callee (exact admitted, not discharged)" */
 
 seq=: over length over length = [__seq=] [ drop2 false ] branch ; /* [A] [B] seq= == flag */ /* -effect seq=: ..F [..F -- ..F ..E] [..F -- ..F ..D] == ..F B (PARKED: emitter cannot generate quotation inputs with bare-rest element lists; unexpected token in generated Lean) */
