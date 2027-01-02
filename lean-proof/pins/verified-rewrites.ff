@@ -2,9 +2,10 @@
    ff/lib/rewrites.ff (prelude trusted base, proven in its own
    gate run) and registered as rewrite candidates. Every word
    here must prove through automation, including mid-chain
-   identity sequences. Deferred rules (0 eval, clock/rand
-   drop, inlining) are documented in the
-   verified-rewrite-optimizations OpenSpec change. Sealed
+   identity sequences. Deferred rules (clock/rand drop,
+   inlining) are documented in the
+   verified-rewrite-optimizations OpenSpec change; quotation
+   rewrite rules landed with system-op dispatch. Sealed
    boundary: pins/sealed-rewrites.ff. */
 
 ssw: swap swap ; /* @effect ssw: A B == A B */
@@ -28,3 +29,9 @@ seqw2: swap = ; /* @effect seqw2: A B == A=B */
 dpdw: depth drop ; /* @effect dpdw: A == A */
 midw: swap swap + ; /* @effect midw: A B == A+B */
 mid2w: dup drop swap swap ; /* @effect mid2w: A B == A B */
+zevw: 0 eval ; /* @effect zevw: A == A */
+qedw: [dup] eval ; /* @effect qedw: A == A A */
+qdrw: [drop] eval ; /* @effect qdrw: A == */
+qsww: [swap] eval ; /* @effect qsww: A B == B A */
+midqew: swap swap [dup] eval ; /* @effect midqew: A B == A B B */
+midqdw: swap [drop] eval ; /* @effect midqdw: A B == B */

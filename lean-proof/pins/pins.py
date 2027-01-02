@@ -97,7 +97,7 @@ snapshot.ff — snapshot segment obligations (snapshot task 4.3):
       duplicate flags are clean emitter problems with no theorem
       emitted. Every run loads ff/lib/primitives.ff and
       ff/lib/rewrites.ff as assumed trusted base (34 primitives
-      + 19 rewrites, counted separately); their own gate runs
+      + 23 rewrites, counted separately); their own gate runs
       prove them.
   rhs-hypotheses.ff / rhs-hypotheses-undischarged.ff /
   rhs-hypotheses-rejected.ff — named RHS hypotheses + nameable
@@ -246,7 +246,8 @@ REWRITE_ALLOW = ", ".join(
         "push__drop", "depth__drop", "zero__add", "zero__sub",
         "one__mul", "zero__lor", "zero__shl", "zero__shr",
         "one__pow", "one__div", "swap__add", "swap__mul",
-        "swap__land", "swap__lor", "swap__eq"))
+        "swap__land", "swap__lor", "swap__eq", "zero__eval",
+        "quote__eval__dup", "quote__eval__drop", "quote__eval__swap"))
 PROVE = str(ROOT.parent / "shell" / "ff-prove.sh")
 SIDECAR_DIR = ROOT.parent / "ff" / "lib" / "pin_sidecar_tmp"
 SIDECAR_LOCK = ROOT / "build" / "pin_sidecar.lock"
@@ -766,7 +767,7 @@ def main():
     if "@by-proof (inc2_proof)" not in out:
         failures.append("proof-macro-rejected-comment: theorem "
                         f"not emitted with live macro\n{out}")
-    if "1 theorem(s), 0 axiom(s), 34 primitive(s), 19 rewrite(s), 1 problem(s)" not in out:
+    if "1 theorem(s), 0 axiom(s), 34 primitive(s), 23 rewrite(s), 1 problem(s)" not in out:
         failures.append("proof-macro-rejected-comment: expected "
                         f"exactly the @lean rejection problem\n{out}")
     if "ambiguously" in out or "defined twice" in out:
@@ -854,7 +855,7 @@ def main():
             "unbound name 'Z'",
             "snapshot names were "
             "removed; drop the `name:` prefix",
-            "0 theorem(s), 0 axiom(s), 34 primitive(s), 19 rewrite(s), 3 problem(s)",
+            "0 theorem(s), 0 axiom(s), 34 primitive(s), 23 rewrite(s), 3 problem(s)",
     ):
         if needle not in out:
             failures.append(f"snapshot-clean: missing {needle!r}\n{out}")
@@ -993,7 +994,7 @@ def main():
     if "fbm_effect controlw_effect controlwProg" not in proc.stdout:
         failures.append("assume-clause-rejected: @by-axiom control "
                         f"did not emit\n{out}")
-    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 19 rewrite(s), 2 problem(s)" not in out:
+    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 23 rewrite(s), 2 problem(s)" not in out:
         failures.append("assume-clause-rejected: expected 0 "
                         f"theorems, 1 axiom, 2 problems\n{out}")
 
@@ -1006,7 +1007,7 @@ def main():
     if rc != 0 or "not ok" in out:
         failures.append("verified-rewrites: pin must prove "
                         f"(rc {rc})\n{out}")
-    if "# proven 21, assumed 0, primitives 34, rewrites 19" not in out:
+    if "# proven 27, assumed 0, primitives 34, rewrites 23" not in out:
         failures.append("verified-rewrites: counts drifted "
                         f"\n{out}")
     # Sealed rewrite boundary: a rewrite candidate matching a
@@ -1071,7 +1072,7 @@ def main():
             if needle not in stmt:
                 failures.append(
                     f"sequence-slot: {word} missing {needle!r}\n{out}")
-    if "0 theorem(s), 8 axiom(s), 34 primitive(s), 19 rewrite(s), 0 problem(s)" not in out:
+    if "0 theorem(s), 8 axiom(s), 34 primitive(s), 23 rewrite(s), 0 problem(s)" not in out:
         failures.append(f"sequence-slot: counts drifted\n{out}")
 
     # Capability flags (effect-capability-flags): +CONS parses on
@@ -1085,9 +1086,9 @@ def main():
     if not has_ok(out, "useq"):
         failures.append("capability-flags: useq must prove through "
                         f"the flagged mkq callee\n{out}")
-    if "# proven 1, assumed 4, primitives 34, rewrites 19" not in out:
+    if "# proven 1, assumed 4, primitives 34, rewrites 23" not in out:
         failures.append("capability-flags: counts drifted "
-                        f"(proven 1, assumed 4, primitives 34, rewrites 19)\n{out}")
+                        f"(proven 1, assumed 4, primitives 34, rewrites 23)\n{out}")
     proc = subprocess.run(
         [sys.executable, str(ROOT / "emitter.py"),
          str(HERE / "capability-flags.ff"), "-"],
@@ -1110,7 +1111,7 @@ def main():
             if needle not in stmt:
                 failures.append(
                     f"capability-flags: {word} missing {needle!r}\n{out}")
-    if "1 theorem(s), 4 axiom(s), 34 primitive(s), 19 rewrite(s), 0 problem(s)" not in out:
+    if "1 theorem(s), 4 axiom(s), 34 primitive(s), 23 rewrite(s), 0 problem(s)" not in out:
         failures.append(f"capability-flags: counts drifted\n{out}")
 
     # Capability-flag rejections: missing flag, +CONS/+IO cascade
@@ -1143,7 +1144,7 @@ def main():
         if word in proc.stdout:
             failures.append(f"capability-flags-rejected: {word} "
                             f"emitted despite rejection\n{out}")
-    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 19 rewrite(s), 7 problem(s)" not in out:
+    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 23 rewrite(s), 7 problem(s)" not in out:
         failures.append("capability-flags-rejected: expected 0 "
                         f"theorems, 1 axiom, 7 problems\n{out}")
 
@@ -1158,7 +1159,7 @@ def main():
                  "applyqw", "useapplyw"):
         if not has_ok(out, word):
             failures.append(f"rhs-hypotheses: {word} must prove\n{out}")
-    if "# proven 6, assumed 0, primitives 34, rewrites 19" not in out:
+    if "# proven 6, assumed 0, primitives 34, rewrites 23" not in out:
         failures.append(f"rhs-hypotheses: counts drifted\n{out}")
     proc = subprocess.run(
         [sys.executable, str(ROOT / "emitter.py"),
@@ -1315,7 +1316,7 @@ def main():
     if "fbm_effect controlw_effect controlwProg" not in proc.stdout:
         failures.append("rhs-hypotheses-rejected: @by-axiom control "
                         f"did not emit\n{out}")
-    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 19 rewrite(s), 6 problem(s)" \
+    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 23 rewrite(s), 6 problem(s)" \
             not in out:
         failures.append("rhs-hypotheses-rejected: expected 0 "
                         f"theorems, 1 axiom, 6 problems\n{out}")
@@ -1352,7 +1353,7 @@ def main():
             "snapw: @snapshot 1 "
             "(lean-proof/pins/sealed-ruleset-parse.ff:28): "
             "@ruleset no_such_rules: unknown ruleset",
-            "1 theorem(s), 0 axiom(s), 34 primitive(s), 19 rewrite(s), 8 problem(s)",
+            "1 theorem(s), 0 axiom(s), 34 primitive(s), 23 rewrite(s), 8 problem(s)",
             "fbm_effect controlw_effect controlwProg",
     ):
         if needle not in out:

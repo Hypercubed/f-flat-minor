@@ -1958,6 +1958,30 @@ theorem Spec.call0_head {rest : List Tok} {S qq : Stack} {acts : List IOAction}
     simp [execQ]
   exact Spec.seq h0 h
 
+/-- System dispatch: `Tok.eval` at quotation code 0 dispatches nop
+    definitionally (`dispatchBody defs 0 = some []`), consumes the
+    pushed pointer, and never reads the defs table, so the eval is an
+    identity on the remaining stack. -/
+theorem Spec.eval0_head {rest : List Tok} {S qq : Stack} {acts : List IOAction}
+    {defs' : Defs} {post}
+    (h : Spec rest
+      (fun s q _ _ a d => s = S ∧ q = qq ∧ a = acts ∧ d = defs') post) :
+    Spec ([Tok.eval] ++ rest)
+      (fun s q _ _ a d => s = 0 :: S ∧ q = qq ∧ a = acts ∧ d = defs') post := by
+  have h0 : Spec [Tok.eval]
+      (fun s q _ _ a d => s = 0 :: S ∧ q = qq ∧ a = acts ∧ d = defs')
+      (fun s' q' acts' d' => s' = S ∧ q' = qq ∧ acts' = acts ∧ d' = defs') := by
+    intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+    obtain ⟨hs, hq, ha, hd⟩ := hpre
+    rw [hs, hq, ha, hd]
+    refine ⟨1, S, qq, acts, defs', ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
+    intro inp1 orc1
+    have hsc : sysCont 0 (S ++ Rr) (qq ++ qq2) inp1 orc1 acts defs' =
+        some ([], S ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs', ⟨[], by simp⟩⟩) := by
+      unfold sysCont; simp [sysCore?, step]
+    simp [execQ, hsc]
+  exact Spec.seq h0 h
+
 theorem Spec.add_head {A B : Int} {rest : List Tok} {R qq : Stack}
     {acts : List IOAction} {defs : Defs} {post}
     (h : Spec rest
@@ -4012,6 +4036,24 @@ def FbmVerify.headCallCodeIsZero : TacticM Bool := do
     | _ => return false
   catch _ => return false
 
+/-- Whether the goal program's head token is `Tok.eval` at quotation
+    code 0 (system dispatch: code 0 is nop definitionally). -/
+def FbmVerify.headEvalCodeIsZero : TacticM Bool := do
+  try
+    let mvar ← getMainGoal
+    let ty ← FbmVerify.goalTy mvar
+    let args := ty.getAppArgs
+    let prog ← instantiateMVars args[0]!
+    let some toks ← FbmVerify.progTokList prog | return false
+    match toks[0]? with
+    | some t =>
+      unless t.getAppFn.isConstOf `Tok.eval do return false
+      let some qv ← FbmVerify.preHeadQv | return false
+      let qvi ← instantiateMVars qv
+      return qvi.int? == some 0
+    | _ => return false
+  catch _ => return false
+
 /-- First `Tok.call code` in the goal program (after unfolding),
     with its index and code, if any. -/
 def FbmVerify.findCallToken : TacticM (Option (Nat × Expr)) := do
@@ -5962,6 +6004,7 @@ def FbmVerify.runInner (_deps : Array Term)
   let evalTac ← `(tactic| apply Spec.eval_head)
   let callTac ← `(tactic| apply Spec.call_head)
   let sysCall0Tac ← `(tactic| apply Spec.call0_head)
+  let sysEval0Tac ← `(tactic| apply Spec.eval0_head)
   let zeroTac ← `(tactic| apply Spec.cond_zero_head)
   -- `apply`: `body`/`S`/`defs'` are undetermined by the
   -- conclusion (as with `eval_head`).
@@ -6254,6 +6297,8 @@ def FbmVerify.runInner (_deps : Array Term)
     | `Tok.pow => if ← FbmVerify.tryApply powTac then return true
     | `Tok.cons => if ← FbmVerify.tryApply consTac then return true
     | `Tok.eval =>
+        if ← FbmVerify.headEvalCodeIsZero then
+          if ← FbmVerify.tryApply sysEval0Tac then return true
         if ← FbmVerify.goalPostHasExt then
           if ← FbmVerify.qvOk then
             if ← FbmVerify.tryApply evalExtTac then return true
