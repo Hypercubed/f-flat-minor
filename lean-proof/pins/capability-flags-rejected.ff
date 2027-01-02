@@ -6,11 +6,11 @@
    emitter problems with no
    theorem emitted for any of them. Emitter-level pin. */
 
-mkq: 0 cons ; /* @effect mkq: A == [ A ] +CONS requires lookup defs 0 = some [] @by-axiom "pin: flagged callee" */
+mkq: 0 cons ; /* @effect mkq: A == [ A ] +CONS @by-axiom "pin: flagged callee" */
 
-noflagw: dup ; /* @effect noflagw: A == [ A ] requires lookup defs 0 = some [] @by-axiom "pin: missing flag" */
+noflagw: dup ; /* @effect noflagw: A == [ A ] @by-axiom "pin: missing flag" */
 
-cascadew: mkq eval ; /* @effect cascadew: A == A requires lookup defs 0 = some [] */
+cascadew: mkq eval ; /* @effect cascadew: A == A */
 
 iocascadew: putc ; /* @effect iocascadew: N == @by-axiom "pin: missing +IO" */
 

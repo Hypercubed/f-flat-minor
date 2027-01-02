@@ -3,9 +3,7 @@
 ## Purpose
 
 Provides a standalone Lean 4 F♭m semantic interpreter module (`Fbm.Interp`) and Lake package so the F♭m execution model can be imported, built, and run independently of the effect prover.
-
 ## Requirements
-
 ### Requirement: Standalone interpreter module without prover dependencies
 The system SHALL expose the pure F♭m interpreter (`Tok`, `Stack`, `In`, `Oracle`, `IOAction`, `Outcome`, integer/bitwise helpers, `step`, `exec`, `run`, `Defs`, `lookup`, `execQ`, and `runQ`) in `Fbm.Interp` with no dependency on prover lemmas or tactics.
 
@@ -34,7 +32,6 @@ The system SHALL place proof infrastructure in `Fbm.Prover` (importing `Fbm.Inte
 - **WHEN** `chomp test:lean` is run in `lean-proof/` after the split
 - **THEN** all existing `@effect` theorems in `ff/__tests__/primitives.test.ffp` and `ff/lib/core/core.ff` pass
 
-
 ### Requirement: Executable runs ff token streams
 
 The `fbm-interp` executable SHALL accept a preprocessed ff token stream from a file argument or stdin, parse it (definitions, quotations, symbol pushes, string literals, comments, directives) into the interpreter model, and execute it with `execQ`. It SHALL render the IO trace to stdout as the reference engine does (`putc` character, `putn` decimal, `.` bracketed stack line), report the outcome machine-readably on stderr (ok with final stack and queue, err, or exit with code), and exit with the program's exit code (0 on ok, nonzero on err or parse failure). Preprocessing `.ffp` source is out of scope: the existing TS preprocessor produces the token stream and is trusted and shared.
@@ -62,3 +59,11 @@ The gate SHALL run each TAP suite in the Lean interpreter through the existing f
 
 - **WHEN** `chomp test:lean` runs
 - **THEN** the differential task runs as part of the gate with its suites reported
+
+### Requirement: execQ system dispatch
+`execQ` SHALL dispatch eval/call/cond system opcodes per the system-op-dispatch table before lookup; structural MARK/DEF/BRA/KET raw dispatch stays a documented divergence; undefined system opcodes err.
+
+#### Scenario: System dispatch before lookup
+- **WHEN** eval reaches a system opcode
+- **THEN** the core word executes without a Defs lookup
+

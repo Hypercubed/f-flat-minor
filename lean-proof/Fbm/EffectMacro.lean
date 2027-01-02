@@ -921,7 +921,7 @@ def FbmEff.elabQuot (stx thmStx progStx : Syntax)
     for w in withBndrs do
       bnds := bnds.push w
     let inStack ← `(term| ($bT) :: ($aT) :: $rT)
-    let lenT ← `(term| (($defsR).length : Int))
+    let lenT ← `(term| ((256 + ($defsR).length : Nat) : Int))
     let dExt ← `(term| ($defsR) ++ [[Tok.push $aT, Tok.call $bT]])
     let pre ← `(term| fun st qu _ _ acts d =>
       st = $inStack ∧ qu = $qqR ∧ acts = [] ∧ d = $defsR)

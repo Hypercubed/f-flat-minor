@@ -17,27 +17,35 @@ macro "mkqw_proof" : tactic => `(tactic| fbm_unscoped (
   apply Spec.nil_close
   intro s q inp orc acts d hpre
   obtain ⟨hs, hq, ha, hd⟩ := hpre
-  refine ⟨(defs.length : Int), hs, hq, ha, ⟨[[Tok.push A, Tok.call 0]], hd⟩, ?_⟩
+  refine ⟨(256 + defs.length : Int), hs, hq, ha, ⟨[[Tok.push A, Tok.call 0]], hd⟩, ?_⟩
   refine ⟨[Tok.push A, Tok.call 0], ?_, ?_, ?_⟩
   · rw [hd]; exact lookup_append_length defs _
   · intro R0 qq0
     refine Spec.push_head (n := A) ?_
-    refine Spec.call_head (defs' := d) (S := A :: R0) (body := []) ?_ ?_ ?_
-    · rw [hd]; exact lookup_ext hw
-    · apply Spec.nil_close
-      intro s q inp orc acts d hpre
+    have h0 : Spec [Tok.call 0]
+        (fun s q _ _ a dd => s = A :: R0 ∧ q = qq0 ∧ a = [] ∧ dd = d)
+        (fun s' q' acts' dd' => s' = A :: R0 ∧ q' = qq0 ∧ acts' = [] ∧ dd' = d) := by
+      intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
       obtain ⟨hs, hq, ha, hd⟩ := hpre
-      exact ⟨hs, hq, ha, hd⟩
-    · apply Spec.nil_close
-      intro s q inp orc acts d hpre
-      obtain ⟨hs, hq, ha, hd⟩ := hpre
-      exact ⟨by simpa using hs, hq, ha, hd⟩
+      rw [hs, hq, hd]
+      refine ⟨1, A :: R0, qq0, acts0, d, ⟨rfl, rfl, ha, rfl⟩, ?_⟩
+      intro inp1 orc1
+      have hsc : sysCont 0 ((A :: R0) ++ Rr) (qq0 ++ qq2) inp1 orc1 acts0 d =
+          some ([], (A :: R0) ++ Rr, qq0 ++ qq2, inp1, orc1, acts0, ⟨d, ⟨[], by simp⟩⟩) := by
+        unfold sysCont; simp [sysCore?, step]
+      simp only [execQ, hsc]
+      simp [execQ]
+    refine Spec.seq h0 ?_
+    apply Spec.nil_close
+    intro s q inp orc acts d hpre
+    obtain ⟨hs, hq, ha, hd⟩ := hpre
+    exact ⟨by simpa using hs, hq, ha, hd⟩
   · rw [hd]; exact lookup_append_length defs _
 )) */
 
-mkqw: 0 cons ; /* @effect mkqw: A == [ A ] +CONS requires lookup defs 0 = some [] ensures lookup d' out_code = some out_body @by-proof mkqw_proof */
+mkqw: 0 cons ; /* @effect mkqw: A == [ A ] +CONS ensures lookup d' out_code = some out_body @by-proof mkqw_proof */
 
-useqw: mkqw eval ; /* @effect useqw: A == A +CONS requires lookup defs 0 = some [] */
+useqw: mkqw eval ; /* @effect useqw: A == A +CONS */
 
 needposw: dup ; /* @effect needposw: N == N N requires hpos : 0 < N */
 

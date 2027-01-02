@@ -7,9 +7,9 @@
    `+IO` cascades from the putc primitive (declared in the
    primitives prelude) through admitted printing words. */
 
-mkq: 0 cons ; /* @effect mkq: A == [ A ] +CONS requires lookup defs 0 = some [] @by-axiom "pin: flagged sequence construction admitted" */
+mkq: 0 cons ; /* @effect mkq: A == [ A ] +CONS @by-axiom "pin: flagged sequence construction admitted" */
 
-useq: mkq eval ; /* @effect useq: A == A +CONS requires lookup defs 0 = some [] */
+useq: mkq eval ; /* @effect useq: A == A +CONS */
 
 composew: dup ; /* @effect composew: [..F -- ..S] [..S -- ..T] == [..F -- ..T] +CONS @by-axiom "pin: compose exact +CONS statement elaborates" */
 

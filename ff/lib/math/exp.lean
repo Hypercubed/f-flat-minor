@@ -736,7 +736,7 @@ macro "icosh_proof" : tactic => `(tactic| fbm_unscoped (
    obtain ⟨Y, hs1, hq1, ha1, hd1, hY⟩ := hpost;
    refine ⟨fb + 1, s1, q1, a1, d1, ⟨Y, hs1, hq1, ha1, hd1, (by simpa using hY)⟩, ?_⟩;
    intro inp1 orc1;
-   simp only [execQ, hself_ncosh];
+   simp only [execQ, hself_ncosh, sysCont_lookup_body hself_ncosh];
    simpa using hue inp1 orc1
 ))
 
@@ -751,6 +751,6 @@ macro "isinh_proof" : tactic => `(tactic| fbm_unscoped (
    obtain ⟨Y, hs1, hq1, ha1, hd1, hY⟩ := hpost;
    refine ⟨fb + 1, s1, q1, a1, d1, ⟨Y, hs1, hq1, ha1, hd1, (by simpa using hY)⟩, ?_⟩;
    intro inp1 orc1;
-   simp only [execQ, hself_nsinh];
+   simp only [execQ, hself_nsinh, sysCont_lookup_body hself_nsinh];
    simpa using hue inp1 orc1
 ))

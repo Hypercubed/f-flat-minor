@@ -3579,17 +3579,10 @@ class Effect:
                         f"requires condition {seg!r} is manifestly "
                         f"unsatisfiable ({unsat}); a vacuous hypothesis "
                         f"can never count as proven")
-                if seg.strip() == "lookup defs 0 = some []":
-                    # Empty-quotation invariant: code 0 is the empty
-                    # quotation (cons-onto-0 constructors unit/stack).
-                    # A defs premise, not an Int condition, so it
-                    # rides verbatim as the requires term.
-                    cond_parts.append("lookup defs 0 = some []")
-                else:
-                    try:
-                        cond_parts.append(translate_expr(seg))
-                    except ExprError as ex:
-                        return self.problem(str(ex))
+                try:
+                    cond_parts.append(translate_expr(seg))
+                except ExprError as ex:
+                    return self.problem(str(ex))
             self.cond_lean = " ∧ ".join(
                 f"({c})" if len(cond_parts) > 1 else c
                 for c in cond_parts)

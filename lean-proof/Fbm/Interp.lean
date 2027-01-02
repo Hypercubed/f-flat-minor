@@ -237,18 +237,107 @@ def exec : List Tok → Stack → Stack → In → Oracle → List IOAction → 
 def run (prog : List Tok) (s : Stack) (inp : In) (orc : Oracle) : Outcome :=
   exec prog s [] inp orc []
 
-/-- A `userDefs` table: the program for op code `c` is `defs[c]`
-    (a list of tokens). A quotation is an `Int` op code; the
-    fresh code for a new quotation is `defs.length`. There is no
-    `Val` type -- the stack stays `List Int`, and the model gains
-    only this table plus pointer-ness (a slot `[..r -- ..s]` in
-    an effect is a pointer-marked integer with a known effect). -/
+/-- A `userDefs` table: `defs[i]` is the program for op code
+    `i + 256` (a list of tokens); system opcodes 0..255 dispatch
+    core words directly and never read the table. A quotation is
+    an `Int` op code; the fresh code for a new quotation is
+    `256 + defs.length`. There is no `Val` type -- the stack stays
+    `List Int`, and the model gains only this table plus
+    pointer-ness (a slot `[..r -- ..s]` in an effect is a
+    pointer-marked integer with a known effect). -/
 abbrev Defs := List (List Tok)
 
-/-- Look up the program for an op code. A negative code, or one
-    past the end of the table, is not a quotation. -/
+/-- Fixed system opcodes 0..255 dispatch core words directly
+    (see `sysCore?`); code 0 is nop by dispatch, not by table
+    convention. -/
+def sysCore? : Int → Option Tok
+  | 0 => some .nop
+  | 2 => some .putc
+  | 3 => some .getc
+  | 5 => some .putn
+  | 6 => some .clock
+  | 8 => some .drop
+  | 14 => some .qpush
+  | 15 => some .qpull
+  | 16 => some .shl
+  | 17 => some .shr
+  | 24 => some .clr
+  | 26 => some .rand
+  | 27 => some .exit
+  | 33 => some .dup
+  | 35 => some .depth
+  | 36 => some .swap
+  | 37 => some .mod
+  | 38 => some .land
+  | 40 => some .stash
+  | 41 => some .fetch
+  | 42 => some .mul
+  | 43 => some .add
+  | 44 => some .cons
+  | 45 => some .sub
+  | 46 => some .print
+  | 47 => some .div
+  | 60 => some .lt
+  | 61 => some .eq
+  | 62 => some .gt
+  | 63 => some .cond
+  | 94 => some .pow
+  | 124 => some .lor
+  | 126 => some .lnot
+  | _ => none
+
+/-- Look up the program for a user op code. System codes below 256
+    dispatch core words and never read the table; `defs[i]` is the
+    body of code `i + 256`. A negative code, or one past the end of
+    the table, is not a quotation. -/
 def lookup (defs : Defs) (code : Int) : Option (List Tok) :=
-  if 0 ≤ code then defs[code.toNat]? else none
+  if 256 ≤ code then defs[(code - 256).toNat]? else none
+
+
+/-- System-op dispatch continuation: for a dispatch code, return
+    the token replacement to run before `ts` (empty for an
+    in-place system step), the post state, and defs. Mirrors the
+    TS engine's system-word dispatch; CALL pops the next stack
+    top and dispatches it, IF unqueues `call t` when the flag is
+    nonzero. -/
+def sysCont (code : Int) (s qq : Stack) (inp : In) (orc : Oracle)
+    (acts : List IOAction) (defs : Defs) :
+    Option (List Tok × Stack × Stack × In × Oracle × List IOAction ×
+      { d : Defs // ∃ extra, d = defs ++ extra }) :=
+  match code with
+  | 1 =>
+    match s with
+    | x :: s' => sysCont x s' qq inp orc acts defs
+    | [] => none
+  | 63 =>
+    match s with
+    | t :: f :: s' =>
+      if f != 0 then
+        some ([Tok.call t], s', qq, inp, orc, acts, ⟨defs, ⟨[], by simp⟩⟩)
+      else
+        some ([], s', qq, inp, orc, acts, ⟨defs, ⟨[], by simp⟩⟩)
+    | _ => none
+  | _ =>
+    if 256 ≤ code then
+      match lookup defs code with
+      | none => none
+      | some body => some (body, s, qq, inp, orc, acts, ⟨defs, ⟨[], by simp⟩⟩)
+    else
+    match sysCore? code with
+    | none => none
+    | some .cons =>
+      match s with
+      | b :: a :: s' =>
+        let c := 256 + defs.length
+        let body := [Tok.push a, Tok.call b]
+        some ([], ((c : Int) :: s'), qq, inp, orc, acts,
+          ⟨defs ++ [body], ⟨[body], rfl⟩⟩)
+      | _ => none
+    | some t =>
+      match step t s qq inp orc acts with
+      | none => none
+      | some (s', qq', inp', orc', acts') =>
+        some ([], s', qq', inp', orc', acts', ⟨defs, ⟨[], by simp⟩⟩)
 
 /-- The quotation-aware interpreter. Like `exec`, but it threads
     the `userDefs` table and runs `eval` / `call` / `cond` /
@@ -267,24 +356,24 @@ def execQ : Nat → List Tok → Stack → Stack → In → Oracle → List IOAc
   | _fuel + 1, .exit :: _, n :: _, _, _, _, acts, defs => (Outcome.exit n acts, defs)
   | _fuel + 1, .exit :: _, [], _, _, _, acts, defs => (Outcome.err acts, defs)
   | fuel + 1, .eval :: ts, q :: s, qq, inp, orc, acts, defs =>
-    match lookup defs q with
+    match sysCont q s qq inp orc acts defs with
     | none => (Outcome.err acts, defs)
-    | some body => execQ fuel (body ++ ts) s qq inp orc acts defs
+    | some (rep, s', qq', inp', orc', acts', ⟨defs'', _⟩) =>
+      execQ fuel (rep ++ ts) s' qq' inp' orc' acts' defs''
   | _fuel + 1, .eval :: _, [], _, _, _, acts, defs => (Outcome.err acts, defs)
   | fuel + 1, .call code :: ts, s, qq, inp, orc, acts, defs =>
-    match lookup defs code with
+    match sysCont code s qq inp orc acts defs with
     | none => (Outcome.err acts, defs)
-    | some body => execQ fuel (body ++ ts) s qq inp orc acts defs
+    | some (rep, s', qq', inp', orc', acts', ⟨defs'', _⟩) =>
+      execQ fuel (rep ++ ts) s' qq' inp' orc' acts' defs''
   | fuel + 1, .cons :: ts, b :: a :: s, qq, inp, orc, acts, defs =>
-    let c := defs.length
+    let c := 256 + defs.length
     let body := [Tok.push a, Tok.call b]
     execQ fuel ts ((c : Int) :: s) qq inp orc acts (defs ++ [body])
   | _fuel + 1, .cons :: _, _, _, _, _, acts, defs => (Outcome.err acts, defs)
   | fuel + 1, .cond :: ts, q :: f :: s, qq, inp, orc, acts, defs =>
     if f != 0 then
-      match lookup defs q with
-      | none => (Outcome.err acts, defs)
-      | some body => execQ fuel (body ++ ts) s qq inp orc acts defs
+      execQ fuel (Tok.call q :: ts) s qq inp orc acts defs
     else
       execQ fuel ts s qq inp orc acts defs
   | _fuel + 1, .cond :: _, _, _, _, _, acts, defs => (Outcome.err acts, defs)

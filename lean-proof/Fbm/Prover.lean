@@ -41,16 +41,18 @@ theorem execQ_ok_mono {fuel fuel' : Nat} (h : fuel ≤ fuel') :
         cases s with
         | nil => simp [execQ] at hok
         | cons q0 s0 =>
-          cases hlk : lookup defs q0 with
-          | none => simp [execQ, hlk] at hok
-          | some body =>
-            simp only [execQ, hlk] at hok ⊢
+          cases hsc : sysCont q0 s0 q inp orc acts defs with
+          | none => simp [execQ, hsc] at hok
+          | some p =>
+            obtain ⟨rep, s', qq', inp', orc', acts', ⟨defs', _⟩⟩ := p
+            simp only [execQ, hsc] at hok ⊢
             exact ih (fuel' := m) (by omega) _ _ _ _ _ _ _ _ _ _ _ hok
       case call code =>
-        cases hlk : lookup defs code with
-        | none => simp [execQ, hlk] at hok
-        | some body =>
-          simp only [execQ, hlk] at hok ⊢
+        cases hsc : sysCont code s q inp orc acts defs with
+        | none => simp [execQ, hsc] at hok
+        | some p =>
+          obtain ⟨rep, s', qq', inp', orc', acts', ⟨defs', _⟩⟩ := p
+          simp only [execQ, hsc] at hok ⊢
           exact ih (fuel' := m) (by omega) _ _ _ _ _ _ _ _ _ _ _ hok
       case cons =>
         cases s with
@@ -69,11 +71,8 @@ theorem execQ_ok_mono {fuel fuel' : Nat} (h : fuel ≤ fuel') :
           | nil => simp [execQ] at hok
           | cons f s0 =>
             by_cases hf : f ≠ 0
-            · cases hlk : lookup defs q0 with
-              | none => simp [execQ, hlk, hf] at hok
-              | some body =>
-                simp [execQ, hlk, hf] at hok ⊢
-                exact ih (fuel' := m) (by omega) _ _ _ _ _ _ _ _ _ _ _ hok
+            · simp [execQ, hf] at hok ⊢
+              exact ih (fuel' := m) (by omega) _ _ _ _ _ _ _ _ _ _ _ hok
             · have hf0 : f = 0 := by omega
               simp [execQ, hf0] at hok ⊢
               exact ih (fuel' := m) (by omega) _ _ _ _ _ _ _ _ _ _ _ hok
@@ -123,22 +122,24 @@ theorem execQ_append {F2 : Nat} {p2 : List Tok}
         cases s with
         | nil => simp [execQ] at h1
         | cons q0 s0 =>
-          cases hlk : lookup defs q0 with
-          | none => simp [execQ, hlk] at h1
-          | some body =>
-            simp only [execQ, hlk] at h1
-            have hIH := ih (body ++ ts) s0 q inp orc acts defs s1 q1 acts1 defs1 h1 h2
+          cases hsc : sysCont q0 s0 q inp orc acts defs with
+          | none => simp [execQ, hsc] at h1
+          | some p =>
+            obtain ⟨rep, s', qq', inp', orc', acts', ⟨defs', _⟩⟩ := p
+            simp only [execQ, hsc] at h1
+            have hIH := ih (rep ++ ts) s' qq' inp' orc' acts' defs' s1 q1 acts1 defs1 h1 h2
             rw [List.append_assoc] at hIH
-            simp only [List.cons_append, execQ, hlk]
+            simp only [List.cons_append, execQ, hsc]
             exact hIH
       case call code =>
-        cases hlk : lookup defs code with
-        | none => simp [execQ, hlk] at h1
-        | some body =>
-          simp only [execQ, hlk] at h1
-          have hIH := ih (body ++ ts) s q inp orc acts defs s1 q1 acts1 defs1 h1 h2
+        cases hsc : sysCont code s q inp orc acts defs with
+        | none => simp [execQ, hsc] at h1
+        | some p =>
+          obtain ⟨rep, s', qq', inp', orc', acts', ⟨defs', _⟩⟩ := p
+          simp only [execQ, hsc] at h1
+          have hIH := ih (rep ++ ts) s' qq' inp' orc' acts' defs' s1 q1 acts1 defs1 h1 h2
           rw [List.append_assoc] at hIH
-          simp only [List.cons_append, execQ, hlk]
+          simp only [List.cons_append, execQ, hsc]
           exact hIH
       case cons =>
         cases s with
@@ -148,7 +149,7 @@ theorem execQ_append {F2 : Nat} {p2 : List Tok}
           | nil => simp [execQ] at h1
           | cons a s0 =>
             simp only [execQ] at h1
-            have hIH := ih ts ((defs.length : Int) :: s0) q inp orc acts (defs ++ [[Tok.push a, Tok.call b]]) s1 q1 acts1 defs1 h1 h2
+            have hIH := ih ts ((256 + defs.length : Int) :: s0) q inp orc acts (defs ++ [[Tok.push a, Tok.call b]]) s1 q1 acts1 defs1 h1 h2
             simp only [List.cons_append, execQ]
             exact hIH
       case cond =>
@@ -159,14 +160,10 @@ theorem execQ_append {F2 : Nat} {p2 : List Tok}
           | nil => simp [execQ] at h1
           | cons f s0 =>
             by_cases hf : f ≠ 0
-            · cases hlk : lookup defs q0 with
-              | none => simp [execQ, hlk, hf] at h1
-              | some body =>
-                simp [execQ, hlk, hf] at h1
-                have hIH := ih (body ++ ts) s0 q inp orc acts defs s1 q1 acts1 defs1 h1 h2
-                rw [List.append_assoc] at hIH
-                simp [List.cons_append, execQ, hlk, hf]
-                exact hIH
+            · simp [execQ, hf] at h1
+              have hIH := ih (Tok.call q0 :: ts) s0 q inp orc acts defs s1 q1 acts1 defs1 h1 h2
+              simp [List.cons_append, execQ, hf]
+              exact hIH
             · have hf0 : f = 0 := by omega
               simp [execQ, hf0] at h1
               have hIH := ih ts s0 q inp orc acts defs s1 q1 acts1 defs1 h1 h2
@@ -234,8 +231,8 @@ theorem lookup_ext {defs : Defs} {extra : Defs} {code : Int}
     {body : List Tok} (h : lookup defs code = some body) :
     lookup (defs ++ extra) code = some body := by
   unfold lookup at h ⊢
-  by_cases hc : 0 ≤ code
-  · simp only [hc, ite_true] at h ⊢
+  by_cases hc : 256 ≤ code
+  · simp only [hc, if_pos] at h ⊢
     rw [List.getElem?_append_left] at *
     · exact h
     · by_contra hge
@@ -246,15 +243,18 @@ theorem lookup_ext {defs : Defs} {extra : Defs} {code : Int}
 /-- Lookup of a freshly appended body at its allocated code
     (`cons` pushes `defs.length`). -/
 theorem lookup_append_length (defs : Defs) (body : List Tok) :
-    lookup (defs ++ [body]) (defs.length : Int) = some body := by
+    lookup (defs ++ [body]) (256 + defs.length : Int) = some body := by
   unfold lookup
   simp
 
 /-- Lookup of the second of two freshly appended bodies. -/
 theorem lookup_append_length_succ (defs : Defs) (b1 b2 : List Tok) :
-    lookup (defs ++ [b1, b2]) ((defs.length : Int) + 1) = some b2 := by
+    lookup (defs ++ [b1, b2]) ((256 + defs.length : Int) + 1) = some b2 := by
   unfold lookup
   rw [if_pos (by omega)]
+  have hidx : (((256 + defs.length : Int) + 1) - 256).toNat = defs.length + 1 := by
+    omega
+  rw [hidx]
   simp [List.getElem?_append_right]
 
 /-- Execution only appends to defs: the final defs extends the
@@ -279,17 +279,29 @@ theorem execQ_extends : ∀ (fuel : Nat) (prog : List Tok) (s q : Stack)
         cases s with
         | nil => exact ⟨[], by simp [execQ]⟩
         | cons qv s' =>
-          cases hl : lookup defs qv with
-          | none => exact ⟨[], by simp [execQ, hl]⟩
-          | some body =>
-            obtain ⟨e, he⟩ := ih (body ++ ts) s' q inp orc acts defs
-            exact ⟨e, by simp [execQ, hl, he]⟩
+          cases hsc : sysCont qv s' q inp orc acts defs with
+          | none => exact ⟨[], by simp [execQ, hsc]⟩
+          | some p =>
+            obtain ⟨rep, s'', qq', inp', orc', acts', ⟨defs', hext⟩⟩ := p
+            obtain ⟨g, hg⟩ := hext
+            obtain ⟨e, he⟩ := ih (rep ++ ts) s'' qq' inp' orc' acts' defs'
+            refine ⟨g ++ e, ?_⟩
+            simp only [execQ, hsc]
+            rw [hg] at he ⊢
+            rw [List.append_assoc] at he
+            exact he
       case call code =>
-        cases hl : lookup defs code with
-        | none => exact ⟨[], by simp [execQ, hl]⟩
-        | some body =>
-          obtain ⟨e, he⟩ := ih (body ++ ts) s q inp orc acts defs
-          exact ⟨e, by simp [execQ, hl, he]⟩
+        cases hsc : sysCont code s q inp orc acts defs with
+        | none => exact ⟨[], by simp [execQ, hsc]⟩
+        | some p =>
+          obtain ⟨rep, s'', qq', inp', orc', acts', ⟨defs', hext⟩⟩ := p
+          obtain ⟨g, hg⟩ := hext
+          obtain ⟨e, he⟩ := ih (rep ++ ts) s'' qq' inp' orc' acts' defs'
+          refine ⟨g ++ e, ?_⟩
+          simp only [execQ, hsc]
+          rw [hg] at he ⊢
+          rw [List.append_assoc] at he
+          exact he
       case cons =>
         cases s with
         | nil => exact ⟨[], by simp [execQ]⟩
@@ -297,11 +309,10 @@ theorem execQ_extends : ∀ (fuel : Nat) (prog : List Tok) (s q : Stack)
           cases s1 with
           | nil => exact ⟨[], by simp [execQ]⟩
           | cons a s' =>
-            obtain ⟨e, he⟩ := ih ts (((defs.length : Int)) :: s') q inp orc acts
+            obtain ⟨e, he⟩ := ih ts (((256 + defs.length : Int)) :: s') q inp orc acts
               (defs ++ [[Tok.push a, Tok.call b]])
             refine ⟨[[Tok.push a, Tok.call b]] ++ e, ?_⟩
-            simp only [execQ]
-            rw [he]; simp [List.append_assoc]
+            simp [execQ, he, List.append_assoc]
       case cond =>
         cases s with
         | nil => exact ⟨[], by simp [execQ]⟩
@@ -310,11 +321,8 @@ theorem execQ_extends : ∀ (fuel : Nat) (prog : List Tok) (s q : Stack)
           | nil => exact ⟨[], by simp [execQ]⟩
           | cons f s' =>
             by_cases hf : f ≠ 0
-            · cases hl : lookup defs qv with
-              | none => exact ⟨[], by simp [execQ, hl, hf]⟩
-              | some body =>
-                obtain ⟨e, he⟩ := ih (body ++ ts) s' q inp orc acts defs
-                exact ⟨e, by simp [execQ, hl, hf, he]⟩
+            · obtain ⟨e, he⟩ := ih (Tok.call qv :: ts) s' q inp orc acts defs
+              exact ⟨e, by simp [execQ, hf, he]⟩
             · have hf0 : f = 0 := by omega
               obtain ⟨e, he⟩ := ih ts s' q inp orc acts defs
               exact ⟨e, by simp [execQ, hf0, he]⟩
@@ -329,6 +337,106 @@ theorem execQ_extends : ∀ (fuel : Nat) (prog : List Tok) (s q : Stack)
         · rename_i s' q' inp' orc' acts' hstep
           obtain ⟨e, he⟩ := ih ts s' q' inp' orc' acts' defs
           exact ⟨e, he⟩)
+
+lemma sysCont_ext : ∀ (s : Stack) (code : Int) (qq : Stack) (inp : In) (orc : Oracle)
+    (acts : List IOAction) (defs extra : Defs)
+    (rep : List Tok) (s'' qq'' : Stack) (inp'' : In) (orc'' : Oracle) (acts'' : List IOAction) (d' : Defs)
+    {hprop : ∃ e, d' = defs ++ e},
+    sysCont code s qq inp orc acts defs = some (rep, s'', qq'', inp'', orc'', acts'', ⟨d', hprop⟩) →
+    d' = defs →
+    sysCont code s qq inp orc acts (defs ++ extra) = some (rep, s'', qq'', inp'', orc'', acts'', ⟨defs ++ extra, ⟨[], by simp⟩⟩) := by
+  intro s
+  induction s with
+  | nil =>
+    intro code qq inp orc acts defs extra rep s'' qq'' inp'' orc'' acts'' d' _h hsc hd
+    unfold sysCont at hsc ⊢
+    split at hsc
+    · simp at hsc
+    · simp at hsc
+    · split at hsc
+      · rename_i hle
+        cases hl : lookup defs code with
+        | none => simp only [hl] at hsc; simp at hsc
+        | some body =>
+          simp only [hl] at hsc ⊢
+          simp only [Option.some.injEq, Prod.mk.injEq, Subtype.mk.injEq] at hsc
+          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hsc
+          rw [lookup_ext hl, if_pos hle]
+      · rename_i hnle
+        split at hsc
+        · simp at hsc
+        · simp at hsc
+        · rename_i t hne heq
+          split at hsc
+          · simp at hsc
+          · rename_i s'' q'' inp'' orc'' acts'' hstep
+            simp only [Option.some.injEq, Prod.mk.injEq, Subtype.mk.injEq] at hsc
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hsc
+            rw [if_neg hnle]
+  | cons x tail ih =>
+    intro code qq inp orc acts defs extra rep s'' qq'' inp'' orc'' acts'' d' _h hsc hd
+    unfold sysCont at hsc ⊢
+    split at hsc
+    · exact ih x qq inp orc acts defs extra rep s'' qq'' inp'' orc'' acts'' d' hsc hd
+    · split at hsc
+      · rename_i t f s3 heq
+        by_cases hy : f ≠ 0
+        · have hb : (f != 0) = true := by simp [hy]
+          rw [if_pos hb] at hsc ⊢
+          simp only [Option.some.injEq, Prod.mk.injEq, Subtype.mk.injEq] at hsc
+          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hsc
+          rfl
+        · have hnb : ¬((f != 0) = true) := by simp [hy]
+          rw [if_neg hnb] at hsc ⊢
+          simp only [Option.some.injEq, Prod.mk.injEq, Subtype.mk.injEq] at hsc
+          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hsc
+          rfl
+      · simp at hsc
+    · split at hsc
+      · rename_i hle
+        cases hl : lookup defs code with
+        | none => simp only [hl] at hsc; simp at hsc
+        | some body =>
+          simp only [hl] at hsc ⊢
+          simp only [Option.some.injEq, Prod.mk.injEq, Subtype.mk.injEq] at hsc
+          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hsc
+          rw [lookup_ext hl, if_pos hle]
+      · rename_i hnle
+        split at hsc
+        · simp at hsc
+        · cases tail with
+          | nil => simp at hsc
+          | cons y t2 =>
+            simp only [Option.some.injEq, Prod.mk.injEq, Subtype.mk.injEq] at hsc
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hsc
+            exact absurd hd (by simp)
+        · split at hsc
+          · simp at hsc
+          · rename_i s5 q5 inp5 orc5 acts5 hstep
+            simp only [Option.some.injEq, Prod.mk.injEq, Subtype.mk.injEq] at hsc
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hsc
+            rw [if_neg hnle]
+
+
+lemma sysCont_lookup_body {code : Int} {body : List Tok} {s qq : Stack} {inp : In} {orc : Oracle}
+    {acts : List IOAction} {defs : Defs} (hl : lookup defs code = some body) :
+    sysCont code s qq inp orc acts defs = some (body, s, qq, inp, orc, acts, ⟨defs, ⟨[], by simp⟩⟩) := by
+  have h256 : 256 ≤ code := by
+    unfold lookup at hl
+    by_cases h : 256 ≤ code
+    · exact h
+    · simp [h] at hl
+  unfold sysCont
+  split
+  · exfalso; omega
+  · exfalso; omega
+  · simp only [if_pos h256, hl]
+
+lemma execQ_call_body {n : Nat} {code : Int} {body : List Tok} {s qq : Stack} {inp : In} {orc : Oracle}
+    {acts : List IOAction} {defs : Defs} (hl : lookup defs code = some body) :
+    execQ (n+1) [Tok.call code] s qq inp orc acts defs = execQ n body s qq inp orc acts defs := by
+  rw [execQ, sysCont_lookup_body hl]
+  simp only [List.append_nil]
 
 /-- Exact-defs transport: a run that ends with defs unchanged
     never executed `cons` (growth is append-only, so unchanged
@@ -362,19 +470,51 @@ theorem execQ_transport_exact : ∀ (fuel : Nat) (prog : List Tok)
         cases s with
         | nil => simp [execQ] at h
         | cons qv s0 =>
-          cases hl : lookup defs qv with
-          | none => simp [execQ, hl] at h
-          | some body =>
-            simp only [execQ, hl] at h
-            simp only [execQ, lookup_ext hl]
-            exact ih (body ++ ts) s0 q inp orc acts defs extra s' q' acts' h
+          cases hsc : sysCont qv s0 q inp orc acts defs with
+          | none => simp [execQ, hsc] at h
+          | some p =>
+            obtain ⟨rep, s'', qq'', inp'', orc'', acts'', ⟨d'', hext⟩⟩ := p
+            obtain ⟨g, hg⟩ := hext
+            simp only [execQ, hsc] at h
+            rw [hg] at h
+            obtain ⟨e, he⟩ := execQ_extends fuel (rep ++ ts) s'' qq'' inp'' orc'' acts'' (defs ++ g)
+            rw [h] at he
+            have he' : defs = defs ++ g ++ e := he
+            have hlen0 : (g ++ e).length = 0 := by
+              have hl0 := congrArg List.length he'
+              simp only [List.length_append] at hl0
+              have h3 : (g ++ e).length = g.length + e.length := by simp
+              omega
+            have hge : g ++ e = [] := List.eq_nil_of_length_eq_zero hlen0
+            obtain ⟨hg0, he0⟩ := List.append_eq_nil_iff.mp hge
+            subst hg0
+            simp only [List.append_nil] at hsc hg h ⊢
+            have hsc' := sysCont_ext s0 qv q inp orc acts defs extra rep s'' qq'' inp'' orc'' acts'' d'' hsc hg
+            simp only [execQ, hsc'] at ⊢
+            exact ih (rep ++ ts) s'' qq'' inp'' orc'' acts'' defs extra s' q' acts' h
       case call code =>
-        cases hl : lookup defs code with
-        | none => simp [execQ, hl] at h
-        | some body =>
-          simp only [execQ, hl] at h
-          simp only [execQ, lookup_ext hl]
-          exact ih (body ++ ts) s q inp orc acts defs extra s' q' acts' h
+        cases hsc : sysCont code s q inp orc acts defs with
+        | none => simp [execQ, hsc] at h
+        | some p =>
+          obtain ⟨rep, s'', qq'', inp'', orc'', acts'', ⟨d'', hext⟩⟩ := p
+          obtain ⟨g, hg⟩ := hext
+          simp only [execQ, hsc] at h
+          rw [hg] at h
+          obtain ⟨e, he⟩ := execQ_extends fuel (rep ++ ts) s'' qq'' inp'' orc'' acts'' (defs ++ g)
+          rw [h] at he
+          have he' : defs = defs ++ g ++ e := he
+          have hlen0 : (g ++ e).length = 0 := by
+            have hl0 := congrArg List.length he'
+            simp only [List.length_append] at hl0
+            have h3 : (g ++ e).length = g.length + e.length := by simp
+            omega
+          have hge : g ++ e = [] := List.eq_nil_of_length_eq_zero hlen0
+          obtain ⟨hg0, he0⟩ := List.append_eq_nil_iff.mp hge
+          subst hg0
+          simp only [List.append_nil] at hsc hg h ⊢
+          have hsc' := sysCont_ext s code q inp orc acts defs extra rep s'' qq'' inp'' orc'' acts'' d'' hsc hg
+          simp only [execQ, hsc'] at ⊢
+          exact ih (rep ++ ts) s'' qq'' inp'' orc'' acts'' defs extra s' q' acts' h
       case cons =>
         cases s with
         | nil => simp [execQ] at h
@@ -384,7 +524,7 @@ theorem execQ_transport_exact : ∀ (fuel : Nat) (prog : List Tok)
           | cons a s0 =>
             simp only [execQ] at h
             obtain ⟨e, he⟩ := execQ_extends fuel ts
-              (((defs.length : Int)) :: s0) q inp orc acts
+              (((256 + defs.length : Nat) : Int) :: s0) q inp orc acts
               (defs ++ [[Tok.push a, Tok.call b]])
             rw [h] at he
             simp at he
@@ -396,12 +536,8 @@ theorem execQ_transport_exact : ∀ (fuel : Nat) (prog : List Tok)
           | nil => simp [execQ] at h
           | cons f s0 =>
             by_cases hf : f ≠ 0
-            · cases hl : lookup defs qv with
-              | none => simp [execQ, hl, hf] at h
-              | some body =>
-                simp [execQ, hl, hf] at h
-                simp [execQ, lookup_ext hl, hf]
-                exact ih (body ++ ts) s0 q inp orc acts defs extra s' q' acts' h
+            · simp [execQ, hf] at h ⊢
+              exact ih (Tok.call qv :: ts) s0 q inp orc acts defs extra s' q' acts' h
             · have hf0 : f = 0 := by omega
               simp only [execQ, hf0] at h
               simp only [execQ, hf0]
@@ -733,8 +869,11 @@ theorem Spec.eval {qv : Int} {body : List Tok}
   intro inp1 orc1
   have hstack : ((qv :: R) ++ Rr) = (qv :: (R ++ Rr)) := by simp
   rw [hstack]
-  simp only [execQ, hlookup]
-  simpa using hue inp1 orc1
+  have hsc : sysCont qv (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
+      some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+    sysCont_lookup_body hlookup
+  simp only [execQ, hsc, List.append_nil]
+  exact hue inp1 orc1
 
 /-- `Spec.eval_post`: `Spec.eval` with an arbitrary postcondition
     predicate, for snapshot arm composition: the arm segment chain
@@ -759,8 +898,11 @@ theorem Spec.eval_post {qv : Int} {body : List Tok}
   intro inp1 orc1
   have hstack : ((qv :: R) ++ Rr) = (qv :: (R ++ Rr)) := by simp
   rw [hstack]
-  simp only [execQ, hlookup]
-  simpa using hue inp1 orc1
+  have hsc : sysCont qv (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
+      some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+    sysCont_lookup_body hlookup
+  simp only [execQ, hsc, List.append_nil]
+  exact hue inp1 orc1
 
 /-- `Spec.cons`: running `[Tok.cons]` allocates a fresh quotation
     `[push A, call B]` and pushes its code. Quotation literals
@@ -770,12 +912,12 @@ theorem Spec.eval_post {qv : Int} {body : List Tok}
 theorem Spec.cons {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs} :
     Spec [Tok.cons]
     (fun s q _ _ acts' d => s = B :: A :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
-    (fun s' q' acts' d' => s' = (defs.length : Int) :: R ∧ q' = qq ∧ acts' = acts ∧
+    (fun s' q' acts' d' => s' = ((256 + defs.length : Nat) : Int) :: R ∧ q' = qq ∧ acts' = acts ∧
       d' = defs ++ [[Tok.push A, Tok.call B]]) := by
   intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
   obtain ⟨hs, hq, ha, hd⟩ := hpre
   rw [hs, hq, ha, hd]
-  exact ⟨1, (defs.length : Int) :: R, qq, acts, defs ++ [[Tok.push A, Tok.call B]],
+  exact ⟨1, ((256 + defs.length : Nat) : Int) :: R, qq, acts, defs ++ [[Tok.push A, Tok.call B]],
     ⟨rfl, rfl, rfl, rfl⟩, by intro inp1 orc1; simp [execQ]⟩
 
 /-- `Spec.call`: running `[Tok.call code]` splices the looked-up
@@ -796,8 +938,11 @@ theorem Spec.call {code : Int} {body : List Tok}
     hbody Rr qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
   refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
   intro inp1 orc1
-  simp only [execQ, hlookup]
-  simpa using hue inp1 orc1
+  have hsc : sysCont code (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
+      some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+    sysCont_lookup_body hlookup
+  simp only [execQ, hsc, List.append_nil]
+  exact hue inp1 orc1
 
 
 /-- `Spec.call_post`: `Spec.call` with an arbitrary postcondition
@@ -819,8 +964,11 @@ theorem Spec.call_post {code : Int} {body : List Tok}
     hbody Rr qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
   refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
   intro inp1 orc1
-  simp only [execQ, hlookup]
-  simpa using hue inp1 orc1
+  have hsc : sysCont code (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
+      some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+    sysCont_lookup_body hlookup
+  simp only [execQ, hsc, List.append_nil]
+  exact hue inp1 orc1
 
 /-- Primitive `Spec` lemmas (Phase A): one token, fuel 1,
     equality pre/post. `apply Spec.push` etc. discharges leaves;
@@ -1417,12 +1565,16 @@ theorem Spec.cond_nonzero {qv F : Int} {body : List Tok}
   rw [hs, hq, ha, hd]
   obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
     hbody Rr qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
-  refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
+  refine ⟨fb + 2, s1, q1, a1, d1, hpost, ?_⟩
   intro inp1 orc1
   have hstack : ((qv :: F :: R) ++ Rr) = (qv :: F :: (R ++ Rr)) := by simp
   rw [hstack]
-  simp [execQ, hlookup, hf]
-  simpa using hue inp1 orc1
+  have hb : (F != 0) = true := by simp [hf]
+  have hsc : sysCont qv (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
+      some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+    sysCont_lookup_body hlookup
+  simp only [execQ, hb, hsc, List.append_nil]
+  exact hue inp1 orc1
 
 /-- `Spec.cond` (zero): `?` drops the quotation and keeps `R`
     when the flag is decided zero. -/
@@ -1462,12 +1614,16 @@ theorem Spec.cond_nonzero_post {qv F : Int} {body : List Tok}
   rw [hs, hq, ha, hd]
   obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
     hbody Rr qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
-  refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
+  refine ⟨fb + 2, s1, q1, a1, d1, hpost, ?_⟩
   intro inp1 orc1
   have hstack : ((qv :: F :: R) ++ Rr) = (qv :: F :: (R ++ Rr)) := by simp
   rw [hstack]
-  simp [execQ, hlookup, hf]
-  simpa using hue inp1 orc1
+  have hb : (F != 0) = true := by simp [hf]
+  have hsc : sysCont qv (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
+      some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+    sysCont_lookup_body hlookup
+  simp only [execQ, hb, hsc, List.append_nil]
+  exact hue inp1 orc1
 
 /-- `Spec.cond_zero_post`: the discard arm with an arbitrary
     postcondition, discharged by a proof that the post holds of the
@@ -1513,13 +1669,17 @@ theorem Spec.cond_if {qv : Int} {c : Prop} [Decidable c] {body : List Tok}
     obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
       hbody Rr qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
     rw [hflag]
-    refine ⟨fb + 1, s1, q1, a1, d1, ?_, ?_⟩
+    refine ⟨fb + 2, s1, q1, a1, d1, ?_, ?_⟩
     · rw [hS, hD]; exact hpost
     · intro inp1 orc1
       have hstack : ((qv :: (1 : Int) :: R) ++ Rr) = (qv :: 1 :: (R ++ Rr)) := by simp
       rw [hstack]
-      simp [execQ, hlookup]
-      simpa using hue inp1 orc1
+      have hb : ((1 : Int) != 0) = true := by simp
+      have hsc : sysCont qv (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
+          some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+        sysCont_lookup_body hlookup
+      simp only [execQ, hb, hsc, List.append_nil]
+      exact hue inp1 orc1
   · have hflag : (if c then (1 : Int) else 0) = 0 := by simp [hc]
     have hS : (if c then S else R) = R := by simp [hc]
     have hD : (if c then defs' else defs) = defs := by simp [hc]
@@ -1631,6 +1791,30 @@ theorem Spec.nop_head {rest : List Tok} {R qq : Stack}
       (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs) post :=
   Spec.seq Spec.nop h
 
+/-- System dispatch: op code 0 is nop by dispatch (`sysCore? 0 = some .nop`),
+    so `Tok.call 0` steps as an identity and never reads the defs table
+    (`lookup defs 0 = none` once user codes start at 256). -/
+theorem Spec.call0_head {rest : List Tok} {S qq : Stack} {acts : List IOAction}
+    {defs' : Defs} {post}
+    (h : Spec rest
+      (fun s q _ _ a d => s = S ∧ q = qq ∧ a = acts ∧ d = defs') post) :
+    Spec ([Tok.call 0] ++ rest)
+      (fun s q _ _ a d => s = S ∧ q = qq ∧ a = acts ∧ d = defs') post := by
+  have h0 : Spec [Tok.call 0]
+      (fun s q _ _ a d => s = S ∧ q = qq ∧ a = acts ∧ d = defs')
+      (fun s' q' acts' d' => s' = S ∧ q' = qq ∧ acts' = acts ∧ d' = defs') := by
+    intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+    obtain ⟨hs, hq, ha, hd⟩ := hpre
+    rw [hs, hq, ha, hd]
+    refine ⟨1, S, qq, acts, defs', ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
+    intro inp1 orc1
+    have hsc : sysCont 0 (S ++ Rr) (qq ++ qq2) inp1 orc1 acts defs' =
+        some ([], S ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs', ⟨[], by simp⟩⟩) := by
+      unfold sysCont; simp [sysCore?, step]
+    simp only [execQ, hsc]
+    simp [execQ]
+  exact Spec.seq h0 h
+
 theorem Spec.add_head {A B : Int} {rest : List Tok} {R qq : Stack}
     {acts : List IOAction} {defs : Defs} {post}
     (h : Spec rest
@@ -1736,7 +1920,7 @@ theorem Spec.pow_head {A B : Int} {rest : List Tok} {R qq : Stack}
 theorem Spec.cons_head {A B : Int} {rest : List Tok} {R qq : Stack}
     {acts : List IOAction} {defs : Defs} {post}
     (h : Spec rest
-      (fun s q _ _ a d => s = (defs.length : Int) :: R ∧ q = qq ∧ a = acts ∧
+      (fun s q _ _ a d => s = (256 + defs.length : Int) :: R ∧ q = qq ∧ a = acts ∧
         d = defs ++ [[Tok.push A, Tok.call B]]) post) :
     Spec ([Tok.cons] ++ rest)
       (fun s q _ _ a d => s = B :: A :: R ∧ q = qq ∧ a = acts ∧ d = defs) post :=
@@ -2060,8 +2244,11 @@ theorem SpecExact.eval {qv : Int} {body : List Tok}
   refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
   intro inp1 orc1
   have hstack : ((qv :: R) ++ []) = (qv :: (R ++ [])) := by simp
-  simp only [execQ, hlookup]
-  simpa using hue inp1 orc1
+  have hsc : sysCont qv R (qq ++ qq2) inp1 orc1 acts defs =
+      some (body, R, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+    sysCont_lookup_body hlookup
+  simp only [execQ, hsc, List.append_nil]
+  exact hue inp1 orc1
 
 theorem SpecExact.eval_head {qv : Int} {body rest : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs} {post}
@@ -2091,8 +2278,11 @@ theorem SpecExact.call {code : Int} {body : List Tok}
     hbody qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
   refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
   intro inp1 orc1
-  simp only [execQ, hlookup]
-  simpa using hue inp1 orc1
+  have hsc : sysCont code R (qq ++ qq2) inp1 orc1 acts defs =
+      some (body, R, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+    sysCont_lookup_body hlookup
+  simp only [execQ, hsc, List.append_nil]
+  exact hue inp1 orc1
 
 theorem SpecExact.call_head {code : Int} {body rest : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs} {post}
@@ -2120,10 +2310,14 @@ theorem SpecExact.cond_nonzero {qv F : Int} {body : List Tok}
   rw [hs, hq, ha, hd]
   obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
     hbody qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
-  refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
+  refine ⟨fb + 2, s1, q1, a1, d1, hpost, ?_⟩
   intro inp1 orc1
-  simp [execQ, hlookup, hf]
-  simpa using hue inp1 orc1
+  have hb : (F != 0) = true := by simp [hf]
+  have hsc : sysCont qv R (qq ++ qq2) inp1 orc1 acts defs =
+      some (body, R, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+    sysCont_lookup_body hlookup
+  simp only [execQ, hb, hsc, List.append_nil]
+  exact hue inp1 orc1
 
 theorem SpecExact.cond_zero {qv F : Int} {R qq : Stack}
     {acts : List IOAction} {defs : Defs} (hf : F = 0) :
@@ -2179,8 +2373,11 @@ theorem SpecExact.eval_post {qv : Int} {body : List Tok}
   refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
   intro inp1 orc1
   have hstack : ((qv :: R) ++ []) = (qv :: (R ++ [])) := by simp
-  simp only [execQ, hlookup]
-  simpa using hue inp1 orc1
+  have hsc : sysCont qv R (qq ++ qq2) inp1 orc1 acts defs =
+      some (body, R, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+    sysCont_lookup_body hlookup
+  simp only [execQ, hsc, List.append_nil]
+  exact hue inp1 orc1
 
 theorem SpecExact.call_post {code : Int} {body : List Tok}
     {R qq : Stack} {acts : List IOAction} {defs : Defs}
@@ -2199,8 +2396,11 @@ theorem SpecExact.call_post {code : Int} {body : List Tok}
     hbody qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
   refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
   intro inp1 orc1
-  simp only [execQ, hlookup]
-  simpa using hue inp1 orc1
+  have hsc : sysCont code R (qq ++ qq2) inp1 orc1 acts defs =
+      some (body, R, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+    sysCont_lookup_body hlookup
+  simp only [execQ, hsc, List.append_nil]
+  exact hue inp1 orc1
 
 theorem SpecExact.cond_nonzero_post {qv F : Int} {body : List Tok}
     {R qq : Stack} {acts : List IOAction} {defs : Defs}
@@ -2218,10 +2418,14 @@ theorem SpecExact.cond_nonzero_post {qv F : Int} {body : List Tok}
   rw [hs, hq, ha, hd]
   obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
     hbody qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
-  refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
+  refine ⟨fb + 2, s1, q1, a1, d1, hpost, ?_⟩
   intro inp1 orc1
-  simp [execQ, hlookup, hf]
-  simpa using hue inp1 orc1
+  have hb : (F != 0) = true := by simp [hf]
+  have hsc : sysCont qv R (qq ++ qq2) inp1 orc1 acts defs =
+      some (body, R, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+    sysCont_lookup_body hlookup
+  simp only [execQ, hb, hsc, List.append_nil]
+  exact hue inp1 orc1
 
 theorem SpecExact.eval_head_ext {qv : Int} {body rest : List Tok}
     {R S qq : Stack} {acts : List IOAction} {defs : Defs} {post}
@@ -3619,6 +3823,25 @@ def FbmVerify.progTokList (prog : Expr) : MetaM (Option (List Expr)) := do
         return none
     return none
   catch _ => return none
+
+/-- Whether the goal program's head token is `Tok.call 0` (system
+    dispatch: code 0 is nop definitionally, never a defs lookup). -/
+def FbmVerify.headCallCodeIsZero : TacticM Bool := do
+  try
+    let mvar ← getMainGoal
+    let ty ← FbmVerify.goalTy mvar
+    let args := ty.getAppArgs
+    let prog ← instantiateMVars args[0]!
+    let some toks ← FbmVerify.progTokList prog | return false
+    match toks[0]? with
+    | some t =>
+      unless t.getAppFn.isConstOf `Tok.call do return false
+      let targs := t.getAppArgs
+      if targs.size < 1 then return false
+      let code ← instantiateMVars targs[0]!
+      return code.int? == some 0
+    | _ => return false
+  catch _ => return false
 
 /-- First `Tok.call code` in the goal program (after unfolding),
     with its index and code, if any. -/
@@ -5550,6 +5773,7 @@ def FbmVerify.runInner (_deps : Array Term)
   -- `assumption` closes the `hlookup`/`hbody` side goals.
   let evalTac ← `(tactic| apply Spec.eval_head)
   let callTac ← `(tactic| apply Spec.call_head)
+  let sysCall0Tac ← `(tactic| apply Spec.call0_head)
   let zeroTac ← `(tactic| apply Spec.cond_zero_head)
   -- `apply`: `body`/`S`/`defs'` are undetermined by the
   -- conclusion (as with `eval_head`).
@@ -5827,6 +6051,8 @@ def FbmVerify.runInner (_deps : Array Term)
         if ← FbmVerify.qvOk then
           if ← FbmVerify.tryApply exactEvalTac then return true
     | `Tok.call =>
+        if ← FbmVerify.headCallCodeIsZero then
+          if ← FbmVerify.tryApply sysCall0Tac then return true
         if ← FbmVerify.goalPostHasExt then
           if ← FbmVerify.qvOk then
             if ← FbmVerify.tryApply callExtTac then return true

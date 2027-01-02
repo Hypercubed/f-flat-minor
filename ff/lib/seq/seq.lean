@@ -52,6 +52,33 @@ theorem fold_body_det2 {B_body : List Tok} {defs : Defs} {A w Cq Ce : Int} {q : 
   injection hst
 
 
+
+/-- System dispatch: op code 0 is nop by dispatch (`sysCore? 0 = some .nop`),
+    so `Tok.call 0` runs as an identity and never reads the defs table
+    (`lookup defs 0 = none` once user codes start at 256). -/
+theorem call0_spec {R qq : Stack} {acts : List IOAction} {defs : Defs} :
+    Spec [Tok.call 0]
+    (fun s q _ _ acts' defs' => s = R ∧ q = qq ∧ acts' = acts ∧ defs' = defs)
+    (fun s' q' acts' d' => s' = R ∧ q' = qq ∧ acts' = acts ∧ d' = defs) := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  refine ⟨1, R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
+  intro inp1 orc1
+  have hsc : sysCont 0 (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
+      some ([], R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) := by
+    unfold sysCont; simp [sysCore?, step]
+  simp only [execQ, hsc]
+  simp [execQ]
+
+theorem call0_head {rest : List Tok} {S qq : Stack} {acts : List IOAction}
+    {defs' : Defs} {post}
+    (hrest : Spec rest
+      (fun s q _ _ a d => s = S ∧ q = qq ∧ a = acts ∧ d = defs') post) :
+    Spec ([Tok.call 0] ++ rest)
+      (fun s q _ _ a d => s = S ∧ q = qq ∧ a = acts ∧ d = defs') post :=
+  Spec.seq (call0_spec (R := S) (qq := qq) (acts := acts) (defs := defs')) hrest
+
 macro "reduce_proof" : tactic => `(tactic| fbm_unscoped (
   trace_state
   have key2 : ∀ (ws : Stack) (N A : Int) (qq0 : Stack), 0 <= N -> N.toNat = List.length ws ->
@@ -572,7 +599,7 @@ macro "product_x21_proof" : tactic => `(tactic| fbm_unscoped (
 ))
 
 macro "sum_foldr_head_proof" : tactic => `(tactic| fbm_unscoped (
-  have hcal := foldr_effect defs QB 0 lit0 rest hw qq self__x5floop self_foldr self_foldr_x21 self_in self_loop self_pushtop self_reduce__r_x21 self_stack self_times foldr_lit0 foldr_lit1 foldr_lit2 _x5floop_lit0 _x5floop_lit1 foldr_x21_lit0 foldr_x21_lit1 foldr_x21_lit2 in_lit0 in_lit1 pushtop_lit0 pushtop_lit1 reduce__r_x21_lit0 reduce__r_x21_lit1 reduce__r_x21_lit2 stack_lit0 A B_body [Tok.add] hself__x5floop hself_foldr hself_foldr_x21 hself_in hself_loop hself_pushtop hself_reduce__r_x21 hself_stack hself_times hlookupfoldrLit0 hlookupfoldrLit1 hlookupfoldrLit2 hlookup_x5floopLit0 hlookup_x5floopLit1 hlookupfoldr_x21Lit0 hlookupfoldr_x21Lit1 hlookupfoldr_x21Lit2 hlookupinLit0 hlookupinLit1 hlookuppushtopLit0 hlookuppushtopLit1 hlookupreduce__r_x21Lit0 hlookupreduce__r_x21Lit1 hlookupreduce__r_x21Lit2 hlookupstackLit0 hlookupQB hlookupLit0 hbodyB (fun A B R0 qq0 => ⟨A + B, Spec.add (R := R0) (qq := qq0)⟩)
+  have hcal := foldr_effect defs QB 0 lit0 rest qq self__x5floop self_foldr self_foldr_x21 self_in self_loop self_pushtop self_reduce__r_x21 self_stack self_times foldr_lit0 foldr_lit1 foldr_lit2 _x5floop_lit0 _x5floop_lit1 foldr_x21_lit0 foldr_x21_lit1 foldr_x21_lit2 in_lit0 in_lit1 pushtop_lit0 pushtop_lit1 reduce__r_x21_lit0 reduce__r_x21_lit1 reduce__r_x21_lit2 stack_lit0 A B_body [Tok.add] hself__x5floop hself_foldr hself_foldr_x21 hself_in hself_loop hself_pushtop hself_reduce__r_x21 hself_stack hself_times hlookupfoldrLit0 hlookupfoldrLit1 hlookupfoldrLit2 hlookup_x5floopLit0 hlookup_x5floopLit1 hlookupfoldr_x21Lit0 hlookupfoldr_x21Lit1 hlookupfoldr_x21Lit2 hlookupinLit0 hlookupinLit1 hlookuppushtopLit0 hlookuppushtopLit1 hlookupreduce__r_x21Lit0 hlookupreduce__r_x21Lit1 hlookupreduce__r_x21Lit2 hlookupstackLit0 hlookupQB hlookupLit0 hbodyB (fun A B R0 qq0 => ⟨A + B, Spec.add (R := R0) (qq := qq0)⟩)
   refine Spec.push_head (n := 0) ?_
   refine Spec.push_head (n := lit0) ?_
   refine Spec.call_head_ext hself_foldr hcal ?_
@@ -585,7 +612,7 @@ macro "sum_foldr_head_proof" : tactic => `(tactic| fbm_unscoped (
   exact hs
 ))
 macro "product_head_proof" : tactic => `(tactic| fbm_unscoped (
-  have hcal := foldr_effect defs QB 1 lit0 rest hw qq self__x5floop self_foldr self_foldr_x21 self_in self_loop self_pushtop self_reduce__r_x21 self_stack self_times foldr_lit0 foldr_lit1 foldr_lit2 _x5floop_lit0 _x5floop_lit1 foldr_x21_lit0 foldr_x21_lit1 foldr_x21_lit2 in_lit0 in_lit1 pushtop_lit0 pushtop_lit1 reduce__r_x21_lit0 reduce__r_x21_lit1 reduce__r_x21_lit2 stack_lit0 A B_body [Tok.mul] hself__x5floop hself_foldr hself_foldr_x21 hself_in hself_loop hself_pushtop hself_reduce__r_x21 hself_stack hself_times hlookupfoldrLit0 hlookupfoldrLit1 hlookupfoldrLit2 hlookup_x5floopLit0 hlookup_x5floopLit1 hlookupfoldr_x21Lit0 hlookupfoldr_x21Lit1 hlookupfoldr_x21Lit2 hlookupinLit0 hlookupinLit1 hlookuppushtopLit0 hlookuppushtopLit1 hlookupreduce__r_x21Lit0 hlookupreduce__r_x21Lit1 hlookupreduce__r_x21Lit2 hlookupstackLit0 hlookupQB hlookupLit0 hbodyB (fun A B R0 qq0 => ⟨A * B, Spec.mul (R := R0) (qq := qq0)⟩)
+  have hcal := foldr_effect defs QB 1 lit0 rest qq self__x5floop self_foldr self_foldr_x21 self_in self_loop self_pushtop self_reduce__r_x21 self_stack self_times foldr_lit0 foldr_lit1 foldr_lit2 _x5floop_lit0 _x5floop_lit1 foldr_x21_lit0 foldr_x21_lit1 foldr_x21_lit2 in_lit0 in_lit1 pushtop_lit0 pushtop_lit1 reduce__r_x21_lit0 reduce__r_x21_lit1 reduce__r_x21_lit2 stack_lit0 A B_body [Tok.mul] hself__x5floop hself_foldr hself_foldr_x21 hself_in hself_loop hself_pushtop hself_reduce__r_x21 hself_stack hself_times hlookupfoldrLit0 hlookupfoldrLit1 hlookupfoldrLit2 hlookup_x5floopLit0 hlookup_x5floopLit1 hlookupfoldr_x21Lit0 hlookupfoldr_x21Lit1 hlookupfoldr_x21Lit2 hlookupinLit0 hlookupinLit1 hlookuppushtopLit0 hlookuppushtopLit1 hlookupreduce__r_x21Lit0 hlookupreduce__r_x21Lit1 hlookupreduce__r_x21Lit2 hlookupstackLit0 hlookupQB hlookupLit0 hbodyB (fun A B R0 qq0 => ⟨A * B, Spec.mul (R := R0) (qq := qq0)⟩)
   refine Spec.push_head (n := 1) ?_
   refine Spec.push_head (n := lit0) ?_
   refine Spec.call_head_ext hself_foldr hcal ?_
@@ -821,21 +848,16 @@ macro "unit_proof" : tactic => `(tactic| fbm_unscoped (
   apply Spec.nil_close
   intro s q inp orc acts d hpre
   obtain ⟨hs, hq, ha, hd⟩ := hpre
-  refine ⟨(defs.length : Int), hs, hq, ha, ⟨[[Tok.push A, Tok.call 0]], hd⟩, ?_⟩
+  refine ⟨(256 + defs.length : Int), hs, hq, ha, ⟨[[Tok.push A, Tok.call 0]], hd⟩, ?_⟩
   refine ⟨[Tok.push A, Tok.call 0], ?_, ?_⟩
   · rw [hd]; exact lookup_append_length defs _
   · intro R0 qq0
     refine Spec.push_head (n := A) ?_
-    refine Spec.call_head (defs' := d) (S := A :: R0) (body := []) ?_ ?_ ?_
-    · rw [hd]; exact lookup_ext hw
-    · apply Spec.nil_close
-      intro s q inp orc acts d hpre
-      obtain ⟨hs, hq, ha, hd⟩ := hpre
-      exact ⟨hs, hq, ha, hd⟩
-    · apply Spec.nil_close
-      intro s q inp orc acts d hpre
-      obtain ⟨hs, hq, ha, hd⟩ := hpre
-      exact ⟨by simpa using hs, hq, ha, hd⟩
+    refine call0_head (defs' := d) (S := A :: R0) ?_
+    apply Spec.nil_close
+    intro s q inp orc acts d hpre
+    obtain ⟨hs, hq, ha, hd⟩ := hpre
+    exact ⟨by simpa using hs, hq, ha, hd⟩
 ))
 
 macro "pair_proof" : tactic => `(tactic| fbm_unscoped (
@@ -845,10 +867,10 @@ macro "pair_proof" : tactic => `(tactic| fbm_unscoped (
   apply Spec.nil_close
   intro s q inp orc acts d hpre
   obtain ⟨hs, hq, ha, hd⟩ := hpre
-  refine ⟨((defs ++ [[Tok.push B, Tok.call 0]]).length : Int), hs, hq, ha,
+  refine ⟨(256 + (defs ++ [[Tok.push B, Tok.call 0]]).length : Int), hs, hq, ha,
     ⟨[[Tok.push B, Tok.call 0],
-      [Tok.push A, Tok.call (defs.length : Int)]], by rw [hd]; simp⟩, ?_⟩
-  refine ⟨[Tok.push A, Tok.call (defs.length : Int)], ?_, ?_⟩
+      [Tok.push A, Tok.call (256 + defs.length : Int)]], by rw [hd]; simp⟩, ?_⟩
+  refine ⟨[Tok.push A, Tok.call (256 + defs.length : Int)], ?_, ?_⟩
   · rw [hd]; exact lookup_append_length _ _
   · intro R0 qq0
     refine Spec.push_head (n := A) ?_
@@ -856,17 +878,11 @@ macro "pair_proof" : tactic => `(tactic| fbm_unscoped (
       (body := [Tok.push B, Tok.call 0]) ?_ ?_ ?_
     · rw [hd]; exact lookup_ext (lookup_append_length defs _)
     · refine Spec.push_head (n := B) ?_
-      refine Spec.call_head (defs' := d) (S := B :: A :: R0)
-        (body := []) ?_ ?_ ?_
-      · rw [hd]; exact lookup_ext (lookup_ext hw)
-      · apply Spec.nil_close
-        intro s q inp orc acts d hpre
-        obtain ⟨hs, hq, ha, hd⟩ := hpre
-        exact ⟨hs, hq, ha, hd⟩
-      · apply Spec.nil_close
-        intro s q inp orc acts d hpre
-        obtain ⟨hs, hq, ha, hd⟩ := hpre
-        exact ⟨by simpa using hs, hq, ha, hd⟩
+      refine call0_head (defs' := d) (S := B :: A :: R0) ?_
+      apply Spec.nil_close
+      intro s q inp orc acts d hpre
+      obtain ⟨hs, hq, ha, hd⟩ := hpre
+      exact ⟨by simpa using hs, hq, ha, hd⟩
     · apply Spec.nil_close
       intro s q inp orc acts d hpre
       obtain ⟨hs, hq, ha, hd⟩ := hpre
@@ -880,14 +896,14 @@ macro "compose_proof" : tactic => `(tactic| fbm_unscoped (
   apply Spec.nil_close
   intro s q inp orc acts d hpre
   obtain ⟨hs, hq, ha, hd⟩ := hpre
-  refine ⟨((defs ++ [[Tok.push QC, Tok.call lit1]]).length : Int), hs, hq, ha,
+  refine ⟨(256 + (defs ++ [[Tok.push QC, Tok.call lit1]]).length : Int), hs, hq, ha,
     ⟨[[Tok.push QC, Tok.call lit1],
-      [Tok.push QB, Tok.call (defs.length : Int)]], by rw [hd]; simp⟩, ?_⟩
-  refine ⟨[Tok.push QB, Tok.call (defs.length : Int)], ?_, ?_⟩
+      [Tok.push QB, Tok.call (256 + defs.length : Int)]], by rw [hd]; simp⟩, ?_⟩
+  refine ⟨[Tok.push QB, Tok.call (256 + defs.length : Int)], ?_, ?_⟩
   · rw [hd]; exact lookup_append_length _ _
   · intro qq0
     have hd2 : d = defs ++ [[Tok.push QC, Tok.call lit1],
-        [Tok.push QB, Tok.call (defs.length : Int)]] := by
+        [Tok.push QB, Tok.call (256 + defs.length : Int)]] := by
       rw [hd]; simp
     refine Spec.push_head (n := QB) ?_
     refine Spec.call_head (defs' := d) (S := T)
@@ -943,7 +959,7 @@ macro "in_proof" : tactic => `(tactic| fbm_unscoped (
               (fun s'' q'' acts' d'' => s'' = Fr0 ++ R0 ∧ q'' = qq1 ∧
                 acts' = [] ∧ d'' = d')) := by
     intro extra Fr0 qq0
-    exact stack_effect (defs ++ extra) Fr0 (lookup_ext hw) qq0
+    exact stack_effect (defs ++ extra) Fr0 qq0
       self__x5floop self_loop self_stack self_times stack_lit0
       _x5floop_lit0 _x5floop_lit1
       (lookup_ext hself__x5floop) (lookup_ext hself_loop)
@@ -1001,11 +1017,11 @@ macro "last_proof" : tactic => `(tactic| fbm_unscoped (
     apply Spec.nil_close
     intro s q inp orc acts d hpre
     obtain ⟨hs, hq, ha, hd⟩ := hpre
-    refine ⟨((defs ++ [[Tok.push lit1, Tok.call lit3]]).length : Int),
+    refine ⟨(256 + (defs ++ [[Tok.push lit1, Tok.call lit3]]).length : Int),
       hs, hq, ha,
       ⟨[[Tok.push lit1, Tok.call lit3],
-        [Tok.push QB, Tok.call (defs.length : Int)]], by rw [hd]; simp⟩,
-      [Tok.push QB, Tok.call (defs.length : Int)], ?_, ?_⟩
+        [Tok.push QB, Tok.call (256 + defs.length : Int)]], by rw [hd]; simp⟩,
+      [Tok.push QB, Tok.call (256 + defs.length : Int)], ?_, ?_⟩
     · rw [hd]; exact lookup_append_length _ _
     · intro qq0
       refine SpecExact.push_head (n := QB) ?_
@@ -1028,7 +1044,7 @@ macro "last_proof" : tactic => `(tactic| fbm_unscoped (
             · rw [hd]; exact lookup_ext (lookup_ext hlookupQB)
             · refine SpecExact.conseq
                 (SpecExact.contract_ext_exact (extra := [[Tok.push lit1, Tok.call lit3],
-                    [Tok.push QB, Tok.call (defs.length : Int)]])
+                    [Tok.push QB, Tok.call (256 + defs.length : Int)]])
                   (hbodyOut (lit1 :: qq0)))
                 (fun s q inp orc acts d hpre => by
                   obtain ⟨hs, hq, ha, hd'⟩ := hpre
@@ -1046,7 +1062,7 @@ macro "last_proof" : tactic => `(tactic| fbm_unscoped (
             · rw [hd]; exact lookup_ext (lookup_ext hlookupLit1)
             · refine SpecExact.conseq
                 (SpecExact.contract_ext_exact (extra := [[Tok.push lit1, Tok.call lit3],
-                    [Tok.push QB, Tok.call (defs.length : Int)]]) (hlastOut qq0))
+                    [Tok.push QB, Tok.call (256 + defs.length : Int)]]) (hlastOut qq0))
                 (fun s q inp orc acts d hpre => by
                   obtain ⟨hs, hq, ha, hd'⟩ := hpre
                   exact ⟨hs, hq, ha, by rw [hd', hd]; simp⟩) ?_
@@ -1092,8 +1108,7 @@ macro "last_proof" : tactic => `(tactic| fbm_unscoped (
         (lookup_ext hlookupinLit0) (lookup_ext hlookupinLit1)
         (lookup_ext hself_stack)
         (fun extra Fr0 qq0 =>
-          stack_effect ((defs ++ ecomp) ++ extra) Fr0
-            (lookup_ext (lookup_ext hw)) qq0
+          stack_effect ((defs ++ ecomp) ++ extra) Fr0 qq0
             self__x5floop self_loop self_stack self_times stack_lit0
             _x5floop_lit0 _x5floop_lit1
             (lookup_ext (lookup_ext hself__x5floop))
@@ -1188,11 +1203,11 @@ macro "reverse_in_proof" : tactic => `(tactic| fbm_unscoped (
     apply Spec.nil_close
     intro s q inp orc acts d hpre
     obtain ⟨hs, hq, ha, hd⟩ := hpre
-    refine ⟨((defs ++ [[Tok.push lit0, Tok.call lit2]]).length : Int),
+    refine ⟨(256 + (defs ++ [[Tok.push lit0, Tok.call lit2]]).length : Int),
       hs, hq, ha,
       ⟨[[Tok.push lit0, Tok.call lit2],
-        [Tok.push QB, Tok.call (defs.length : Int)]], by rw [hd]; simp⟩,
-      [Tok.push QB, Tok.call (defs.length : Int)], ?_, ?_⟩
+        [Tok.push QB, Tok.call (256 + defs.length : Int)]], by rw [hd]; simp⟩,
+      [Tok.push QB, Tok.call (256 + defs.length : Int)], ?_, ?_⟩
     · rw [hd]; exact lookup_append_length _ _
     · intro qq0
       refine SpecExact.push_head (n := QB) ?_
@@ -1215,7 +1230,7 @@ macro "reverse_in_proof" : tactic => `(tactic| fbm_unscoped (
             · rw [hd]; exact lookup_ext (lookup_ext hlookupQB)
             · refine SpecExact.conseq
                 (SpecExact.contract_ext_exact (extra := [[Tok.push lit0, Tok.call lit2],
-                    [Tok.push QB, Tok.call (defs.length : Int)]])
+                    [Tok.push QB, Tok.call (256 + defs.length : Int)]])
                   (hbodyOut (lit0 :: qq0)))
                 (fun s q inp orc acts d hpre => by
                   obtain ⟨hs, hq, ha, hd'⟩ := hpre
@@ -1238,7 +1253,7 @@ macro "reverse_in_proof" : tactic => `(tactic| fbm_unscoped (
               · rw [hd]; exact lookup_ext (lookup_ext hself_reverse_x21)
               · refine SpecExact.conseq
                   (SpecExact.contract_ext_exact (extra := [[Tok.push lit0, Tok.call lit2],
-                      [Tok.push QB, Tok.call (defs.length : Int)]]) (hrevOut qq0))
+                      [Tok.push QB, Tok.call (256 + defs.length : Int)]]) (hrevOut qq0))
                   (fun s q inp orc acts d hpre => by
                     obtain ⟨hs, hq, ha, hd'⟩ := hpre
                     exact ⟨hs, hq, ha, by rw [hd', hd]; simp⟩) ?_
@@ -1288,8 +1303,7 @@ macro "reverse_in_proof" : tactic => `(tactic| fbm_unscoped (
         (lookup_ext hlookupinLit0) (lookup_ext hlookupinLit1)
         (lookup_ext hself_stack)
         (fun extra Fr0 qq0 =>
-          stack_effect ((defs ++ ecomp) ++ extra) Fr0
-            (lookup_ext (lookup_ext hw)) qq0
+          stack_effect ((defs ++ ecomp) ++ extra) Fr0 qq0
             self__x5floop self_loop self_stack self_times stack_lit0
             _x5floop_lit0 _x5floop_lit1
             (lookup_ext (lookup_ext hself__x5floop))
