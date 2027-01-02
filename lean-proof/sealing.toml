@@ -160,7 +160,14 @@ debt = 5
 [[file]]
 path = "ff/lib/seq/seq.ffp"
 mode = "audit"
-debt = 20
+debt = 39
+
+# seq helpers discharge 2027-01-01: measured audit debt 39 (was 20) after
+# hand proofs for map!/filter!/head!/tail! and cascade map/filter/first/tail;
+# leaks are branch/loop Prog peels in helper branch arms and inProg/stack
+# traversals in the compose+in cascade, forced where framed effect theorems
+# cannot compose the exact helper contracts; measured leak, recorded not
+# silenced.
 
 # stack discharge 2027-01-01: measured audit debt 20 (was 18) after hand stack_proof induction (stackLoop); leaks are loopProg/timesProg traversals forced by the times quotation [cons] body contract that times_effect cannot compose framed (hand peel), unchanged in/last/reverse stack_effect applications; measured leak, recorded not silenced.
 

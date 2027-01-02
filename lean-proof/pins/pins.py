@@ -1066,13 +1066,17 @@ def main():
             ("firstw_effect", ("(T ++ [H])",)),
             ("lastw_effect", ("(T :: H)",)),
             ("tailw_effect", ("dispatchBody d'", " grow with (T : Stack)",
-                              "@by-axiom"))):
+                              "@by-axiom")),
+            ("mapbarew_effect", ("Fbm.mapFn", "exact", "@by-axiom")),
+            ("filterbarew_effect", ("Fbm.filterFn", "exact", "@by-axiom")),
+            ("headw_effect", ("Fbm.seqHead", "exact", "@by-axiom")),
+            ("tailbarew_effect", ("Fbm.seqTail", "exact", "@by-axiom"))):
         stmt = stmts.get(word, "")
         for needle in needles:
             if needle not in stmt:
                 failures.append(
                     f"sequence-slot: {word} missing {needle!r}\n{out}")
-    if "0 theorem(s), 8 axiom(s), 34 primitive(s), 23 rewrite(s), 0 problem(s)" not in out:
+    if "0 theorem(s), 12 axiom(s), 34 primitive(s), 23 rewrite(s), 0 problem(s)" not in out:
         failures.append(f"sequence-slot: counts drifted\n{out}")
 
     # Capability flags (effect-capability-flags): +CONS parses on

@@ -6769,6 +6769,40 @@ theorem filterFn_eq_of_spec {qb : List Tok} {defs : Defs} {xs ys : List Int}
   · rename_i hnex
     exact absurd ⟨ys, h⟩ hnex
 
+/-- Bottom element of a top-first stack (`head!`/`first` model):
+    the last list element, `0` on empty (callers require nonempty). -/
+def seqHead : List Int → Int
+  | [] => 0
+  | [x] => x
+  | _ :: xs => seqHead xs
+
+/-- Stack without its bottom element (`tail!`/`tail` model):
+    `dropLast` on a top-first stack. -/
+def seqTail : List Int → List Int
+  | [] => []
+  | [_] => []
+  | x :: xs => x :: seqTail xs
+
+theorem seqHead_append_singleton (T : List Int) (H : Int) :
+    seqHead (T ++ [H]) = H := by
+  induction T with
+  | nil => rfl
+  | cons x xs ih =>
+    cases xs with
+    | nil => rfl
+    | cons y ys => exact ih
+
+theorem seqTail_append_singleton (T : List Int) (H : Int) :
+    seqTail (T ++ [H]) = T := by
+  induction T with
+  | nil => rfl
+  | cons x xs ih =>
+    cases xs with
+    | nil => rfl
+    | cons y ys =>
+      show x :: seqTail ((y :: ys) ++ [H]) = x :: y :: ys
+      rw [ih]
+
 /-- Relational unseeded right fold (`reduce!`, `reduce_r!`)
     over a top-first `Stack`: reduces top two elements `[x, y]` via `Spec qb`
     and continues on `xy :: rest`. Empty list has no witness (`False`). -/

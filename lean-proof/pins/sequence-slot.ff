@@ -22,3 +22,11 @@ firstw: dup ; /* @effect firstw: [H ..T] == H @by-axiom "pin: head pattern elabo
 lastw: dup ; /* @effect lastw: [..H T] == T @by-axiom "pin: last pattern elaborates" */
 
 tailw: dup ; /* @effect tailw: [H ..T] == [..T] +CONS @by-axiom "pin: tail sequence output elaborates" */
+
+mapbarew: dup ; /* @effect mapbarew: ..A [A -- B] == map([A -- B], ..A) @by-axiom "pin: bare map model output splices whole stack" */
+
+filterbarew: dup ; /* @effect filterbarew: ..A [A -- B] == filter([A -- B], ..A) @by-axiom "pin: bare filter model output splices whole stack" */
+
+headw: dup ; /* @effect headw: ..E == headOf(..E) requires 1 <= #E @by-axiom "pin: headOf model output elaborates" */
+
+tailbarew: dup ; /* @effect tailbarew: ..E == tailOf(..E) requires 1 <= #E @by-axiom "pin: tailOf model output splices whole stack" */

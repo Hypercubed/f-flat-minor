@@ -258,14 +258,18 @@ def _emit_expr(ast, rest_name=None, in_floor=False, slot_lookup=None, rest_names
                 raise ExprError(f"unknown rest ..{xs_name} in {ast[1]}(...)")
             lean_fn = "List.sum" if ast[1] == "sum" else "List.prod"
             return f"({lean_fn} {xs_name})"
-        if ast[1] == "reverse":
+        if ast[1] in ("reverse", "headOf", "tailOf"):
             if len(ast[2]) != 1 or ast[2][0][0] != "rest":
                 raise ExprError(
                     f"{ast[1]}(...) takes a single rest argument like ..R")
             xs_name = ast[2][0][1]
             if rest_names is not None and xs_name not in rest_names:
-                raise ExprError(f"unknown rest ..{xs_name} in reverse(...)")
-            return f"((List.reverse {xs_name}) ++ [])"
+                raise ExprError(f"unknown rest ..{xs_name} in {ast[1]}(...)")
+            if ast[1] == "reverse":
+                return f"((List.reverse {xs_name}) ++ [])"
+            if ast[1] == "headOf":
+                return f"(Fbm.seqHead {xs_name})"
+            return f"((Fbm.seqTail {xs_name}) ++ [])"
         if ast[1] in ("foldr", "foldl", "reduce", "reduceL", "map", "filter"):
             want = 3 if ast[1] in ("foldr", "foldl") else 2
             if len(ast[2]) != want:
@@ -294,6 +298,11 @@ def _emit_expr(ast, rest_name=None, in_floor=False, slot_lookup=None, rest_names
                 "filter": "Fbm.filterFn",
             }[ast[1]]
             if want == 2:
+                if ast[1] in ("map", "filter"):
+                    # List-valued: splice like reverse(..R) so a bare
+                    # output `== map([A -- B],..A)` is the whole stack,
+                    # not a singleton containing the list.
+                    return f"(({fold_fn} {q_body} defs {xs_name}) ++ [])"
                 return f"({fold_fn} {q_body} defs {xs_name})"
             z_lean = _emit_expr(ast[2][2], rest_name=rest_name, in_floor=in_floor,
                                 slot_lookup=slot_lookup, rest_names=rest_names)

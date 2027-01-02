@@ -674,39 +674,6 @@
   "refs": []
  },
  {
-  "id": "ADM-078",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 29,
-  "word": "map",
-  "clause": "by-axiom",
-  "effect": "map: [..A] [A -- B] == [..map([A -- B], ..A)] +CONS",
-  "justification": "elementwise model statement elaborates; in discharged clean; proof blocked on parked map! contract",
-  "category": "callee-unproven",
-  "refs": []
- },
- {
-  "id": "ADM-079",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 30,
-  "word": "first",
-  "clause": "by-axiom",
-  "effect": "first: [H ..T] == H +CONS",
-  "justification": "sequence-pattern statement elaborates; in discharged clean; proof blocked on parked head! contract",
-  "category": "callee-unproven",
-  "refs": []
- },
- {
-  "id": "ADM-080",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 31,
-  "word": "tail",
-  "clause": "by-axiom",
-  "effect": "tail: [H ..T] == [..T] +CONS",
-  "justification": "sequence-slot statement elaborates; in discharged clean; proof blocked on parked tail! contract",
-  "category": "callee-unproven",
-  "refs": []
- },
- {
   "id": "ADM-082",
   "file": "ff/lib/seq/seq.ffp",
   "line": 33,
@@ -729,17 +696,6 @@
   "refs": [
    "reduce_l!"
   ]
- },
- {
-  "id": "ADM-085",
-  "file": "ff/lib/seq/seq.ffp",
-  "line": 36,
-  "word": "filter",
-  "clause": "by-axiom",
-  "effect": "filter: [..A] [A -- B] == [..filter([A -- B], ..A)] +CONS",
-  "justification": "selective model statement elaborates, predicate flag nonzero keeps element; in discharged clean; proof blocked on parked filter! contract",
-  "category": "callee-unproven",
-  "refs": []
  },
  {
   "id": "ADM-086",
