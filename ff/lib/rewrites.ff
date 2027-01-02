@@ -19,14 +19,24 @@
    in place of its contract (see Fbm/Prover.lean runInner).
 
    Deferred rules (documented in the
-   verified-rewrite-optimizations OpenSpec change): 0 eval /
-   quotation rules (opcode/defs identity), clock/rand drop
+   verified-rewrite-optimizations OpenSpec change): clock/rand drop
    (IO/oracle), constant folding (postconditions compute),
    inlining (sealed composition design), push dup (candidate
    shape commits a wrong instantiation in automation; peeling
    already closes it). Push-drop is stated at the literal 0:
    a synthetic word fixes the pushed constant, so the
-   candidate matches `0 drop`; other literals peel. */
+   candidate matches `0 drop`; other literals peel.
+
+   Quotation rewrite rules landed with system-op dispatch
+   (#128): code 0 dispatches the empty body definitionally, so
+   `0 eval` is an identity, and a single-word quotation
+   followed by `eval` cancels to the wrapped core word's own
+   effect (`[dup] eval`, `[drop] eval`, `[swap] eval`). The
+   general `n eval` variable rule, empty/single-word quotation
+   pointer replacement, conditional quotation rules, and
+   cons/eval cancellation are not stated: fixed synthetic
+   candidates would commit wrong instantiations or quotation
+   contracts the effect grammar cannot carry. */
 
 /* Null sequences. */
 _rw_swap_swap: swap swap ; /* @effect _rw_swap_swap: A B == A B */
@@ -52,3 +62,10 @@ _rw_swap_mul: swap * ; /* @effect _rw_swap_mul: A B == A*B */
 _rw_swap_land: swap & ; /* @effect _rw_swap_land: A B == A&B */
 _rw_swap_lor: swap | ; /* @effect _rw_swap_lor: A B == A|B */
 _rw_swap_eq: swap = ; /* @effect _rw_swap_eq: A B == A=B */
+
+/* Quotation rewrite rules (system-op dispatch now defines code 0
+   as the empty body and core opcodes fixed). */
+_rw_zero_eval: 0 eval ; /* @effect _rw_zero_eval: A == A */
+_rw_quote_eval_dup: [dup] eval ; /* @effect _rw_quote_eval_dup: A == A A */
+_rw_quote_eval_drop: [drop] eval ; /* @effect _rw_quote_eval_drop: A == */
+_rw_quote_eval_swap: [swap] eval ; /* @effect _rw_quote_eval_swap: A B == B A */
