@@ -292,6 +292,15 @@ def sysCore? : Int → Option Tok
 def lookup (defs : Defs) (code : Int) : Option (List Tok) :=
   if 256 ≤ code then defs[(code - 256).toNat]? else none
 
+/-- The body a quotation code dispatches to: user codes look up
+    the table, and code 0 is the empty quotation by dispatch
+    (nop), so a constructed empty sequence (`stack` on an empty
+    stack) has a body contract even though nothing was
+    allocated. Sequence-slot output ensures state `dispatchBody`,
+    not `lookup`, for exactly that case. -/
+def dispatchBody (defs : Defs) (code : Int) : Option (List Tok) :=
+  if code = 0 then some [] else lookup defs code
+
 
 /-- System-op dispatch continuation: for a dispatch code, return
     the token replacement to run before `ts` (empty for an

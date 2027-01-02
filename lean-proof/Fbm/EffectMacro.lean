@@ -51,7 +51,7 @@ def FbmEff.stoplist : List Name :=
    `iterates, `fact, `ilog2, `ilog10, `hornerP, `hornerQ, `nexpCalc, `nexpM, `nexpK,
    `Tok, `IOAction, `List, `Int, `Nat, `Stack, `Oracle, `In, `Defs, `Spec,
    `True, `False, `hw, `qq, `defs, `rest, `tail, `o,
-   `lookup, `some, `none, Name.mkSimple "d'", Name.mkSimple "s'",
+   `lookup, `dispatchBody, `some, `none, Name.mkSimple "d'", Name.mkSimple "s'",
    Name.mkSimple "q'", Name.mkSimple "acts'", Name.mkSimple "d''",
    `tetration, `pentation, `buckF, `mathlibAck, `ack]
 

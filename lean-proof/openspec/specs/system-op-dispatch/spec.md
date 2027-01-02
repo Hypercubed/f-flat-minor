@@ -19,3 +19,9 @@ Quotation/user codes SHALL be >= 256; `defs[i]` SHALL be the body of code `i + 2
 - **WHEN** cons allocates the first anon quotation
 - **THEN** its code prints 256 as the TS engine does
 
+### Requirement: Constructed-quotation body contract
+Sequence-slot output ensures SHALL state `dispatchBody d' out_code = some out_body` (user-code lookup, code 0 = empty body), not `lookup`, so a constructed empty sequence (`stack` on an empty stack, code 0, nothing allocated) satisfies its contract.
+
+#### Scenario: Empty stack capture
+- **WHEN** `stack` runs on an empty stack
+- **THEN** the output code is 0 and `dispatchBody` gives the empty body contract

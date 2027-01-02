@@ -19,7 +19,7 @@ macro "mkqw_proof" : tactic => `(tactic| fbm_unscoped (
   obtain ⟨hs, hq, ha, hd⟩ := hpre
   refine ⟨(256 + defs.length : Int), hs, hq, ha, ⟨[[Tok.push A, Tok.call 0]], hd⟩, ?_⟩
   refine ⟨[Tok.push A, Tok.call 0], ?_, ?_, ?_⟩
-  · rw [hd]; exact lookup_append_length defs _
+  · rw [hd]; exact dispatchBody_of_lookup (lookup_append_length defs _)
   · intro R0 qq0
     refine Spec.push_head (n := A) ?_
     have h0 : Spec [Tok.call 0]

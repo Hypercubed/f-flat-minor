@@ -3,6 +3,10 @@
   "proven": 34,
   "assumed": 0
  },
+ "ff/lib/rewrites.ff": {
+  "proven": 19,
+  "assumed": 0
+ },
  "ff/lib/core/core.ff": {
   "proven": 54,
   "assumed": 0
@@ -80,7 +84,7 @@
   "assumed": 72
  },
  "ff/lib/seq/seq.ffp": {
-  "proven": 10,
-  "assumed": 70
+  "proven": 14,
+  "assumed": 66
  }
 }

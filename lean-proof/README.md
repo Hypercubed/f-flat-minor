@@ -114,6 +114,14 @@ all — a failing file fails the whole gate). `check.py`/`emitter.py` never spaw
 cd lean-proof && chomp test:lean
 ```
 
+Chomp tasks: `prove` runs only the per-file `prove --exec` gate
+(no pins/interp/differential) and writes axiom-closure rows to
+`build/ledger-closure.jsonl`; `report` depends on `prove` and
+prints a plain-language admissions + sealing report generated
+from `admissions.json`, `sealing.toml`, and those rows;
+`test:lean` (default) is the full gate: prove + pins + interp +
+differential.
+
 For readable failures, use the pipe instead of the raw generator
 — check.py reports each failure against the effect text it came
 from, not a line in generated Lean:

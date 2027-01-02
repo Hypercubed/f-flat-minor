@@ -439,6 +439,44 @@ lemma sysCont_lookup_body {code : Int} {body : List Tok} {s qq : Stack} {inp : I
   · exfalso; omega
   · simp only [if_pos h256, hl]
 
+/-- A looked-up body is a `dispatchBody` (lookup only succeeds at
+    user codes, never 0). -/
+lemma dispatchBody_of_lookup {defs : Defs} {code : Int} {body : List Tok}
+    (h : lookup defs code = some body) : dispatchBody defs code = some body := by
+  have h256 : 256 ≤ code := by
+    unfold lookup at h
+    by_cases hc : 256 ≤ code
+    · exact hc
+    · simp [hc] at h
+  unfold dispatchBody
+  rw [if_neg (by omega)]
+  exact h
+
+lemma dispatchBody_ext {defs extra : Defs} {code : Int} {body : List Tok}
+    (h : dispatchBody defs code = some body) :
+    dispatchBody (defs ++ extra) code = some body := by
+  unfold dispatchBody at h ⊢
+  by_cases hc : code = 0
+  · rw [if_pos hc] at h ⊢; exact h
+  · rw [if_neg hc] at h ⊢; exact lookup_ext h
+
+/-- Dispatch of a `dispatchBody` code splices its body, including
+    code 0 (empty body, nop dispatch). -/
+lemma sysCont_dispatchBody {code : Int} {body : List Tok} {s qq : Stack}
+    {inp : In} {orc : Oracle} {acts : List IOAction} {defs : Defs}
+    (h : dispatchBody defs code = some body) :
+    sysCont code s qq inp orc acts defs =
+      some (body, s, qq, inp, orc, acts, ⟨defs, ⟨[], by simp⟩⟩) := by
+  unfold dispatchBody at h
+  by_cases hc : code = 0
+  · subst hc
+    simp only [if_true, Option.some.injEq] at h
+    subst h
+    unfold sysCont
+    simp [sysCore?, step]
+  · rw [if_neg hc] at h
+    exact sysCont_lookup_body h
+
 lemma execQ_call_body {n : Nat} {code : Int} {body : List Tok} {s qq : Stack} {inp : In} {orc : Oracle}
     {acts : List IOAction} {defs : Defs} (hl : lookup defs code = some body) :
     execQ (n+1) [Tok.call code] s qq inp orc acts defs = execQ n body s qq inp orc acts defs := by
@@ -911,6 +949,33 @@ theorem Spec.eval_post {qv : Int} {body : List Tok}
   simp only [execQ, hsc, List.append_nil]
   exact hue inp1 orc1
 
+/-- `Spec.eval_post_code`: eval at a `dispatchBody` code
+    (code 0 empty quotation included), arbitrary post. -/
+theorem Spec.eval_post_code {qv : Int} {body : List Tok}
+    {R qq : Stack} {acts : List IOAction} {defs : Defs}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    (hbody' : dispatchBody defs qv = some body)
+    (hbody : Spec body
+      (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+      post) :
+    Spec [Tok.eval]
+    (fun s q _ _ acts' d => s = qv :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    post := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
+    hbody Rr qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
+  refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
+  intro inp1 orc1
+  have hstack : ((qv :: R) ++ Rr) = (qv :: (R ++ Rr)) := by simp
+  rw [hstack]
+  have hsc : sysCont qv (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
+      some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+    sysCont_dispatchBody hbody'
+  simp only [execQ, hsc, List.append_nil]
+  exact hue inp1 orc1
+
 /-- `Spec.cons`: running `[Tok.cons]` allocates a fresh quotation
     `[push A, call B]` and pushes its code. Quotation literals
     in `@effect` words compile to `push lit` of a pre-allocated
@@ -976,6 +1041,43 @@ theorem Spec.call_post {code : Int} {body : List Tok}
     sysCont_lookup_body hlookup
   simp only [execQ, hsc, List.append_nil]
   exact hue inp1 orc1
+
+/-- `Spec.call_code`: `Spec.call` at a `dispatchBody` code (code 0
+    included), for constructed-quotation chain bodies whose
+    tail call may be the empty quotation. -/
+theorem Spec.call_code {code : Int} {body : List Tok}
+    {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs}
+    (hbody' : dispatchBody defs code = some body)
+    (hbody : Spec body
+      (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+      (fun s' q' acts' d' => s' = S ∧ q' = qq ∧ acts' = acts ∧ d' = defs')) :
+    Spec [Tok.call code]
+    (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    (fun s' q' acts' d' => s' = S ∧ q' = qq ∧ acts' = acts ∧ d' = defs') := by
+  intro Rr qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
+    hbody Rr qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
+  refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
+  intro inp1 orc1
+  have hsc : sysCont code (R ++ Rr) (qq ++ qq2) inp1 orc1 acts defs =
+      some (body, R ++ Rr, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+    sysCont_dispatchBody hbody'
+  simp only [execQ, hsc, List.append_nil]
+  exact hue inp1 orc1
+
+theorem Spec.call_head_code {code : Int} {body rest : List Tok}
+    {R S qq : Stack} {acts : List IOAction} {defs defs' : Defs} {post}
+    (hbody' : dispatchBody defs code = some body)
+    (hbody : Spec body
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs)
+      (fun s' q' a d => s' = S ∧ q' = qq ∧ a = acts ∧ d = defs'))
+    (hrest : Spec rest
+      (fun s q _ _ a d => s = S ∧ q = qq ∧ a = acts ∧ d = defs') post) :
+    Spec ([Tok.call code] ++ rest)
+      (fun s q _ _ a d => s = R ∧ q = qq ∧ a = acts ∧ d = defs) post :=
+  Spec.seq (Spec.call_code hbody' hbody) hrest
 
 /-- Primitive `Spec` lemmas (Phase A): one token, fuel 1,
     equality pre/post. `apply Spec.push` etc. discharges leaves;
@@ -1233,6 +1335,40 @@ theorem Spec.pow {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs}
   have hlt : ¬ B < 0 := by omega
   exact ⟨1, (A ^ B.toNat) :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
     by intro inp1 orc1; simp [execQ, step, hlt]⟩
+
+/-- Algebraic equation lemmas for the model vocabulary
+    (`land`/`lor`/`shl`/`shr`/`tdiv` identities). The verified
+    rewrite rules themselves (TS optimizer peephole rules) live
+    in `ff/lib/rewrites.ff` as synthetic private words, proven
+    in that file's own gate run and assumed as trusted base
+    elsewhere, like `ff/lib/primitives.ff`; these equation
+    lemmas are what their swap-commutativity / identity proofs
+    and the sealed default ruleset reconcile with. -/
+theorem land_comm (a b : Int) : land a b = land b a := by
+  unfold land
+  by_cases ha : 0 ≤ a <;> by_cases hb : 0 ≤ b <;>
+    simp [ha, hb, Nat.and_comm, Nat.or_comm]
+
+theorem lor_comm (a b : Int) : lor a b = lor b a := by
+  unfold lor
+  rw [land_comm]
+
+theorem land_neg_one (a : Int) : land a (-1) = a := by
+  unfold land
+  by_cases h : 0 ≤ a <;> simp [h] <;> omega
+
+theorem lor_zero (a : Int) : lor a 0 = a := by
+  unfold lor
+  rw [show (-0 - 1 : Int) = -1 by norm_num, land_neg_one]
+  omega
+
+theorem shl_zero (a : Int) : shl a 0 = a := by simp [shl]
+
+theorem shr_zero (a : Int) : shr a 0 = a := by simp [shr]
+
+theorem tdiv_one (a : Int) : tdiv a 1 = a := by
+  unfold tdiv tmod
+  by_cases h : a < 0 <;> simp [h, show ∀ n : Nat, Nat.mod n 1 = 0 from fun n => Nat.mod_one n]
 
 /-- `SpecErr` leaves for the three guarded prims: with the
     guard holding (zero divisor / negative exponent) the
@@ -2386,6 +2522,32 @@ theorem SpecExact.eval_post {qv : Int} {body : List Tok}
   simp only [execQ, hsc, List.append_nil]
   exact hue inp1 orc1
 
+/-- `SpecExact.eval_post_code`: eval at a `dispatchBody` code
+    (code 0 empty quotation included). -/
+theorem SpecExact.eval_post_code {qv : Int} {body : List Tok}
+    {R qq : Stack} {acts : List IOAction} {defs : Defs}
+    {post : Stack → Stack → List IOAction → Defs → Prop}
+    (hbody' : dispatchBody defs qv = some body)
+    (hbody : SpecExact body
+      (fun s q _ _ acts' d => s = R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+      post) :
+    SpecExact [Tok.eval]
+    (fun s q _ _ acts' d => s = qv :: R ∧ q = qq ∧ acts' = acts ∧ d = defs)
+    post := by
+  intro qq2 inp orc acts0 defs0 s0 q0 hpre
+  obtain ⟨hs, hq, ha, hd⟩ := hpre
+  rw [hs, hq, ha, hd]
+  obtain ⟨fb, s1, q1, a1, d1, hpost, hue⟩ :=
+    hbody qq2 inp orc acts defs R qq ⟨rfl, rfl, rfl, rfl⟩
+  refine ⟨fb + 1, s1, q1, a1, d1, hpost, ?_⟩
+  intro inp1 orc1
+  have hstack : ((qv :: R) ++ []) = (qv :: (R ++ [])) := by simp
+  have hsc : sysCont qv R (qq ++ qq2) inp1 orc1 acts defs =
+      some (body, R, qq ++ qq2, inp1, orc1, acts, ⟨defs, ⟨[], by simp⟩⟩) :=
+    sysCont_dispatchBody hbody'
+  simp only [execQ, hsc, List.append_nil]
+  exact hue inp1 orc1
+
 theorem SpecExact.call_post {code : Int} {body : List Tok}
     {R qq : Stack} {acts : List IOAction} {defs : Defs}
     {post : Stack → Stack → List IOAction → Defs → Prop}
@@ -2496,7 +2658,7 @@ theorem SpecExact.cond_nonzero_head_ext {qv F : Int} {body rest : List Tok}
 theorem Spec.dip_exact_ext {qv A : Int} {body : List Tok}
     {R qq : Stack} {defs : Defs}
     {P : Stack → List IOAction → Defs → Prop}
-    (hlookup : lookup defs qv = some body)
+    (hlookup : dispatchBody defs qv = some body)
     (hbody : SpecExact body
       (fun s q _ _ a d => s = R ∧ q = A :: qq ∧ a = [] ∧ d = defs)
       (fun s' q' a d' => q' = A :: qq ∧ P s' a d')) :
@@ -2513,7 +2675,7 @@ theorem Spec.dip_exact_ext {qv A : Int} {body : List Tok}
     · exact SpecExact.seq SpecExact.swap SpecExact.qpush
     · intro qq2 inp orc acts0 defs0 s0 q0 hpre
       obtain ⟨hs, hq, ha, hd⟩ := hpre
-      exact SpecExact.eval_post hlookup hbody qq2 inp orc acts0 defs0 s0 q0
+      exact SpecExact.eval_post_code hlookup hbody qq2 inp orc acts0 defs0 s0 q0
         ⟨hs, hq, ha, hd⟩
   · intro qq2 inp orc acts0 defs0 s0 q0 hpre
     obtain ⟨hq, hP⟩ := hpre
@@ -2550,7 +2712,7 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
         (fun s q _ _ a d => s = Fr0 ∧ q = qq0 ∧ a = [] ∧ d = defs ++ extra)
         (fun s' q' a d' => ∃ code, s' = [code] ∧ q' = qq0 ∧ a = [] ∧
           (∃ e : Defs, d' = (defs ++ extra) ++ e) ∧
-          ∃ body, lookup d' code = some body ∧
+          ∃ body, dispatchBody d' code = some body ∧
             ∀ (R0 qq1 : Stack), Spec body
               (fun st qu _ _ acts d => st = R0 ∧ qu = qq1 ∧ acts = [] ∧ d = d')
               (fun s'' q'' acts' d'' => s'' = Fr0 ++ R0 ∧ q'' = qq1 ∧
@@ -2568,7 +2730,7 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
       (fun s q _ _ a d => s = QB :: Fr ∧ q = qq ∧ a = [] ∧ d = defs)
       (fun s' q' a d' => ∃ out_code, s' = out_code :: Fr ∧ q' = qq ∧
         a = [] ∧ (∃ extra : Defs, d' = defs ++ extra) ∧
-        ∃ out_body, lookup d' out_code = some out_body ∧
+        ∃ out_body, dispatchBody d' out_code = some out_body ∧
           ∀ (X qq0 : Stack), Spec out_body
             (fun st qu _ _ acts d => st = X ∧ qu = qq0 ∧ acts = [] ∧ d = d')
             (fun s'' q'' acts' d'' => s'' = Out ++ X ∧ q'' = qq0 ∧
@@ -2579,7 +2741,7 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
         (fun s' q' a d' => ∃ sBody, s' = QB :: sBody ∧ q' = qq ∧
           ∃ code, sBody = [code] ∧ a = [] ∧
             (∃ extra : Defs, d' = defs ++ extra) ∧
-            ∃ body, lookup d' code = some body ∧
+            ∃ body, dispatchBody d' code = some body ∧
               ∀ (R0 qq0 : Stack), Spec body
                 (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧ d = d')
                 (fun s'' q'' acts' d'' => s'' = Fr ++ R0 ∧ q'' = qq0 ∧
@@ -2588,11 +2750,11 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
     refine Spec.dip_exact_ext (P := fun sBody a d' =>
       ∃ code, sBody = [code] ∧ a = [] ∧
         (∃ extra : Defs, d' = defs ++ extra) ∧
-        ∃ body, lookup d' code = some body ∧
+        ∃ body, dispatchBody d' code = some body ∧
           ∀ (R0 qq0 : Stack), Spec body
             (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧ d = d')
             (fun s'' q'' acts' d'' => s'' = Fr ++ R0 ∧ q'' = qq0 ∧
-              acts' = [] ∧ d'' = d')) hlookupLit0 ?_
+              acts' = [] ∧ d'' = d')) (dispatchBody_of_lookup hlookupLit0) ?_
     refine SpecExact.conseq
       (SpecExact.call_post hlookupStack
         (SpecExact.conseq (hstack [] Fr (QB :: qq))
@@ -2615,7 +2777,7 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
         (fun s' q' a d' => ∃ sBody, s' = code :: sBody ∧ q' = qq ∧
           sBody = Out ∧ a = [] ∧ d' = defs ++ e1) := by
     intro code e1 Out hbodyOut
-    refine Spec.dip_exact_ext (P := fun sBody a d' => sBody = Out ∧ a = [] ∧ d' = defs ++ e1) (lookup_ext hlookupQB) ?_
+    refine Spec.dip_exact_ext (P := fun sBody a d' => sBody = Out ∧ a = [] ∧ d' = defs ++ e1) (dispatchBody_of_lookup (lookup_ext hlookupQB)) ?_
     refine SpecExact.conseq
       (SpecExact.contract_ext_exact (hbodyOut (code :: qq)))
       (fun s q inp orc acts d hpre => hpre) ?_
@@ -2630,7 +2792,7 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
         (fun s' q' a d' => ∃ sBody, s' = code :: sBody ∧ q' = qq ∧
           ∃ code2, sBody = [code2] ∧ a = [] ∧
             (∃ extra : Defs, d' = (defs ++ e1) ++ extra) ∧
-            ∃ body, lookup d' code2 = some body ∧
+            ∃ body, dispatchBody d' code2 = some body ∧
               ∀ (R0 qq0 : Stack), Spec body
                 (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧ d = d')
                 (fun s'' q'' acts' d'' => s'' = Out ++ R0 ∧ q'' = qq0 ∧
@@ -2640,11 +2802,11 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
     refine Spec.dip_exact_ext (P := fun sBody a d' =>
       ∃ code2, sBody = [code2] ∧ a = [] ∧
         (∃ extra : Defs, d' = (defs ++ e1) ++ extra) ∧
-        ∃ body, lookup d' code2 = some body ∧
+        ∃ body, dispatchBody d' code2 = some body ∧
           ∀ (R0 qq0 : Stack), Spec body
             (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧ d = d')
             (fun s'' q'' acts' d'' => s'' = Out ++ R0 ∧ q'' = qq0 ∧
-              acts' = [] ∧ d'' = d')) (lookup_ext hlookupLit1) ?_
+              acts' = [] ∧ d'' = d')) (dispatchBody_of_lookup (lookup_ext hlookupLit1)) ?_
     refine SpecExact.conseq
       (SpecExact.call_post (lookup_ext hlookupStack)
         (hstack e1 Out (code :: qq)))
@@ -2654,7 +2816,7 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
     exact ⟨hq, code2, hs, ha, hext, hens⟩
   have hdip4 : ∀ (Fr : Stack) (code code2 : Int) (e1 e2 : Defs)
       (body1 : List Tok),
-      lookup (defs ++ e1) code = some body1 →
+      dispatchBody (defs ++ e1) code = some body1 →
       (∀ (R0 qq0 : Stack), Spec body1
         (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧
           d = defs ++ e1)
@@ -2666,7 +2828,7 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
         (fun s' q' a d' => ∃ sBody, s' = code2 :: sBody ∧ q' = qq ∧
           sBody = Fr ∧ a = [] ∧ d' = (defs ++ e1) ++ e2) := by
     intro Fr code code2 e1 e2 body1 hlookupcode hens1
-    refine Spec.dip_exact_ext (P := fun sBody a d' => sBody = Fr ∧ a = [] ∧ d' = (defs ++ e1) ++ e2) (lookup_ext hlookupcode) ?_
+    refine Spec.dip_exact_ext (P := fun sBody a d' => sBody = Fr ∧ a = [] ∧ d' = (defs ++ e1) ++ e2) (dispatchBody_ext hlookupcode) ?_
     refine SpecExact.conseq
       (Spec.toExact (Spec.contract_ext_exact (hens1 [] (code2 :: qq))))
       (fun s q inp orc acts d hpre => hpre) ?_
@@ -2681,7 +2843,7 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
         (fun s q _ _ a d => s = QB :: Fr ∧ q = qq ∧ a = [] ∧ d = defs)
         (fun s' q' a d' => ∃ out_code, s' = out_code :: Fr ∧ q' = qq ∧
           a = [] ∧ (∃ extra : Defs, d' = defs ++ extra) ∧
-          ∃ out_body, lookup d' out_code = some out_body ∧
+          ∃ out_body, dispatchBody d' out_code = some out_body ∧
             ∀ (X qq0 : Stack), Spec out_body
               (fun st qu _ _ acts d => st = X ∧ qu = qq0 ∧ acts = [] ∧ d = d')
               (fun s'' q'' acts' d'' => s'' = Out ++ X ∧ q'' = qq0 ∧
@@ -2696,7 +2858,7 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
       (mid := fun s' q' a d' => ∃ sBody, s' = QB :: sBody ∧ q' = qq ∧
         ∃ code, sBody = [code] ∧ a = [] ∧
           (∃ extra : Defs, d' = defs ++ extra) ∧
-          ∃ body, lookup d' code = some body ∧
+          ∃ body, dispatchBody d' code = some body ∧
             ∀ (R0 qq0 : Stack), Spec body
               (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧ d = d')
               (fun s'' q'' acts' d'' => s'' = Fr ++ R0 ∧ q'' = qq0 ∧
@@ -2720,7 +2882,7 @@ theorem Spec.in_empty_ext {defs : Defs} {QB self_stack lit0 lit1 : Int}
         (mid := fun s' q' a d' => ∃ sBody, s' = code :: sBody ∧ q' = qq ∧
           ∃ code2, sBody = [code2] ∧ a = [] ∧
             (∃ extra : Defs, d' = (defs ++ e1) ++ extra) ∧
-            ∃ body, lookup d' code2 = some body ∧
+            ∃ body, dispatchBody d' code2 = some body ∧
               ∀ (R0 qq0 : Stack), Spec body
                 (fun st qu _ _ acts d => st = R0 ∧ qu = qq0 ∧ acts = [] ∧ d = d')
                 (fun s'' q'' acts' d'' => s'' = Out ++ R0 ∧ q'' = qq0 ∧
@@ -4281,6 +4443,13 @@ def FbmVerify.defaultRuleset : Array Name :=
     `sub_self, `sub_zero, `zero_sub, `add_zero, `neg_neg,
     `abs_neg, `Int.cast_one, `Int.cast_neg, `Int.toNat_natCast,
     `ite_mul, `MulZeroClass.zero_mul, `implies_true,
+    -- Verified rewrite equation lemmas (TS optimizer rules):
+    -- algebraic identities for postcondition reconciliation.
+    `lor_zero, `land_neg_one, `shl_zero, `shr_zero, `tdiv_one,
+    `land_comm, `lor_comm,
+    -- `1 ^` / `1 /` rewrite words (rewrites.ff) reconcile
+    -- through these in sealed mode.
+    `Int.toNat_one, `div_one, `Fbm.floor_intCast,
     `Nat.sub_eq_zero_of_le, `add_tsub_cancel_right]
 
 /-- Named simplification rulesets (sealed-definitions design D4,
@@ -5835,7 +6004,22 @@ def FbmVerify.runInner (_deps : Array Term)
   let autoCallees := match allowance with
     | none => autoCallees
     | some _ => autoCallees.filter allowCallees.contains
+  -- Verified-rewrite candidates: the `ff/lib/rewrites.ff`
+  -- prelude effects (emitter-registered in every sealed
+  -- allowance; `_rw_*` words sanitise to the `_x5frw__`
+  -- prefix). They are partitioned out of the ordinary callee
+  -- candidates and tried only after ordinary callees and, in
+  -- sealed mode, the sealed-head check: a rewrite whose token
+  -- sequence matches a sealed callee's body must never compose
+  -- through that body in place of the callee's contract
+  -- (unification would whnf-unfold the sealed `Prog`).
+  let isRewrite : Name → Bool := fun n =>
+    n.toString.startsWith "_x5frw__"
+  let rewriteCallees := autoCallees.filter isRewrite
+  let autoCallees := autoCallees.filter (fun n => !isRewrite n)
   let (autoIndex, autoUnknown) ← FbmVerify.indexSpecThms autoCallees
+  let (rewriteIndex, rewriteUnknown) ←
+    FbmVerify.indexSpecThms rewriteCallees
   -- One pass over the current main goal. Returns true on progress.
   -- Single focus (no round-robin): every head lemma consumes its
   -- head token (or closes its goal), side conditions are `Prop`s
@@ -5985,9 +6169,19 @@ def FbmVerify.runInner (_deps : Array Term)
     -- rollback to peeling below when composition does not close.
     if ← FbmVerify.tryMidChainSplit autoCallees autoIndex
         autoUnknown ownProg allowUnfold then return true
-    -- Sealed mode: no peeling through a sealed head definition.
+    -- Sealed mode: no peeling -- and no rewrite composition --
+    -- through a sealed head definition. Ordinary allowed
+    -- callees above compose through their contracts first; the
+    -- check then refuses a sealed head by name before any
+    -- rewrite candidate can match its body token sequence.
     if allowance.isSome then
       FbmVerify.sealedHeadCheck ownProg allowUnfold
+    -- Verified rewrites (rewrites.ff prelude): compose through
+    -- an identity/algebraic token sequence in one step.
+    if ← FbmVerify.tryAutoCallee rewriteCallees rewriteIndex
+        rewriteUnknown then return true
+    if ← FbmVerify.tryMidChainSplit rewriteCallees rewriteIndex
+        rewriteUnknown ownProg allowUnfold then return true
     if ← FbmVerify.tryApply normTac then return true
     let some hd ← FbmVerify.headTok | return false
     match hd with
@@ -6329,7 +6523,10 @@ elab "fbm_audit_thm" thm:ident word:str ownProg:str
             sealedProg := sealedProg.push s
         match effectBase s with
         | some base =>
-          if base != ownEffect && !directSet.contains base then
+          -- Verified-rewrite effects (rewrites.ff prelude) are
+          -- trusted-base composition, not non-direct leakage.
+          if base != ownEffect && !directSet.contains base &&
+              !base.startsWith "_x5frw__" then
             nonDirect := nonDirect.push s
         | none => pure ()
         -- Model definitions and their equation lemmas: a sidecar

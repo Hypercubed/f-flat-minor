@@ -3,7 +3,9 @@
 ## Purpose
 
 Provides a standalone Lean 4 F♭m semantic interpreter module (`Fbm.Interp`) and Lake package so the F♭m execution model can be imported, built, and run independently of the effect prover.
+
 ## Requirements
+
 ### Requirement: Standalone interpreter module without prover dependencies
 The system SHALL expose the pure F♭m interpreter (`Tok`, `Stack`, `In`, `Oracle`, `IOAction`, `Outcome`, integer/bitwise helpers, `step`, `exec`, `run`, `Defs`, `lookup`, `execQ`, and `runQ`) in `Fbm.Interp` with no dependency on prover lemmas or tactics.
 
@@ -31,6 +33,7 @@ The system SHALL place proof infrastructure in `Fbm.Prover` (importing `Fbm.Inte
 #### Scenario: Existing @effect suites pass after module split
 - **WHEN** `chomp test:lean` is run in `lean-proof/` after the split
 - **THEN** all existing `@effect` theorems in `ff/__tests__/primitives.test.ffp` and `ff/lib/core/core.ff` pass
+
 
 ### Requirement: Executable runs ff token streams
 
