@@ -330,9 +330,9 @@ def has_line(out, needle):
 
 
 def gate_run_files():
-    """The annotated source files the test:lean gate actually runs."""
+    """The annotated source files the prove gate actually runs."""
     text = (ROOT / "chompfile.toml").read_text()
-    m = re.search("name = 'test:lean'.*?run = " + chr(39)*3 + "(.*?)" + chr(39)*3, text,
+    m = re.search("name = 'prove'.*?run = " + chr(39)*3 + "(.*?)" + chr(39)*3, text,
                   re.S)
     if not m:
         return None
@@ -361,7 +361,7 @@ def annotated_files():
 def check_gate_completeness(failures):
     ran = gate_run_files()
     if ran is None:
-        failures.append("gate-completeness: could not read test:lean "
+        failures.append("gate-completeness: could not read prove "
                         "run block")
         return
     have = annotated_files()
@@ -370,7 +370,7 @@ def check_gate_completeness(failures):
     extra = sorted(set(ran_rel) - set(have))
     if missing:
         failures.append("gate-completeness: annotated files not run by "
-                        f"test:lean: {missing}")
+                        f"prove: {missing}")
     if extra:
         failures.append("gate-completeness: gate runs unannotated "
                         f"files: {extra}")
@@ -387,7 +387,7 @@ def check_gate_counts(failures):
     exp = json.loads(COUNT_EXPECTATIONS.read_text())
     ran = gate_run_files()
     if ran is None:
-        failures.append("gate-counts: could not read test:lean run "
+        failures.append("gate-counts: could not read prove run "
                         "block")
         return
     global _LEDGER_REPORT_PATH
