@@ -1070,13 +1070,21 @@ def main():
             ("mapbarew_effect", ("Fbm.mapFn", "exact", "@by-axiom")),
             ("filterbarew_effect", ("Fbm.filterFn", "exact", "@by-axiom")),
             ("headw_effect", ("Fbm.seqHead", "exact", "@by-axiom")),
-            ("tailbarew_effect", ("Fbm.seqTail", "exact", "@by-axiom"))):
+            ("tailbarew_effect", ("Fbm.seqTail", "exact", "@by-axiom")),
+            # Bare list model above a named output rest: the model
+            # list splices, then the rest rides beneath it.
+            ("revrestw_effect", ("== (((List.reverse E) ++ [])) ++ (R)",)),
+            ("tailrestw_effect", ("== (((Fbm.seqTail E) ++ [])) ++ (R)",)),
+            ("maprestw_effect",
+             ("== (((Fbm.mapFn C_body defs A) ++ [])) ++ (R)",)),
+            ("filterrestw_effect",
+             ("== (((Fbm.filterFn C_body defs A) ++ [])) ++ (R)",))):
         stmt = stmts.get(word, "")
         for needle in needles:
             if needle not in stmt:
                 failures.append(
                     f"sequence-slot: {word} missing {needle!r}\n{out}")
-    if "0 theorem(s), 12 axiom(s), 34 primitive(s), 23 rewrite(s), 0 problem(s)" not in out:
+    if "0 theorem(s), 16 axiom(s), 34 primitive(s), 23 rewrite(s), 0 problem(s)" not in out:
         failures.append(f"sequence-slot: counts drifted\n{out}")
 
     # Capability flags (effect-capability-flags): +CONS parses on

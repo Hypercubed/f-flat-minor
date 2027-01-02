@@ -2456,8 +2456,22 @@ def parse_definitions(text):
     return defs
 
 
+def _is_list_model_splice(elem):
+    """Bare list-model output (`reverse(..E)`, `tailOf(..E)`,
+    `map(...)`, `filter(...)`), raw or translated to its Lean
+    `((model) ++ [])` splice form."""
+    e = elem.strip()
+    if re.match(r"^(reverse|tailOf|map|filter)\s*\(", e):
+        return True
+    return bool(re.match(
+        r"^\(\((List\.reverse|Fbm\.seqTail|Fbm\.mapFn|Fbm\.filterFn)\b"
+        r".*\+\+ \[\]\)$", e, re.S))
+
+
 def _is_list_splice_elem(elem):
     e = elem.strip()
+    if _is_list_model_splice(e):
+        return True
     if re.fullmatch(r"out_code\d*", e):
         # Reserved allocated-code name (C1): a scalar stack element,
         # not a lowercase list splice.
@@ -4616,7 +4630,13 @@ class Effect:
                 # (range/count: `(intRange A (B + 1)) ++ (rest)`).
                 if (len(full) == 2 and full[0] == "..rest"
                         and _is_list_splice_elem(full[1])
-                        and re.search(rf"\b{rest_name}\b", full[1])):
+                        and (re.search(rf"\b{rest_name}\b", full[1])
+                             # A lone bare list model is the whole
+                             # output stack (`== tailOf(..E)`); only
+                             # a named output rest rides beneath it
+                             # (`== ..R tailOf(..E)` -> splice ++ R
+                             # via lean_output_stack below).
+                             or _is_list_model_splice(full[1]))):
                     outs = [full[1]]
                 else:
                     outs = [lean_output_stack(full, rest_name)]

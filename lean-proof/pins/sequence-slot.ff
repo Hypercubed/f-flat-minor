@@ -30,3 +30,11 @@ filterbarew: dup ; /* @effect filterbarew: ..A [A -- B] == filter([A -- B], ..A)
 headw: dup ; /* @effect headw: ..E == headOf(..E) requires 1 <= #E @by-axiom "pin: headOf model output elaborates" */
 
 tailbarew: dup ; /* @effect tailbarew: ..E == tailOf(..E) requires 1 <= #E @by-axiom "pin: tailOf model output splices whole stack" */
+
+revrestw: dup ; /* @effect revrestw: ..R [..E] == ..R reverse(..E) @by-axiom "pin: bare reverse model above named rest splices list then rest" */
+
+tailrestw: dup ; /* @effect tailrestw: ..R [..E] == ..R tailOf(..E) requires 1 <= #E @by-axiom "pin: bare tailOf model above named rest splices list then rest" */
+
+maprestw: dup ; /* @effect maprestw: ..R [..A] [A -- B] == ..R map([A -- B], ..A) @by-axiom "pin: bare map model above named rest splices list then rest" */
+
+filterrestw: dup ; /* @effect filterrestw: ..R [..A] [A -- B] == ..R filter([A -- B], ..A) @by-axiom "pin: bare filter model above named rest splices list then rest" */
