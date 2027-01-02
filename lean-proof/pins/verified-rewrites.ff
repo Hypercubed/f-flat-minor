@@ -1,9 +1,11 @@
-/* Verified-rewrite pins: TS optimizer peephole rules proven as
-   Spec lemmas (Spec.swap_swap etc.) and wired as prover-internal
-   candidates. Every word here must prove through automation,
-   including mid-chain identity sequences. Deferred rules
-   (0 eval, clock/rand drop, inlining) are documented in the
-   verified-rewrite-optimizations OpenSpec change. */
+/* Verified-rewrite pins: TS optimizer peephole rules stated in
+   ff/lib/rewrites.ff (prelude trusted base, proven in its own
+   gate run) and registered as rewrite candidates. Every word
+   here must prove through automation, including mid-chain
+   identity sequences. Deferred rules (0 eval, clock/rand
+   drop, inlining) are documented in the
+   verified-rewrite-optimizations OpenSpec change. Sealed
+   boundary: pins/sealed-rewrites.ff. */
 
 ssw: swap swap ; /* @effect ssw: A B == A B */
 ddw: dup drop ; /* @effect ddw: A == A */

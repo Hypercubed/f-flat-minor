@@ -93,7 +93,8 @@ ASSUMED_RE = re.compile(r"^-- ASSUMED:\s*(.*)$")
 FBM_ASSUME_RE = re.compile(r"@(?:by-axiom|assume)\s+\"((?:[^\"\\\\]|\\\\.)*)\"")
 SUMMARY_RE = re.compile(
     r"(\d+) theorem\(s\), (\d+) axiom\(s\), "
-    r"(\d+) primitive\(s\), (\d+) problem\(s\)")
+    r"(\d+) primitive\(s\), (\d+) rewrite\(s\), "
+    r"(\d+) problem\(s\)")
 # Lean sorry warnings: "declaration uses `sorry`" (explicit sorry/sorryAx
 # in a proof term) in either quoting style, or any warning naming sorryAx.
 _SORRY_WARN_RE = re.compile(r"declaration uses .?sorry|\bsorryAx\b", re.I)
@@ -378,7 +379,7 @@ def write_proven_modulo(theorems, grouped, axioms_by_name, prefixes,
         rel = Path(prove_file).as_posix()
     if "/ff/lib/" not in "/" + rel and not rel.startswith("ff/lib/"):
         return
-    if rel == "ff/lib/primitives.ff":
+    if rel in ("ff/lib/primitives.ff", "ff/lib/rewrites.ff"):
         # Trusted base: proven in its own run, reported separately;
         # never inflates the public proven-clean headline.
         return
@@ -713,12 +714,13 @@ def main():
     # them) are reported as-is; the Lean run below still checks
     # the theorems that were emitted.
     n_theorems = n_problems = None
-    n_primitives = 0
+    n_primitives = n_rewrites = 0
     summary = SUMMARY_RE.search(gen_stderr)
     if summary:
         n_theorems = int(summary.group(1))
         n_primitives = int(summary.group(3))
-        n_problems = int(summary.group(4))
+        n_rewrites = int(summary.group(4))
+        n_problems = int(summary.group(5))
     problem_lines = [l for l in gen_stderr.splitlines()
                      if l.strip().startswith("- ")]
 
@@ -960,11 +962,12 @@ def main():
     # How much of this run was actually proven: with --prove-file the
     # imported words are axioms, so the run is conditional on their own
     # files' runs. Zero assumed is the whole-program (flat suite) mode.
-    # Primitives are the trusted base (assumed from
-    # ff/lib/primitives.ff, proven in its own run), reported
-    # separately: never proven or assumed library words.
+    # Primitives and rewrites are the trusted base (assumed from
+    # ff/lib/primitives.ff / ff/lib/rewrites.ff, proven in their
+    # own runs), reported separately: never proven or assumed
+    # library words.
     print(f"# proven {n_proven}, assumed {n_assumed}, "
-          f"primitives {n_primitives}")
+          f"primitives {n_primitives}, rewrites {n_rewrites}")
     print(debt_line)
     conditional = conditional_admitted(theorems, set(grouped.keys()),
                                        axioms_by_name, prefixes)
