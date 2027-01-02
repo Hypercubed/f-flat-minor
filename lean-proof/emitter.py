@@ -258,14 +258,18 @@ def _emit_expr(ast, rest_name=None, in_floor=False, slot_lookup=None, rest_names
                 raise ExprError(f"unknown rest ..{xs_name} in {ast[1]}(...)")
             lean_fn = "List.sum" if ast[1] == "sum" else "List.prod"
             return f"({lean_fn} {xs_name})"
-        if ast[1] == "reverse":
+        if ast[1] in ("reverse", "headOf", "tailOf"):
             if len(ast[2]) != 1 or ast[2][0][0] != "rest":
                 raise ExprError(
                     f"{ast[1]}(...) takes a single rest argument like ..R")
             xs_name = ast[2][0][1]
             if rest_names is not None and xs_name not in rest_names:
-                raise ExprError(f"unknown rest ..{xs_name} in reverse(...)")
-            return f"((List.reverse {xs_name}) ++ [])"
+                raise ExprError(f"unknown rest ..{xs_name} in {ast[1]}(...)")
+            if ast[1] == "reverse":
+                return f"((List.reverse {xs_name}) ++ [])"
+            if ast[1] == "headOf":
+                return f"(Fbm.seqHead {xs_name})"
+            return f"((Fbm.seqTail {xs_name}) ++ [])"
         if ast[1] in ("foldr", "foldl", "reduce", "reduceL", "map", "filter"):
             want = 3 if ast[1] in ("foldr", "foldl") else 2
             if len(ast[2]) != want:
@@ -294,6 +298,11 @@ def _emit_expr(ast, rest_name=None, in_floor=False, slot_lookup=None, rest_names
                 "filter": "Fbm.filterFn",
             }[ast[1]]
             if want == 2:
+                if ast[1] in ("map", "filter"):
+                    # List-valued: splice like reverse(..R) so a bare
+                    # output `== map([A -- B],..A)` is the whole stack,
+                    # not a singleton containing the list.
+                    return f"(({fold_fn} {q_body} defs {xs_name}) ++ [])"
                 return f"({fold_fn} {q_body} defs {xs_name})"
             z_lean = _emit_expr(ast[2][2], rest_name=rest_name, in_floor=in_floor,
                                 slot_lookup=slot_lookup, rest_names=rest_names)
@@ -2447,8 +2456,22 @@ def parse_definitions(text):
     return defs
 
 
+def _is_list_model_splice(elem):
+    """Bare list-model output (`reverse(..E)`, `tailOf(..E)`,
+    `map(...)`, `filter(...)`), raw or translated to its Lean
+    `((model) ++ [])` splice form."""
+    e = elem.strip()
+    if re.match(r"^(reverse|tailOf|map|filter)\s*\(", e):
+        return True
+    return bool(re.match(
+        r"^\(\((List\.reverse|Fbm\.seqTail|Fbm\.mapFn|Fbm\.filterFn)\b"
+        r".*\+\+ \[\]\)$", e, re.S))
+
+
 def _is_list_splice_elem(elem):
     e = elem.strip()
+    if _is_list_model_splice(e):
+        return True
     if re.fullmatch(r"out_code\d*", e):
         # Reserved allocated-code name (C1): a scalar stack element,
         # not a lowercase list splice.
@@ -4592,20 +4615,32 @@ class Effect:
                         break
                     n_before += 1
                 full.insert(n_before, f"..{out_rest}")
-            elif self.in_elems:
+            elif self.in_elems and not getattr(self, "whole_stack",
+                                               False):
                 # No named output rest: the output rides on the
                 # anonymous rest (the macro auto-binds it when the
                 # input is non-empty) -- splices and the `++` form
                 # alike. With an empty input there is no rest tail.
+                # A whole-stack input (`..E == tailOf(..E) 1`) has
+                # no preserved frame: the input rest is consumed, so
+                # no synthetic `rest` rides beneath the output.
                 rest_name = "rest"
                 full = [f"..{rest_name}"] + full
             try:
                 # A lone splice is the whole output stack: bare, like
                 # the old macro statements (`SpecHist2 F N.toNat A
-                # rest`) -- but only when the splice itself mentions
-                # the rest; otherwise the output still rides `++ rest`
-                # (range/count: `(intRange A (B + 1)) ++ (rest)`).
-                if (len(full) == 2 and full[0] == "..rest"
+                # rest`) -- but only when there is no preserved
+                # frame beneath it (whole-stack input, or the splice
+                # itself mentions the rest); otherwise the output
+                # still rides `++ rest` (range/count:
+                # `(intRange A (B + 1)) ++ (rest)`; a bare list
+                # model over a quotation input, `[..E] ==
+                # tailOf(..E)`, keeps the implicit frame:
+                # `((Fbm.seqTail E) ++ []) ++ (rest)`).
+                if (len(full) == 1
+                        and _is_list_splice_elem(full[0])):
+                    outs = [full[0]]
+                elif (len(full) == 2 and full[0] == "..rest"
                         and _is_list_splice_elem(full[1])
                         and re.search(rf"\b{rest_name}\b", full[1])):
                     outs = [full[1]]
