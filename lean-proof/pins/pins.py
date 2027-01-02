@@ -1067,10 +1067,36 @@ def main():
             ("lastw_effect", ("(T :: H)",)),
             ("tailw_effect", ("dispatchBody d'", " grow with (T : Stack)",
                               "@by-axiom")),
-            ("mapbarew_effect", ("Fbm.mapFn", "exact", "@by-axiom")),
-            ("filterbarew_effect", ("Fbm.filterFn", "exact", "@by-axiom")),
-            ("headw_effect", ("Fbm.seqHead", "exact", "@by-axiom")),
-            ("tailbarew_effect", ("Fbm.seqTail", "exact", "@by-axiom")),
+            # Bare whole-stack models: assert the complete output
+            # expression (suffix-checked below), so an appended
+            # `++ (rest)` fails instead of merely containing the
+            # model name.
+            ("mapbarew_effect",
+             ("exact", "@by-axiom",
+              "== ((Fbm.mapFn B_body defs A) ++ [])")),
+            ("filterbarew_effect",
+             ("exact", "@by-axiom",
+              "== ((Fbm.filterFn B_body defs A) ++ [])")),
+            ("headw_effect",
+             ("exact", "@by-axiom", "== (Fbm.seqHead E)")),
+            ("tailbarew_effect",
+             ("exact", "@by-axiom", "== ((Fbm.seqTail E) ++ [])")),
+            # Bare model over a quotation input: the implicit
+            # frame beneath the quotation is preserved.
+            ("revframew_effect",
+             ("== (((List.reverse E) ++ [])) ++ (rest)",)),
+            ("tailframew_effect",
+             ("== (((Fbm.seqTail E) ++ [])) ++ (rest)",)),
+            ("mapframew_effect",
+             ("== (((Fbm.mapFn C_body defs A) ++ [])) ++ (rest)",)),
+            ("filterframew_effect",
+             ("== (((Fbm.filterFn C_body defs A) ++ [])) ++ (rest)",)),
+            # Whole-stack input plus another output: no synthetic
+            # `rest` frame is appended.
+            ("tailplusw_effect",
+             ("== [(1)] ++ (((Fbm.seqTail E) ++ []))",)),
+            ("mapplusw_effect",
+             ("== [(1)] ++ (((Fbm.mapFn B_body defs A) ++ []))",)),
             # Bare list model above a named output rest: the model
             # list splices, then the rest rides beneath it.
             ("revrestw_effect", ("== (((List.reverse E) ++ [])) ++ (R)",)),
@@ -1081,10 +1107,18 @@ def main():
              ("== (((Fbm.filterFn C_body defs A) ++ [])) ++ (R)",))):
         stmt = stmts.get(word, "")
         for needle in needles:
-            if needle not in stmt:
+            # A needle stating the output (`== ...`) must be the
+            # complete output expression: the statement ends with
+            # it, so trailing appendages fail.
+            if needle.startswith("== "):
+                if not stmt.rstrip().endswith(needle):
+                    failures.append(
+                        f"sequence-slot: {word} output is not "
+                        f"exactly {needle!r}\n{out}")
+            elif needle not in stmt:
                 failures.append(
                     f"sequence-slot: {word} missing {needle!r}\n{out}")
-    if "0 theorem(s), 16 axiom(s), 34 primitive(s), 23 rewrite(s), 0 problem(s)" not in out:
+    if "0 theorem(s), 22 axiom(s), 34 primitive(s), 23 rewrite(s), 0 problem(s)" not in out:
         failures.append(f"sequence-slot: counts drifted\n{out}")
 
     # Capability flags (effect-capability-flags): +CONS parses on

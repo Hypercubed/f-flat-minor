@@ -4615,28 +4615,34 @@ class Effect:
                         break
                     n_before += 1
                 full.insert(n_before, f"..{out_rest}")
-            elif self.in_elems:
+            elif self.in_elems and not getattr(self, "whole_stack",
+                                               False):
                 # No named output rest: the output rides on the
                 # anonymous rest (the macro auto-binds it when the
                 # input is non-empty) -- splices and the `++` form
                 # alike. With an empty input there is no rest tail.
+                # A whole-stack input (`..E == tailOf(..E) 1`) has
+                # no preserved frame: the input rest is consumed, so
+                # no synthetic `rest` rides beneath the output.
                 rest_name = "rest"
                 full = [f"..{rest_name}"] + full
             try:
                 # A lone splice is the whole output stack: bare, like
                 # the old macro statements (`SpecHist2 F N.toNat A
-                # rest`) -- but only when the splice itself mentions
-                # the rest; otherwise the output still rides `++ rest`
-                # (range/count: `(intRange A (B + 1)) ++ (rest)`).
-                if (len(full) == 2 and full[0] == "..rest"
+                # rest`) -- but only when there is no preserved
+                # frame beneath it (whole-stack input, or the splice
+                # itself mentions the rest); otherwise the output
+                # still rides `++ rest` (range/count:
+                # `(intRange A (B + 1)) ++ (rest)`; a bare list
+                # model over a quotation input, `[..E] ==
+                # tailOf(..E)`, keeps the implicit frame:
+                # `((Fbm.seqTail E) ++ []) ++ (rest)`).
+                if (len(full) == 1
+                        and _is_list_splice_elem(full[0])):
+                    outs = [full[0]]
+                elif (len(full) == 2 and full[0] == "..rest"
                         and _is_list_splice_elem(full[1])
-                        and (re.search(rf"\b{rest_name}\b", full[1])
-                             # A lone bare list model is the whole
-                             # output stack (`== tailOf(..E)`); only
-                             # a named output rest rides beneath it
-                             # (`== ..R tailOf(..E)` -> splice ++ R
-                             # via lean_output_stack below).
-                             or _is_list_model_splice(full[1]))):
+                        and re.search(rf"\b{rest_name}\b", full[1])):
                     outs = [full[1]]
                 else:
                     outs = [lean_output_stack(full, rest_name)]

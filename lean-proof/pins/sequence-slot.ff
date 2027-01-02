@@ -38,3 +38,15 @@ tailrestw: dup ; /* @effect tailrestw: ..R [..E] == ..R tailOf(..E) requires 1 <
 maprestw: dup ; /* @effect maprestw: ..R [..A] [A -- B] == ..R map([A -- B], ..A) @by-axiom "pin: bare map model above named rest splices list then rest" */
 
 filterrestw: dup ; /* @effect filterrestw: ..R [..A] [A -- B] == ..R filter([A -- B], ..A) @by-axiom "pin: bare filter model above named rest splices list then rest" */
+
+revframew: dup ; /* @effect revframew: [..E] == reverse(..E) @by-axiom "pin: bare reverse model over quotation keeps implicit frame" */
+
+tailframew: dup ; /* @effect tailframew: [..E] == tailOf(..E) requires 1 <= #E @by-axiom "pin: bare tailOf model over quotation keeps implicit frame" */
+
+mapframew: dup ; /* @effect mapframew: [..A] [A -- B] == map([A -- B], ..A) @by-axiom "pin: bare map model over quotation keeps implicit frame" */
+
+filterframew: dup ; /* @effect filterframew: [..A] [A -- B] == filter([A -- B], ..A) @by-axiom "pin: bare filter model over quotation keeps implicit frame" */
+
+tailplusw: dup ; /* @effect tailplusw: ..E == tailOf(..E) 1 requires 1 <= #E @by-axiom "pin: whole-stack tailOf plus output has no synthetic rest" */
+
+mapplusw: dup ; /* @effect mapplusw: ..A [A -- B] == map([A -- B], ..A) 1 @by-axiom "pin: whole-stack map plus output has no synthetic rest" */
