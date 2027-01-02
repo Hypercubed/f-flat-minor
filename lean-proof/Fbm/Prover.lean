@@ -1079,6 +1079,40 @@ theorem Spec.pow {A B : Int} {R qq : Stack} {acts : List IOAction} {defs : Defs}
   exact ⟨1, (A ^ B.toNat) :: R, qq, acts, defs, ⟨rfl, rfl, rfl, rfl⟩,
     by intro inp1 orc1; simp [execQ, step, hlt]⟩
 
+/-- Algebraic equation lemmas for the model vocabulary
+    (`land`/`lor`/`shl`/`shr`/`tdiv` identities). The verified
+    rewrite rules themselves (TS optimizer peephole rules) live
+    in `ff/lib/rewrites.ff` as synthetic private words, proven
+    in that file's own gate run and assumed as trusted base
+    elsewhere, like `ff/lib/primitives.ff`; these equation
+    lemmas are what their swap-commutativity / identity proofs
+    and the sealed default ruleset reconcile with. -/
+theorem land_comm (a b : Int) : land a b = land b a := by
+  unfold land
+  by_cases ha : 0 ≤ a <;> by_cases hb : 0 ≤ b <;>
+    simp [ha, hb, Nat.and_comm, Nat.or_comm]
+
+theorem lor_comm (a b : Int) : lor a b = lor b a := by
+  unfold lor
+  rw [land_comm]
+
+theorem land_neg_one (a : Int) : land a (-1) = a := by
+  unfold land
+  by_cases h : 0 ≤ a <;> simp [h] <;> omega
+
+theorem lor_zero (a : Int) : lor a 0 = a := by
+  unfold lor
+  rw [show (-0 - 1 : Int) = -1 by norm_num, land_neg_one]
+  omega
+
+theorem shl_zero (a : Int) : shl a 0 = a := by simp [shl]
+
+theorem shr_zero (a : Int) : shr a 0 = a := by simp [shr]
+
+theorem tdiv_one (a : Int) : tdiv a 1 = a := by
+  unfold tdiv tmod
+  by_cases h : a < 0 <;> simp [h, show ∀ n : Nat, Nat.mod n 1 = 0 from fun n => Nat.mod_one n]
+
 /-- `SpecErr` leaves for the three guarded prims: with the
     guard holding (zero divisor / negative exponent) the
     single token fails. `clr`/`depth`/`print`/`empty?` use
@@ -4051,6 +4085,13 @@ def FbmVerify.defaultRuleset : Array Name :=
     `sub_self, `sub_zero, `zero_sub, `add_zero, `neg_neg,
     `abs_neg, `Int.cast_one, `Int.cast_neg, `Int.toNat_natCast,
     `ite_mul, `MulZeroClass.zero_mul, `implies_true,
+    -- Verified rewrite equation lemmas (TS optimizer rules):
+    -- algebraic identities for postcondition reconciliation.
+    `lor_zero, `land_neg_one, `shl_zero, `shr_zero, `tdiv_one,
+    `land_comm, `lor_comm,
+    -- `1 ^` / `1 /` rewrite words (rewrites.ff) reconcile
+    -- through these in sealed mode.
+    `Int.toNat_one, `div_one, `Fbm.floor_intCast,
     `Nat.sub_eq_zero_of_le, `add_tsub_cancel_right]
 
 /-- Named simplification rulesets (sealed-definitions design D4,
@@ -5604,7 +5645,22 @@ def FbmVerify.runInner (_deps : Array Term)
   let autoCallees := match allowance with
     | none => autoCallees
     | some _ => autoCallees.filter allowCallees.contains
+  -- Verified-rewrite candidates: the `ff/lib/rewrites.ff`
+  -- prelude effects (emitter-registered in every sealed
+  -- allowance; `_rw_*` words sanitise to the `_x5frw__`
+  -- prefix). They are partitioned out of the ordinary callee
+  -- candidates and tried only after ordinary callees and, in
+  -- sealed mode, the sealed-head check: a rewrite whose token
+  -- sequence matches a sealed callee's body must never compose
+  -- through that body in place of the callee's contract
+  -- (unification would whnf-unfold the sealed `Prog`).
+  let isRewrite : Name → Bool := fun n =>
+    n.toString.startsWith "_x5frw__"
+  let rewriteCallees := autoCallees.filter isRewrite
+  let autoCallees := autoCallees.filter (fun n => !isRewrite n)
   let (autoIndex, autoUnknown) ← FbmVerify.indexSpecThms autoCallees
+  let (rewriteIndex, rewriteUnknown) ←
+    FbmVerify.indexSpecThms rewriteCallees
   -- One pass over the current main goal. Returns true on progress.
   -- Single focus (no round-robin): every head lemma consumes its
   -- head token (or closes its goal), side conditions are `Prop`s
@@ -5754,9 +5810,19 @@ def FbmVerify.runInner (_deps : Array Term)
     -- rollback to peeling below when composition does not close.
     if ← FbmVerify.tryMidChainSplit autoCallees autoIndex
         autoUnknown ownProg allowUnfold then return true
-    -- Sealed mode: no peeling through a sealed head definition.
+    -- Sealed mode: no peeling -- and no rewrite composition --
+    -- through a sealed head definition. Ordinary allowed
+    -- callees above compose through their contracts first; the
+    -- check then refuses a sealed head by name before any
+    -- rewrite candidate can match its body token sequence.
     if allowance.isSome then
       FbmVerify.sealedHeadCheck ownProg allowUnfold
+    -- Verified rewrites (rewrites.ff prelude): compose through
+    -- an identity/algebraic token sequence in one step.
+    if ← FbmVerify.tryAutoCallee rewriteCallees rewriteIndex
+        rewriteUnknown then return true
+    if ← FbmVerify.tryMidChainSplit rewriteCallees rewriteIndex
+        rewriteUnknown ownProg allowUnfold then return true
     if ← FbmVerify.tryApply normTac then return true
     let some hd ← FbmVerify.headTok | return false
     match hd with
@@ -6096,7 +6162,10 @@ elab "fbm_audit_thm" thm:ident word:str ownProg:str
             sealedProg := sealedProg.push s
         match effectBase s with
         | some base =>
-          if base != ownEffect && !directSet.contains base then
+          -- Verified-rewrite effects (rewrites.ff prelude) are
+          -- trusted-base composition, not non-direct leakage.
+          if base != ownEffect && !directSet.contains base &&
+              !base.startsWith "_x5frw__" then
             nonDirect := nonDirect.push s
         | none => pure ()
         -- Model definitions and their equation lemmas: a sidecar

@@ -95,9 +95,10 @@ snapshot.ff — snapshot segment obligations (snapshot task 4.3):
       missing flag on a sequence output, +CONS/+IO cascade
       violations, specified-but-unimplemented +QUEUE, unknown and
       duplicate flags are clean emitter problems with no theorem
-      emitted. Every run loads ff/lib/primitives.ff as assumed
-      trusted base (34 primitives, counted separately); its own
-      gate run proves them.
+      emitted. Every run loads ff/lib/primitives.ff and
+      ff/lib/rewrites.ff as assumed trusted base (34 primitives
+      + 19 rewrites, counted separately); their own gate runs
+      prove them.
   rhs-hypotheses.ff / rhs-hypotheses-undischarged.ff /
   rhs-hypotheses-rejected.ff — named RHS hypotheses + nameable
   bound objects (Option C1): ensures-side naming over
@@ -237,6 +238,15 @@ ROOT = HERE.parent
 GATE_TAPS = {}
 CHECK = [sys.executable, str(ROOT / "check.py"),
          "--generator", "emitter.py"]
+# Rewrite candidate theorems registered in every sealed
+# allowance (ff/lib/rewrites.ff order, sanitised names).
+REWRITE_ALLOW = ", ".join(
+    "_x5frw__" + w + "_effect" for w in (
+        "swap__swap", "dup__drop", "qpush__qpull", "lnot__lnot",
+        "push__drop", "depth__drop", "zero__add", "zero__sub",
+        "one__mul", "zero__lor", "zero__shl", "zero__shr",
+        "one__pow", "one__div", "swap__add", "swap__mul",
+        "swap__land", "swap__lor", "swap__eq"))
 PROVE = str(ROOT.parent / "shell" / "ff-prove.sh")
 SIDECAR_DIR = ROOT.parent / "ff" / "lib" / "pin_sidecar_tmp"
 SIDECAR_LOCK = ROOT / "build" / "pin_sidecar.lock"
@@ -477,7 +487,8 @@ def check_ledger_accounting(failures, report_path):
         w = r.get("word", "")
         if (w and not w.startswith("_") and r.get("file")
                 and r["file"].startswith("ff/lib/")
-                and r["file"] != "ff/lib/primitives.ff"):
+                and r["file"] not in ("ff/lib/primitives.ff",
+                                      "ff/lib/rewrites.ff")):
             owner_files.add(r["file"])
     rows_by_file = {}
     for row in rows:
@@ -497,8 +508,14 @@ def check_ledger_accounting(failures, report_path):
     if any(e.get("file") == "ff/lib/primitives.ff" for e in ledger):
         failures.append("ledger-accounting: primitive assumption "
                         "entered in admissions ledger")
+    rw_text = (ROOT.parent / "ff" / "lib" / "rewrites.ff").read_text()
+    rw_decls = len(re.findall(r"/\*\s*@effect", rw_text))
+    if any(e.get("file") == "ff/lib/rewrites.ff" for e in ledger):
+        failures.append("ledger-accounting: rewrite assumption "
+                        "entered in admissions ledger")
     report = {
         "trusted_base_primitives": prim_decls,
+        "trusted_base_rewrites": rw_decls,
         "generated_by": "lean-proof/pins/pins.py "
                         "check_ledger_accounting (gate proof-term "
                         "closure report)",
@@ -749,7 +766,7 @@ def main():
     if "@by-proof (inc2_proof)" not in out:
         failures.append("proof-macro-rejected-comment: theorem "
                         f"not emitted with live macro\n{out}")
-    if "1 theorem(s), 0 axiom(s), 34 primitive(s), 1 problem(s)" not in out:
+    if "1 theorem(s), 0 axiom(s), 34 primitive(s), 19 rewrite(s), 1 problem(s)" not in out:
         failures.append("proof-macro-rejected-comment: expected "
                         f"exactly the @lean rejection problem\n{out}")
     if "ambiguously" in out or "defined twice" in out:
@@ -837,7 +854,7 @@ def main():
             "unbound name 'Z'",
             "snapshot names were "
             "removed; drop the `name:` prefix",
-            "0 theorem(s), 0 axiom(s), 34 primitive(s), 3 problem(s)",
+            "0 theorem(s), 0 axiom(s), 34 primitive(s), 19 rewrite(s), 3 problem(s)",
     ):
         if needle not in out:
             failures.append(f"snapshot-clean: missing {needle!r}\n{out}")
@@ -877,11 +894,11 @@ def main():
         capture_output=True, text=True, cwd=ROOT, env=sealed_env)
     lean = proc.stdout
     for needle in (
-            "allow [viawProg, _x5fviaProg, bury_effect]",
-            "allow [cubewProg, pin_cube]",
-            "allow [cubew2Prog]",
-            "allow [snapcube_snapshot_1_prog, pin_cube]",
-            "allow [snapcube_snapshot_final_prog, pin_cube]",
+            f"allow [viawProg, _x5fviaProg, bury_effect, {REWRITE_ALLOW}]",
+            f"allow [cubewProg, {REWRITE_ALLOW}, pin_cube]",
+            f"allow [cubew2Prog, {REWRITE_ALLOW}]",
+            f"allow [snapcube_snapshot_1_prog, {REWRITE_ALLOW}, pin_cube]",
+            f"allow [snapcube_snapshot_final_prog, {REWRITE_ALLOW}, pin_cube]",
     ):
         if needle not in lean:
             failures.append(f"sealed-ruleset: missing {needle!r}\\n"
@@ -927,8 +944,8 @@ def main():
                 failures.append(
                     "private-admission-force-unfold: admitted private "
                     f"theorem {banned} offered in allow [{al}]\n{lean}")
-    for needle in ("allow [w__unfoldProg, _x5fhProg]",
-                   "allow [w__composeProg]"):
+    for needle in (f"allow [w__unfoldProg, _x5fhProg, {REWRITE_ALLOW}]",
+                   f"allow [w__composeProg, {REWRITE_ALLOW}]"):
         if needle not in lean:
             failures.append("private-admission-force-unfold: missing "
                             f"{needle!r}\n{lean}")
@@ -976,9 +993,47 @@ def main():
     if "fbm_effect controlw_effect controlwProg" not in proc.stdout:
         failures.append("assume-clause-rejected: @by-axiom control "
                         f"did not emit\n{out}")
-    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 2 problem(s)" not in out:
+    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 19 rewrite(s), 2 problem(s)" not in out:
         failures.append("assume-clause-rejected: expected 0 "
                         f"theorems, 1 axiom, 2 problems\n{out}")
+
+    # Verified rewrites (verified-rewrite-optimizations): TS
+    # optimizer peephole rules stated in ff/lib/rewrites.ff
+    # (prelude trusted base, proven in its gate run); every pin
+    # word (identity, algebraic, swap-commutativity, mid-chain)
+    # proves through automation.
+    rc, out = run_pin("verified-rewrites.ff")
+    if rc != 0 or "not ok" in out:
+        failures.append("verified-rewrites: pin must prove "
+                        f"(rc {rc})\n{out}")
+    if "# proven 21, assumed 0, primitives 34, rewrites 19" not in out:
+        failures.append("verified-rewrites: counts drifted "
+                        f"\n{out}")
+    # Sealed rewrite boundary: a rewrite candidate matching a
+    # sealed callee's body tokens must not bypass its contract.
+    # Ambiently caller/ownzero/idpos all prove; sealed, caller
+    # fails naming idposProg and ownzero (own body `0 +`) proves.
+    rc, out = run_pin("sealed-rewrites.ff")
+    if rc != 0 or "not ok" in out:
+        failures.append("sealed-rewrites: ambient pin must prove "
+                        f"(rc {rc})\n{out}")
+    sealed_env = dict(os.environ, FBM_SEALING_ENFORCE="1")
+    proc = subprocess.run(
+        [*CHECK, str(HERE / "sealed-rewrites.ff")],
+        capture_output=True, text=True, cwd=ROOT, env=sealed_env)
+    out = proc.stdout + proc.stderr
+    if proc.returncode == 0:
+        failures.append("sealed-rewrites: sealed run must fail "
+                        f"(caller bypasses idpos contract)\n{out}")
+    if not has_ok(out, "ownzero"):
+        failures.append("sealed-rewrites: ownzero (own `0 +` "
+                        f"body) must prove sealed\n{out}")
+    if "not ok" not in out or "caller" not in out:
+        failures.append("sealed-rewrites: caller must fail "
+                        f"sealed\n{out}")
+    if "idposProg" not in out:
+        failures.append("sealed-rewrites: sealed failure must "
+                        f"name idposProg\n{out}")
 
     # Sequence-slot elaboration (sequence-slot change): output
     # `[..EXPR]` emits existential code + lookup/body ensures with
@@ -1016,7 +1071,7 @@ def main():
             if needle not in stmt:
                 failures.append(
                     f"sequence-slot: {word} missing {needle!r}\n{out}")
-    if "0 theorem(s), 8 axiom(s), 34 primitive(s), 0 problem(s)" not in out:
+    if "0 theorem(s), 8 axiom(s), 34 primitive(s), 19 rewrite(s), 0 problem(s)" not in out:
         failures.append(f"sequence-slot: counts drifted\n{out}")
 
     # Capability flags (effect-capability-flags): +CONS parses on
@@ -1030,9 +1085,9 @@ def main():
     if not has_ok(out, "useq"):
         failures.append("capability-flags: useq must prove through "
                         f"the flagged mkq callee\n{out}")
-    if "# proven 1, assumed 4, primitives 34" not in out:
+    if "# proven 1, assumed 4, primitives 34, rewrites 19" not in out:
         failures.append("capability-flags: counts drifted "
-                        f"(proven 1, assumed 4, primitives 34)\n{out}")
+                        f"(proven 1, assumed 4, primitives 34, rewrites 19)\n{out}")
     proc = subprocess.run(
         [sys.executable, str(ROOT / "emitter.py"),
          str(HERE / "capability-flags.ff"), "-"],
@@ -1055,7 +1110,7 @@ def main():
             if needle not in stmt:
                 failures.append(
                     f"capability-flags: {word} missing {needle!r}\n{out}")
-    if "1 theorem(s), 4 axiom(s), 34 primitive(s), 0 problem(s)" not in out:
+    if "1 theorem(s), 4 axiom(s), 34 primitive(s), 19 rewrite(s), 0 problem(s)" not in out:
         failures.append(f"capability-flags: counts drifted\n{out}")
 
     # Capability-flag rejections: missing flag, +CONS/+IO cascade
@@ -1088,7 +1143,7 @@ def main():
         if word in proc.stdout:
             failures.append(f"capability-flags-rejected: {word} "
                             f"emitted despite rejection\n{out}")
-    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 7 problem(s)" not in out:
+    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 19 rewrite(s), 7 problem(s)" not in out:
         failures.append("capability-flags-rejected: expected 0 "
                         f"theorems, 1 axiom, 7 problems\n{out}")
 
@@ -1103,7 +1158,7 @@ def main():
                  "applyqw", "useapplyw"):
         if not has_ok(out, word):
             failures.append(f"rhs-hypotheses: {word} must prove\n{out}")
-    if "# proven 6, assumed 0, primitives 34" not in out:
+    if "# proven 6, assumed 0, primitives 34, rewrites 19" not in out:
         failures.append(f"rhs-hypotheses: counts drifted\n{out}")
     proc = subprocess.run(
         [sys.executable, str(ROOT / "emitter.py"),
@@ -1260,7 +1315,7 @@ def main():
     if "fbm_effect controlw_effect controlwProg" not in proc.stdout:
         failures.append("rhs-hypotheses-rejected: @by-axiom control "
                         f"did not emit\n{out}")
-    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 6 problem(s)" \
+    if "0 theorem(s), 1 axiom(s), 34 primitive(s), 19 rewrite(s), 6 problem(s)" \
             not in out:
         failures.append("rhs-hypotheses-rejected: expected 0 "
                         f"theorems, 1 axiom, 6 problems\n{out}")
@@ -1271,7 +1326,8 @@ def main():
          str(HERE / "rhs-hypotheses-allowance.ff"), "-"],
         capture_output=True, text=True, cwd=ROOT,
         env=dict(os.environ, FBM_SEALING_ENFORCE="1"))
-    if "allow [allowwProg, pin_pos_lemma]" not in proc.stdout:
+    if f"allow [allowwProg, {REWRITE_ALLOW}, pin_pos_lemma]" \
+            not in proc.stdout:
         failures.append(
             "rhs-hypotheses-allowance: contract-named lemma must "
             f"join allowance\n{proc.stdout[-800:]}{proc.stderr}")
@@ -1296,7 +1352,7 @@ def main():
             "snapw: @snapshot 1 "
             "(lean-proof/pins/sealed-ruleset-parse.ff:28): "
             "@ruleset no_such_rules: unknown ruleset",
-            "1 theorem(s), 0 axiom(s), 34 primitive(s), 8 problem(s)",
+            "1 theorem(s), 0 axiom(s), 34 primitive(s), 19 rewrite(s), 8 problem(s)",
             "fbm_effect controlw_effect controlwProg",
     ):
         if needle not in out:
@@ -1609,9 +1665,10 @@ def main():
                     "ff/lib/math/pred.ffp",
                     "ff/lib/math/primes.ffp",
                     "ff/lib/math/print.ffp",
-                    "ff/lib/primitives.ff"]:
+                    "ff/lib/primitives.ff",
+                    "ff/lib/rewrites.ff"]:
         failures.append("sealing-config: enforced set must be the "
-                        f"eight audit-clean files, got {enforced!r}")
+                        f"nine audit-clean files, got {enforced!r}")
     for entry in entries.values():
         if not (ROOT.parent / entry["path"]).is_file():
             failures.append("sealing-config: entry path does not "
@@ -2117,7 +2174,9 @@ def main():
               f"private-ledger "
               f"{ledger_report['private_ledger_entries']} uncapped; "
               f"trusted-base primitives "
-              f"{ledger_report.get('trusted_base_primitives')}")
+              f"{ledger_report.get('trusted_base_primitives')}, "
+              f"rewrites "
+              f"{ledger_report.get('trusted_base_rewrites')}")
     print("# named-hypotheses: "
           + (", ".join(f"{w}.{h} ({f}) witness "
                        f"{NAMED_HYP_WITNESSES[(f, w, h)][1]}"

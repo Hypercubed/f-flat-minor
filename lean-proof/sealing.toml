@@ -58,6 +58,11 @@ mode = "enforced"
 debt = 0
 
 [[file]]
+path = "ff/lib/rewrites.ff"
+mode = "enforced"
+debt = 0
+
+[[file]]
 path = "ff/lib/core/core.ff"
 mode = "audit"
 debt = 0

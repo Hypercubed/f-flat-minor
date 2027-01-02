@@ -443,11 +443,17 @@ PRIMS = {
 
 IO_PRIMS = {"putc", "putn", ".", "exit", "rand", "clock", "getc"}
 
-# Primitive effect declarations (primitives-prelude): one
-# effect-only file, loaded implicitly as a prelude for every
-# check. Assumed there (trusted base), proven when it is itself
-# the check target.
+# Prelude effect declarations (primitives-prelude,
+# verified-rewrite-optimizations): files loaded implicitly as a
+# prelude for every check. Assumed there (trusted base, counted
+# separately per file), proven when the file itself is the
+# check target. primitives.ff is effect-only (Tok vocabulary);
+# rewrites.ff states TS optimizer peephole rules as synthetic
+# private words whose effect theorems register as rewrite
+# candidates in every sealed allowance.
 PRIMITIVES_PATH = (REPO_ROOT / "ff" / "lib" / "primitives.ff").resolve()
+REWRITES_PATH = (REPO_ROOT / "ff" / "lib" / "rewrites.ff").resolve()
+PRELUDE_PATHS = (PRIMITIVES_PATH, REWRITES_PATH)
 
 # `attribute [-simp] Order.lt_two_iff` insulates every generated file from
 # simp-set pollution via the Mathlib import chain in Fbm.Arith: importing
@@ -5536,7 +5542,8 @@ def _make_segment_synth(ctx, seg, plan):
             word, seg.prog_name, seg.tokens, info["effect_thms"],
             info["declared_before"],
             info["ruleset_lemmas"](seg.rulesets),
-            info.get("admitted_private") or frozenset())
+            info.get("admitted_private") or frozenset(),
+            info.get("rewrite_thms") or ())
     # Full prepare even for @by-shape segments: statement parts
     # (slots, cond, ensures) are needed for composition.
     synth.has_snapshots = True
@@ -6752,7 +6759,8 @@ def _ordered_callees(tokens, defs):
 
 def _compute_allowance(gen, defs, def_files, owner, own_word, own_prog,
                        tokens, effect_thms, declared_before,
-                       ruleset_lemmas, admitted_private=frozenset()):
+                       ruleset_lemmas, admitted_private=frozenset(),
+                       rewrite_thms=()):
     """The inferred allowance (design D2) as the flat name list the
     probe encoding carries: own `Prog` (or segment `Prog`),
     reachable same-file private helpers' `Prog` definitions
@@ -6820,6 +6828,13 @@ def _compute_allowance(gen, defs, def_files, owner, own_word, own_prog,
 
     visit(tokens)
     names = unfold + callees
+    # Verified-rewrite candidates (rewrites.ff prelude): in every
+    # allowance, but the prover tries them only after ordinary
+    # callees and the sealed-head check, so they never compose
+    # through a sealed callee body in place of its contract.
+    for thm in rewrite_thms:
+        if thm in declared_before and thm not in names:
+            names.append(thm)
     for lemma in ruleset_lemmas:
         if lemma not in names:
             names.append(lemma)
@@ -7196,37 +7211,39 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     is emitted as an axiom with the same name and statement -- trusted
     because that word is proven in its own file's run.
 
-    Returns (lean_text, problems, (proven, assumed, primitives)).
+    Returns (lean_text, problems,
+    (proven, assumed, primitives, rewrites)).
 
-    Primitives prelude: unless the target is ff/lib/primitives.ff
-    itself (then its effects prove) or the input already contains
-    that segment, the primitives file is prepended as a marked
-    segment and its effects are assumed axioms -- the trusted
-    base, counted separately, never proven/assumed library words.
+    Preludes: unless the target is a prelude file itself (then
+    its effects prove) or the input already contains that
+    segment, each prelude file (ff/lib/primitives.ff,
+    ff/lib/rewrites.ff) is prepended as a marked segment and
+    its effects are assumed axioms -- the trusted base, counted
+    separately per file, never proven/assumed library words.
     """
     _target = (Path(prove_file).resolve() if prove_file
                else Path(src_path).resolve()
                if str(src_path) != "<stdin>" else None)
-    _prim_problem = None
+    _prim_problems = []
     _prim_prefix = ""
-    if _target != PRIMITIVES_PATH:
-        _already = any(
-            Path(pth).resolve() == PRIMITIVES_PATH
-            for pth, _s, _e in _file_segments(text)) \
-            if "@ff-file-begin" in text else False
-        if not _already:
-            try:
-                _prim_text = PRIMITIVES_PATH.read_text()
-            except OSError as ex:
-                _prim_problem = (
-                    f"primitives prelude {PRIMITIVES_PATH}: "
-                    f"cannot read: {ex}")
-            else:
-                _prim_prefix = (
-                    f"/* @ff-file-begin {PRIMITIVES_PATH} */\n"
-                    + _prim_text
-                    + f"\n/* @ff-file-end {PRIMITIVES_PATH} */\n")
-                text = _prim_prefix + text
+    _segments_present = {
+        Path(pth).resolve()
+        for pth, _s, _e in _file_segments(text)} \
+        if "@ff-file-begin" in text else set()
+    for _prelude in PRELUDE_PATHS:
+        if _target == _prelude or _prelude in _segments_present:
+            continue
+        try:
+            _prelude_text = _prelude.read_text()
+        except OSError as ex:
+            _prim_problems.append(
+                f"prelude {_prelude}: cannot read: {ex}")
+        else:
+            _prim_prefix += (
+                f"/* @ff-file-begin {_prelude} */\n"
+                + _prelude_text
+                + f"\n/* @ff-file-end {_prelude} */\n")
+    text = _prim_prefix + text
     (effects_list, lean_blocks, removed_proof_blocks,
      rejected_lean_macros, snapshots, snapshot_problems,
      text2) = extract_effects(text)
@@ -7269,8 +7286,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         target_file = None
 
     problems = []
-    if _prim_problem:
-        problems.append(_prim_problem)
+    problems.extend(_prim_problems)
     sidecar_entries = _discover_sidecars(
         segments, load_regions, target_file, problems)
     sidecar_modules = []
@@ -7860,12 +7876,14 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             continue
         owner_path = Path(owner).resolve() if owner else None
         is_primitive = owner_path == PRIMITIVES_PATH
+        is_rewrite = owner_path == REWRITES_PATH
+        is_prelude = owner_path in PRELUDE_PATHS
         if prove_path is not None:
             local = owner_path == prove_path
         else:
             # Markerless/direct input: target words prove, the
-            # primitives prelude segment is assumed (trusted base).
-            local = not is_primitive
+            # prelude segments are assumed (trusted base).
+            local = not is_prelude
         assumed_here = False
         if not local:
             if by_shape is not None:
@@ -7887,6 +7905,9 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                 by_assume = ("primitive (trusted base; proven in "
                              "ff/lib/primitives.ff's own run)"
                              if is_primitive else
+                             "rewrite (trusted base; proven in "
+                             "ff/lib/rewrites.ff's own run)"
+                             if is_rewrite else
                              "imported from " +
                              _short_path(src, prove_path.parent)
                              if src is not None and prove_path is not None
@@ -7914,6 +7935,9 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             continue
         ctx.is_assumed = assumed_here
         ctx.is_primitive_assumed = assumed_here and is_primitive
+        ctx.is_rewrite_assumed = assumed_here and is_rewrite
+        ctx.is_prelude_assumed = assumed_here and is_prelude
+        ctx.is_rewrite = is_rewrite
         ctxs.append(ctx)
         seg_admit = any(
             seg.clause_kind in ("by-axiom", "by-shape")
@@ -7988,11 +8012,15 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             f"List Tok := {gen.progs[w]}")
         prog_emitted.add(w)
 
-    # Assumed axioms first (primitives trusted base before imported
+    # Assumed axioms first (prelude trusted base before imported
     # library axioms): the prover's same-file callee lookup only
     # sees constants declared above the theorem that uses them.
-    ctxs.sort(key=lambda c: 0 if getattr(c, "is_primitive_assumed", False)
+    ctxs.sort(key=lambda c: 0 if getattr(c, "is_prelude_assumed", False)
               else 1 if c.is_assumed else 2)
+    # Rewrite candidate theorems (rewrites.ff effects, assumed or
+    # proven in its own run), registered in every allowance.
+    rewrite_thms = [f"{c.ln}_effect{c.suffix}" for c in ctxs
+                    if getattr(c, "is_rewrite", False)]
     # Inferred allowances (stage 2), computed for every theorem in
     # emission order so callee candidates are exactly the effect
     # theorems declared above it. Emission of `allow [...]` is
@@ -8062,6 +8090,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             "declared_before": set(declared_before),
             "ruleset_lemmas": ruleset_lemmas,
             "admitted_private": admitted_words,
+            "rewrite_thms": rewrite_thms,
         }
         ctx.allowance_direct_words = _allowance_direct_words(
             gen, defs, def_files, body_owner, ctx.name,
@@ -8076,7 +8105,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
                 f"{ctx.ln}Prog", defs.get(ctx.name, []),
                 effect_thms, declared_before,
                 ruleset_lemmas(ctx.rulesets) + contract_lemmas(ctx),
-                admitted_words)
+                admitted_words, rewrite_thms)
         declared_before.add(f"{ctx.ln}_effect{ctx.suffix}")
     # Everything after this line is a declaration this pipeline emits
     # (one per annotated effect); everything before it -- header, pasted
@@ -8085,14 +8114,14 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
     # not inflate the proven/assumed counts. The marker is unconditional:
     # an input with only an `@lean` helper (no annotated effects) must
     # still report zero declarations rather than counting the helper.
-    proven = assumed = primitives = 0
+    proven = assumed = primitives = rewrites = 0
     proven_ctxs = []
     seg_prog_emitted = set()
     marker_emitted = False
     for ctx in ctxs:
         if not marker_emitted and not getattr(
-                ctx, "is_primitive_assumed", False):
-            # Trusted-base primitive axioms sit before the marker:
+                ctx, "is_prelude_assumed", False):
+            # Trusted-base prelude axioms sit before the marker:
             # check.py reports/counts only declarations after it.
             out_lines.append(DECLARATIONS_MARKER)
             marker_emitted = True
@@ -8126,6 +8155,8 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
         # segment counts assumed once, however many segments admitted.
         if getattr(ctx, "is_primitive_assumed", False):
             primitives += 1
+        elif getattr(ctx, "is_rewrite_assumed", False):
+            rewrites += 1
         elif ctx.by_assume is not None or ctx.by_shape is not None \
                 or ctx.snapshot_assumed:
             assumed += 1
@@ -8140,7 +8171,7 @@ def generate(text, src_path=Path("<stdin>"), prove_file=None):
             segments, prove_path, snap_by_word, admitted_words))
 
     output = "\n".join(out_lines)
-    return output, problems, (proven, assumed, primitives)
+    return output, problems, (proven, assumed, primitives, rewrites)
 
 
 def emit(text):
@@ -8152,7 +8183,7 @@ def emit(text):
 def main():
     src_path, out_path, from_stdin, prove_file = _parse_args(sys.argv)
     text = sys.stdin.read() if from_stdin else src_path.read_text()
-    output, problems, (proven, assumed, primitives) = generate(
+    output, problems, (proven, assumed, primitives, rewrites) = generate(
         text, src_path=src_path, prove_file=prove_file)
     if problems:
         print("generator: problems (no theorem emitted for these):", file=sys.stderr)
@@ -8164,7 +8195,8 @@ def main():
         out_path.write_text(output)
     where = "stdout" if out_path is None else str(out_path)
     print(f"generator: wrote {where} ({proven} theorem(s), {assumed} axiom(s), "
-          f"{primitives} primitive(s), {len(problems)} problem(s))",
+          f"{primitives} primitive(s), {rewrites} rewrite(s), "
+          f"{len(problems)} problem(s))",
           file=sys.stderr)
     return 1 if problems else 0
 

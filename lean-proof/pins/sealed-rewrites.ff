@@ -1,0 +1,17 @@
+/* Sealed verified-rewrite boundary pin: rewrite candidates
+   (ff/lib/rewrites.ff prelude) must not bypass a sealed
+   callee's contract. `idpos`'s body is the `0 +` rewrite
+   sequence, but its contract only states A <= B. Ambiently
+   `caller` proves exact identity by unfolding; sealed
+   (FBM_SEALING_ENFORCE=1) it must FAIL naming sealed
+   idposProg -- the rewrite candidate matching idpos's body
+   tokens may not compose through the sealed definition.
+   `ownzero`, whose own body is `0 +`, proves in both modes:
+   its own Prog is allowance-unfoldable and the rewrite (or
+   peeling) closes it. Expected sealed exit code 1. */
+
+idpos: 0 + ; /* @effect idpos: A == B ensures A <= B */
+
+caller: idpos ; /* @effect caller: A == A */
+
+ownzero: 0 + ; /* @effect ownzero: A == A */

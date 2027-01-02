@@ -307,10 +307,11 @@ deps = [
   '../ff/lib/math/sqrt.ffp',
   '../ff/lib/seq/seq.ffp',
   '../ff/lib/primitives.ff',
+  '../ff/lib/rewrites.ff',
 ]
 serial = true
 invalidation = 'always'
 validation = 'ok-only'
 run = '''
-  FF_SHELL_TRACE=0 prove --exec "../shell/ff-prove.sh"  ../ff/lib/primitives.ff ../ff/lib/core/core.ff ../ff/lib/math/num.ffp ../ff/lib/math/ack.ffp ../ff/lib/math/pred.ffp ../ff/lib/math/arith.ffp ../ff/lib/math/precision.ffp ../ff/lib/math/atan-shared.ffp ../ff/lib/math/atan-core.ffp ../ff/lib/math/pi.ffp ../ff/lib/math/atan.ffp ../ff/lib/math/atanh-core.ffp ../ff/lib/math/atanh.ffp ../ff/lib/math/cbrt.ffp ../ff/lib/math/gcd.ffp ../ff/lib/math/exp.ffp ../ff/lib/math/log.ffp ../ff/lib/math/primes.ffp ../ff/lib/math/print.ffp ../ff/lib/math/sqrt.ffp ../ff/lib/seq/seq.ffp
+  FF_SHELL_TRACE=0 prove --exec "../shell/ff-prove.sh"  ../ff/lib/primitives.ff ../ff/lib/rewrites.ff ../ff/lib/core/core.ff ../ff/lib/math/num.ffp ../ff/lib/math/ack.ffp ../ff/lib/math/pred.ffp ../ff/lib/math/arith.ffp ../ff/lib/math/precision.ffp ../ff/lib/math/atan-shared.ffp ../ff/lib/math/atan-core.ffp ../ff/lib/math/pi.ffp ../ff/lib/math/atan.ffp ../ff/lib/math/atanh-core.ffp ../ff/lib/math/atanh.ffp ../ff/lib/math/cbrt.ffp ../ff/lib/math/gcd.ffp ../ff/lib/math/exp.ffp ../ff/lib/math/log.ffp ../ff/lib/math/primes.ffp ../ff/lib/math/print.ffp ../ff/lib/math/sqrt.ffp ../ff/lib/seq/seq.ffp
 '''

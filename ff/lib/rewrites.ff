@@ -1,0 +1,54 @@
+/* Verified rewrite optimizations: TS compiler peephole rules
+   (`typescript/core/src/optimizer.ts`) stated as synthetic
+   private words with effects, one per rule.
+
+   Like primitives.ff, this file is verification-only (no lib
+   file imports it; it is not part of the runtime prelude). The
+   Lean emitter loads it implicitly as a prelude for every
+   check: its effects are assumed axioms there, counted
+   separately as rewrites (trusted base), never as proven or
+   admitted library words, and registered in every sealed
+   allowance as rewrite candidates. When this file itself is
+   the check target, each effect is proven against the Lean
+   interpreter semantics instead -- the gate runs it in prove
+   mode, so the rules are validated, not short-circuited.
+
+   Sealed boundary: rewrite candidates are tried only after
+   ordinary allowed callees and the sealed-head check, so a
+   rewrite can never compose through a sealed callee's body
+   in place of its contract (see Fbm/Prover.lean runInner).
+
+   Deferred rules (documented in the
+   verified-rewrite-optimizations OpenSpec change): 0 eval /
+   quotation rules (opcode/defs identity), clock/rand drop
+   (IO/oracle), constant folding (postconditions compute),
+   inlining (sealed composition design), push dup (candidate
+   shape commits a wrong instantiation in automation; peeling
+   already closes it). Push-drop is stated at the literal 0:
+   a synthetic word fixes the pushed constant, so the
+   candidate matches `0 drop`; other literals peel. */
+
+/* Null sequences. */
+_rw_swap_swap: swap swap ; /* @effect _rw_swap_swap: A B == A B */
+_rw_dup_drop: dup drop ; /* @effect _rw_dup_drop: A == A */
+_rw_qpush_qpull: q< q> ; /* @effect _rw_qpush_qpull: A == A */
+_rw_lnot_lnot: ~ ~ ; /* @effect _rw_lnot_lnot: A == A */
+_rw_push_drop: 0 drop ; /* @effect _rw_push_drop: A == A */
+_rw_depth_drop: depth drop ; /* @effect _rw_depth_drop: ..R == ..R */
+
+/* Algebraic identities. */
+_rw_zero_add: 0 + ; /* @effect _rw_zero_add: A == A */
+_rw_zero_sub: 0 - ; /* @effect _rw_zero_sub: A == A */
+_rw_one_mul: 1 * ; /* @effect _rw_one_mul: A == A */
+_rw_zero_lor: 0 | ; /* @effect _rw_zero_lor: A == A */
+_rw_zero_shl: 0 << ; /* @effect _rw_zero_shl: A == A */
+_rw_zero_shr: 0 >> ; /* @effect _rw_zero_shr: A == A */
+_rw_one_pow: 1 ^ ; /* @effect _rw_one_pow: A == A */
+_rw_one_div: 1 / ; /* @effect _rw_one_div: A == A */
+
+/* Swap-commutativity. */
+_rw_swap_add: swap + ; /* @effect _rw_swap_add: A B == A+B */
+_rw_swap_mul: swap * ; /* @effect _rw_swap_mul: A B == A*B */
+_rw_swap_land: swap & ; /* @effect _rw_swap_land: A B == A&B */
+_rw_swap_lor: swap | ; /* @effect _rw_swap_lor: A B == A|B */
+_rw_swap_eq: swap = ; /* @effect _rw_swap_eq: A B == A=B */
