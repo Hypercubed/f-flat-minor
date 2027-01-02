@@ -353,6 +353,7 @@ lemma sysCont_ext : ∀ (s : Stack) (code : Int) (qq : Stack) (inp : In) (orc : 
     split at hsc
     · simp at hsc
     · simp at hsc
+    · simp at hsc
     · split at hsc
       · rename_i hle
         cases hl : lookup defs code with
@@ -392,6 +393,11 @@ lemma sysCont_ext : ∀ (s : Stack) (code : Int) (qq : Stack) (inp : In) (orc : 
           obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hsc
           rfl
       · simp at hsc
+    · split at hsc <;>
+      first
+      | (simp only [Option.some.injEq, Prod.mk.injEq, Subtype.mk.injEq] at hsc;
+         obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hsc; rfl)
+      | simp at hsc
     · split at hsc
       · rename_i hle
         cases hl : lookup defs code with
@@ -428,6 +434,7 @@ lemma sysCont_lookup_body {code : Int} {body : List Tok} {s qq : Stack} {inp : I
     · simp [h] at hl
   unfold sysCont
   split
+  · exfalso; omega
   · exfalso; omega
   · exfalso; omega
   · simp only [if_pos h256, hl]

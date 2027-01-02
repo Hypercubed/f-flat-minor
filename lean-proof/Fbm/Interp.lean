@@ -263,7 +263,6 @@ def sysCore? : Int → Option Tok
   | 17 => some .shr
   | 24 => some .clr
   | 26 => some .rand
-  | 27 => some .exit
   | 33 => some .dup
   | 35 => some .depth
   | 36 => some .swap
@@ -317,6 +316,10 @@ def sysCont (code : Int) (s qq : Stack) (inp : In) (orc : Oracle)
       else
         some ([], s', qq, inp, orc, acts, ⟨defs, ⟨[], by simp⟩⟩)
     | _ => none
+  | 27 =>
+    match s with
+    | n :: s' => some ([Tok.exit], s, qq, inp, orc, acts, ⟨defs, ⟨[], by simp⟩⟩)
+    | [] => none
   | _ =>
     if 256 ≤ code then
       match lookup defs code with
